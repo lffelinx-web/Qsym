@@ -34,6 +34,7 @@ public struct ConfigurationErrorView: View {
             .padding(QSymSpacing.l)
         }
         .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("configurationErrorScreen")
     }
 }
 

@@ -45,10 +45,17 @@ public struct IdentityRootView: View {
                     .font(QSymTypography.body)
                     .foregroundStyle(QSymPalette.silver)
             }
+            .accessibilityIdentifier("restoringScreen")
         case .needsIdentity:
             CreateIdentityView(viewModel: viewModel, status: status)
         case .ready(let profile):
-            ProfileView(profile: profile, status: status, makeSearch: makeSearch)
+            ProfileView(
+                profile: profile,
+                isConfirmedWithServer: viewModel.isConfirmedWithServer,
+                status: status,
+                makeSearch: makeSearch,
+                reconnect: { Task { await viewModel.start() } }
+            )
         case .unresolved(let message):
             BlockingMessageView(
                 symbol: "wifi.exclamationmark",
@@ -57,6 +64,7 @@ public struct IdentityRootView: View {
                 detail: "Por seguridad no se creará una identidad nueva hasta saber si ya tienes una.",
                 actionTitle: "Reintentar"
             ) { Task { await viewModel.start() } }
+            .accessibilityIdentifier("unresolvedScreen")
         case .incomplete(let message):
             BlockingMessageView(
                 symbol: "exclamationmark.triangle",
@@ -65,6 +73,7 @@ public struct IdentityRootView: View {
                 detail: "Conserva la app instalada y contacta con soporte de LF’AZ. No se creará otra identidad.",
                 actionTitle: "Volver a comprobar"
             ) { Task { await viewModel.start() } }
+            .accessibilityIdentifier("incompleteScreen")
         }
     }
 }
@@ -95,6 +104,7 @@ struct BlockingMessageView: View {
                 .foregroundStyle(QSymPalette.silver.opacity(0.8))
             Button(actionTitle, action: action)
                 .buttonStyle(QSymPrimaryButtonStyle())
+                .accessibilityIdentifier("blockingActionButton")
                 .padding(.top, QSymSpacing.s)
         }
         .multilineTextAlignment(.center)

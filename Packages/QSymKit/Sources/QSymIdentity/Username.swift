@@ -45,10 +45,15 @@ public struct Username: Hashable, Sendable, Codable, CustomStringConvertible {
     public var handle: String { "@\(rawValue)" }
 }
 
-/// Nombre visible: 1–40 caracteres, sin espacios al inicio ni al final, con los
-/// espacios internos colapsados y sin caracteres de control.
+/// Nombre visible. Política Unicode (aplicable también en el servidor, ver firebase/firestore.rules):
+/// - NFC; cualquier secuencia de espacios Unicode se colapsa en un único U+0020 y se recorta.
+/// - 1–40 grafemas (límite de interfaz, solo cliente) **y** como máximo 160 bytes UTF-8
+///   (límite que el servidor comprueba con `toUtf8().size()`).
+/// - Sin caracteres de control (Cc) ni de control bidireccional (U+200E, U+200F, U+202A–U+202E, U+2066–U+2069).
+/// - Se admiten emoji y secuencias ZWJ.
 public struct DisplayName: Hashable, Sendable, Codable, CustomStringConvertible {
     public static let maxLength = 40
+    public static let maxUTF8Bytes = 160
     public let rawValue: String
 
     public init(_ input: String) throws(IdentityError) {
@@ -57,6 +62,7 @@ public struct DisplayName: Hashable, Sendable, Codable, CustomStringConvertible 
             .joined(separator: " ")
         guard !collapsed.isEmpty else { throw .invalidDisplayName(.empty) }
         guard collapsed.count <= Self.maxLength else { throw .invalidDisplayName(.tooLong) }
+        guard collapsed.utf8.count <= Self.maxUTF8Bytes else { throw .invalidDisplayName(.tooManyBytes) }
         guard !collapsed.unicodeScalars.contains(where: Self.isForbidden) else {
             throw .invalidDisplayName(.invalidCharacters)
         }

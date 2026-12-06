@@ -20,6 +20,13 @@
 			remoteGlobalIDString = A1C0DE000000000000000703;
 			remoteInfo = QSymIntegrationHost;
 		};
+		A1C0DE000000000000000B03 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A1C0DE000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A1C0DE000000000000000701;
+			remoteInfo = QSym;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
@@ -27,6 +34,7 @@
 		A1C0DE000000000000000302 /* QSymKit */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = QSymKit; path = Packages/QSymKit; sourceTree = "<group>"; };
 		A1C0DE000000000000000303 /* QSymIntegrationHost.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = QSymIntegrationHost.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1C0DE000000000000000304 /* QSymIntegrationTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = QSymIntegrationTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A1C0DE000000000000000305 /* QSymUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = QSymUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -43,6 +51,11 @@
 		A1C0DE000000000000000404 /* IntegrationTests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = IntegrationTests;
+			sourceTree = "<group>";
+		};
+		A1C0DE000000000000000405 /* UITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = UITests;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -72,6 +85,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A1C0DE000000000000000832 /* Frameworks (UITests) */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -81,6 +101,7 @@
 				A1C0DE000000000000000401 /* QSym */,
 				A1C0DE000000000000000403 /* IntegrationHost */,
 				A1C0DE000000000000000404 /* IntegrationTests */,
+				A1C0DE000000000000000405 /* UITests */,
 				A1C0DE000000000000000302 /* QSymKit */,
 				A1C0DE000000000000000602 /* Products */,
 			);
@@ -92,6 +113,7 @@
 				A1C0DE000000000000000301 /* QSym.app */,
 				A1C0DE000000000000000303 /* QSymIntegrationHost.app */,
 				A1C0DE000000000000000304 /* QSymIntegrationTests.xctest */,
+				A1C0DE000000000000000305 /* QSymUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -167,6 +189,27 @@
 			productReference = A1C0DE000000000000000304 /* QSymIntegrationTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		A1C0DE000000000000000705 /* QSymUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A1C0DE000000000000000905 /* Build configuration list for PBXNativeTarget "QSymUITests" */;
+			buildPhases = (
+				A1C0DE000000000000000831 /* Sources */,
+				A1C0DE000000000000000832 /* Frameworks (UITests) */,
+				A1C0DE000000000000000833 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				A1C0DE000000000000000B04 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				A1C0DE000000000000000405 /* UITests */,
+			);
+			name = QSymUITests;
+			productName = QSymUITests;
+			productReference = A1C0DE000000000000000305 /* QSymUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -186,6 +229,10 @@
 					A1C0DE000000000000000704 = {
 						CreatedOnToolsVersion = 26.0;
 						TestTargetID = A1C0DE000000000000000703;
+					};
+					A1C0DE000000000000000705 = {
+						CreatedOnToolsVersion = 26.0;
+						TestTargetID = A1C0DE000000000000000701;
 					};
 				};
 			};
@@ -207,6 +254,7 @@
 				A1C0DE000000000000000701 /* QSym */,
 				A1C0DE000000000000000703 /* QSymIntegrationHost */,
 				A1C0DE000000000000000704 /* QSymIntegrationTests */,
+				A1C0DE000000000000000705 /* QSymUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -227,6 +275,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		A1C0DE000000000000000823 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1C0DE000000000000000833 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -257,6 +312,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A1C0DE000000000000000831 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -264,6 +326,11 @@
 			isa = PBXTargetDependency;
 			target = A1C0DE000000000000000703 /* QSymIntegrationHost */;
 			targetProxy = A1C0DE000000000000000B01 /* PBXContainerItemProxy */;
+		};
+		A1C0DE000000000000000B04 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A1C0DE000000000000000701 /* QSym */;
+			targetProxy = A1C0DE000000000000000B03 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -324,6 +391,9 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = "Config/QSym-Simulator.entitlements";
+				"CODE_SIGN_IDENTITY[sdk=iphonesimulator*]" = "-";
+				"CODE_SIGN_STYLE[sdk=iphonesimulator*]" = Manual;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
@@ -352,6 +422,9 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = "Config/QSym-Simulator.entitlements";
+				"CODE_SIGN_IDENTITY[sdk=iphonesimulator*]" = "-";
+				"CODE_SIGN_STYLE[sdk=iphonesimulator*]" = Manual;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
@@ -466,6 +539,46 @@
 			};
 			name = Release;
 		};
+		A1C0DE0000000000000000A09 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.lfaz.qsym.ui-tests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				SUPPORTED_PLATFORMS = iphonesimulator;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = QSym;
+			};
+			name = Debug;
+		};
+		A1C0DE0000000000000000A0A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.lfaz.qsym.ui-tests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				SUPPORTED_PLATFORMS = iphonesimulator;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = QSym;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -501,6 +614,15 @@
 			buildConfigurations = (
 				A1C0DE000000000000000A07 /* Debug */,
 				A1C0DE000000000000000A08 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A1C0DE000000000000000905 /* Build configuration list for PBXNativeTarget "QSymUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A1C0DE000000000000000A09 /* Debug */,
+				A1C0DE000000000000000A0A /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

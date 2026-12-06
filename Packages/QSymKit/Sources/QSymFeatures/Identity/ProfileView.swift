@@ -5,21 +5,40 @@ import SwiftUI
 /// Perfil propio: nombre visible, @usuario, QSym ID y código QR personal.
 struct ProfileView: View {
     let profile: IdentityProfile
+    let isConfirmedWithServer: Bool
     let status: WelcomeViewModel
     let makeSearch: () -> IdentitySearchViewModel
+    let reconnect: () -> Void
 
     var body: some View {
         ScrollView {
             VStack(spacing: QSymSpacing.l) {
+                if !isConfirmedWithServer {
+                    QSymCard {
+                        Label("Sin conexión con el servidor", systemImage: "wifi.slash")
+                            .font(QSymTypography.caption.weight(.semibold))
+                            .foregroundStyle(QSymPalette.white)
+                        Text("Mostramos tu identidad guardada en este dispositivo. Se confirmará al recuperar la conexión.")
+                            .font(QSymTypography.caption)
+                            .foregroundStyle(QSymPalette.silver)
+                        Button("Reintentar conexión", action: reconnect)
+                            .font(QSymTypography.caption.weight(.semibold))
+                            .accessibilityIdentifier("reconnectButton")
+                    }
+                    .accessibilityIdentifier("offlineBanner")
+                }
+
                 VStack(spacing: QSymSpacing.xs) {
                     QSymMark(size: 64)
                     Text(profile.displayName.rawValue)
                         .font(QSymTypography.display)
                         .foregroundStyle(QSymPalette.white)
                         .multilineTextAlignment(.center)
+                        .accessibilityIdentifier("profileDisplayName")
                     Text(profile.username.handle)
                         .font(QSymTypography.title)
                         .foregroundStyle(QSymPalette.teal)
+                        .accessibilityIdentifier("profileUsername")
                 }
                 .padding(.top, QSymSpacing.m)
 
@@ -31,12 +50,13 @@ struct ProfileView: View {
                         .font(.system(.title3, design: .monospaced).weight(.semibold))
                         .foregroundStyle(QSymPalette.white)
                         .textSelection(.enabled)
-                        .accessibilityLabel(Text("QSym ID \(profile.qsymID.formatted)"))
+                        .accessibilityIdentifier("profileQSymID")
                 }
 
                 VStack(spacing: QSymSpacing.s) {
                     QRCodeView(payload: QSymContactCode(qsymID: profile.qsymID).payload)
                         .frame(maxWidth: 240)
+                        .accessibilityIdentifier("profileQRCode")
                     Text("Tu código personal solo contiene tu QSym ID público.")
                         .font(QSymTypography.caption)
                         .foregroundStyle(QSymPalette.silver)
@@ -48,6 +68,7 @@ struct ProfileView: View {
                     Label("Buscar una identidad", systemImage: "magnifyingglass")
                 }
                 .buttonStyle(QSymPrimaryButtonStyle())
+                .accessibilityIdentifier("openSearchButton")
 
                 QSymCard {
                     Label("Identidad vinculada a este dispositivo", systemImage: "lock.shield")

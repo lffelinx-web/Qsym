@@ -115,7 +115,7 @@ struct FirestoreIdentitySchemaTests {
 
     @Test("Traducción de errores", arguments: [
         (FirestoreErrorCode.Code.unavailable.rawValue, IdentityError.temporarilyUnavailable),
-        (FirestoreErrorCode.Code.deadlineExceeded.rawValue, IdentityError.temporarilyUnavailable),
+        (FirestoreErrorCode.Code.deadlineExceeded.rawValue, IdentityError.timedOut), // 001-B3: taxonomía más precisa
         (FirestoreErrorCode.Code.permissionDenied.rawValue, IdentityError.permissionDenied),
     ])
     func mapping(code: Int, expected: IdentityError) {
@@ -126,6 +126,37 @@ struct FirestoreIdentitySchemaTests {
     func transactionFailures() {
         #expect(FirebaseIdentityRepository.map(IdentityTransactionFailure.usernameTaken.nsError) == .usernameTaken)
         #expect(FirebaseIdentityRepository.map(IdentityTransactionFailure.alreadyHasIdentity.nsError) == .alreadyHasIdentity)
-        #expect(FirebaseIdentityRepository.map(URLError(.notConnectedToInternet)) == .temporarilyUnavailable)
+        #expect(FirebaseIdentityRepository.map(URLError(.notConnectedToInternet)) == .offline) // 001-B3: taxonomía más precisa
+    }
+}
+
+@Suite("Clasificación de errores de red (001-B3)")
+struct NetworkErrorClassificationTests {
+    @Test("Sin ruta de red: offline; con ruta: servidor no disponible")
+    func pathDistinguishesOffline() {
+        let unavailable = NSError(domain: FirestoreErrorDomain, code: FirestoreErrorCode.Code.unavailable.rawValue)
+        #expect(FirebaseIdentityRepository.map(unavailable, networkAvailable: false) == .offline)
+        #expect(FirebaseIdentityRepository.map(unavailable, networkAvailable: true) == .temporarilyUnavailable)
+    }
+
+    @Test("Tiempos agotados", arguments: [
+        NSError(domain: FirestoreErrorDomain, code: FirestoreErrorCode.Code.deadlineExceeded.rawValue),
+        NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut),
+    ])
+    func timeouts(_ error: NSError) {
+        #expect(FirebaseIdentityRepository.map(error) == .timedOut)
+    }
+
+    @Test("Errores de Auth envuelven el error de red subyacente")
+    func authNetwork() {
+        let underlying = NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotConnectToHost)
+        let auth = NSError(domain: "FIRAuthErrorDomain", code: 17020, userInfo: [NSUnderlyingErrorKey: underlying])
+        #expect(FirebaseIdentityRepository.map(auth, networkAvailable: true) == .temporarilyUnavailable)
+        #expect(FirebaseIdentityRepository.map(NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet)) == .offline)
+    }
+
+    @Test("Permisos denegados")
+    func permission() {
+        #expect(FirebaseIdentityRepository.map(NSError(domain: FirestoreErrorDomain, code: FirestoreErrorCode.Code.permissionDenied.rawValue)) == .permissionDenied)
     }
 }

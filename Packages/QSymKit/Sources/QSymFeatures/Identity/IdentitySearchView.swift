@@ -20,12 +20,14 @@ struct IdentitySearchView: View {
                         "Usuario o QSym ID",
                         prompt: "@usuario o XXXX-XXXX-XXXX-XXXX",
                         text: $viewModel.query,
-                        message: "Búsqueda exacta: escribe el nombre completo o el ID."
+                        message: "Búsqueda exacta: escribe el nombre completo o el ID.",
+                        identifier: "searchField"
                     )
                     .onSubmit { Task { await viewModel.search() } }
 
                     Button("Buscar") { Task { await viewModel.search() } }
                         .buttonStyle(QSymPrimaryButtonStyle())
+                        .accessibilityIdentifier("searchSubmitButton")
                         .disabled(viewModel.query.trimmingCharacters(in: .whitespaces).isEmpty || viewModel.outcome == .searching)
 
                     result
@@ -56,9 +58,12 @@ struct IdentitySearchView: View {
                     .foregroundStyle(QSymPalette.silver)
                     .textSelection(.enabled)
             }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("searchResult")
         case .notFound:
             Text("No existe ninguna identidad con ese usuario o ID.")
                 .foregroundStyle(QSymPalette.silver)
+                .accessibilityIdentifier("searchNotFound")
         case .invalid(let message), .failed(let message):
             Text(message)
                 .foregroundStyle(QSymPalette.errorRed)

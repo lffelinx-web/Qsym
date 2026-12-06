@@ -2,10 +2,10 @@ rules_version = '2';
 
 // QSym — reglas de Cloud Firestore.
 //
-// Sprint 001-B2: reglas de identidad PROPUESTAS. Desarrolladas y probadas solo en el
-// Firebase Emulator Suite. NO se despliegan en remoto hasta su validación formal en el
-// Sprint 001-B3. La CI comprueba que este archivo coincide con la huella aprobada
-// (firestore.rules.sha256) y que se conserva la denegación por defecto del final.
+// Reglas de identidad PROPUESTAS (001-B2) y auditadas en el 001-B3. Probadas solo en el
+// Firebase Emulator Suite. NO se despliegan en remoto sin aprobación explícita de LF’AZ
+// (docs/DEPLOYMENT-RULES-PLAN.md). La CI comprueba que este archivo coincide con la huella
+// aprobada (firestore.rules.sha256), que compila y que se conserva la denegación final.
 //
 // Modelo:
 //   profiles/{qsymId}     perfil público (qsymId, username, displayName, createdAt)
@@ -49,11 +49,21 @@ service cloud.firestore {
         && !(username in reservedUsernames());
     }
 
-    // El cliente limita a 40 grafemas; aquí se acota el tamaño y se exigen extremos sin espacios.
+    // Política Unicode del nombre visible (docs/UNICODE-POLICY.md), aplicable en el servidor:
+    //  - 1 a 160 bytes UTF-8 (toUtf8().size(): unidad inequívoca). El cliente añade además
+    //    un límite de 40 grafemas, que las reglas no pueden medir.
+    //  - El único espacio permitido es U+0020, nunca al inicio ni al final ni repetido.
+    //  - Sin otros espacios Unicode (White_Space), sin controles Cc y sin controles
+    //    bidireccionales (U+200E, U+200F, U+202A–U+202E, U+2066–U+2069).
     function validDisplayName(name) {
       return name is string
-        && name.size() >= 1 && name.size() <= 160
-        && name.matches('^[^ ](.*[^ ])?$');
+        && name.size() >= 1
+        && name.toUtf8().size() <= 160
+        && !name.matches('(?s) .*')
+        && !name.matches('(?s).* ')
+        && !name.matches('(?s).*  .*')
+        && !name.matches('(?s).*[\\t\\n\\r\\x{0B}\\x{0C}\\x{85}\\x{A0}\\x{1680}\\x{2000}-\\x{200A}\\x{2028}\\x{2029}\\x{202F}\\x{205F}\\x{3000}].*')
+        && !name.matches('(?s).*[\\p{Cc}\\x{200E}\\x{200F}\\x{202A}-\\x{202E}\\x{2066}-\\x{2069}].*');
     }
 
     // Asociación privada: solo su propietario la lee. Se crea una sola vez y nunca cambia.

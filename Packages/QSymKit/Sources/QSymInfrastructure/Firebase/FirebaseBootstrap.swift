@@ -66,7 +66,8 @@ public enum FirebaseBootstrap {
             let settings = firestore.settings
             settings.host = "\(endpoint.host):\(endpoint.firestorePort)"
             settings.isSSLEnabled = false
-            settings.cacheSettings = MemoryCacheSettings()
+            // Caché persistente, como en producción: permite restaurar la identidad sin conexión.
+            settings.cacheSettings = PersistentCacheSettings()
             firestore.settings = settings
             return .success(FirebaseServices(environment: environment, auth: auth, firestore: firestore))
 
@@ -86,16 +87,16 @@ extension FirebaseBootstrap {
     /// sesiones distintas. No se usa en la app.
     private static let isolated = Mutex<[String: FirebaseServices]>([:])
 
-    static func makeIsolatedEmulatorServices(name: String, endpoint: EmulatorEndpoint) -> FirebaseServices {
+    static func makeIsolatedEmulatorServices(name: String, endpoint: EmulatorEndpoint, persistentCache: Bool = false) -> FirebaseServices {
         isolated.withLock { cache in
             if let existing = cache[name] { return existing }
-            let services = createIsolated(name: name, endpoint: endpoint)
+            let services = createIsolated(name: name, endpoint: endpoint, persistentCache: persistentCache)
             cache[name] = services
             return services
         }
     }
 
-    private static func createIsolated(name: String, endpoint: EmulatorEndpoint) -> FirebaseServices {
+    private static func createIsolated(name: String, endpoint: EmulatorEndpoint, persistentCache: Bool) -> FirebaseServices {
         let app: FirebaseApp
         do {
             let options = FirebaseOptions(googleAppID: emulatorGoogleAppID, gcmSenderID: emulatorSenderID)
@@ -110,7 +111,7 @@ extension FirebaseBootstrap {
         let settings = firestore.settings
         settings.host = "\(endpoint.host):\(endpoint.firestorePort)"
         settings.isSSLEnabled = false
-        settings.cacheSettings = MemoryCacheSettings()
+        settings.cacheSettings = persistentCache ? PersistentCacheSettings() : MemoryCacheSettings()
         firestore.settings = settings
         return FirebaseServices(environment: .emulator(endpoint), auth: auth, firestore: firestore)
     }

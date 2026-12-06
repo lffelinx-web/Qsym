@@ -55,7 +55,7 @@ public struct QSymEnvironment: Sendable {
         case .emulator, .remote:
             let services = try FirebaseBootstrap.configure(environment)
             let unavailable = UnavailableMessageStore()
-            let identities = FirebaseIdentityRepository(services: services)
+            let identities = ResilientIdentityRepository(base: FirebaseIdentityRepository(services: services))
             return QSymEnvironment(
                 backend: .firebase,
                 backendDescription: environment.displayName,

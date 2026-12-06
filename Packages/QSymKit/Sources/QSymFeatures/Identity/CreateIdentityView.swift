@@ -14,6 +14,7 @@ struct CreateIdentityView: View {
                 VStack(spacing: QSymSpacing.s) {
                     QSymMark(size: 96)
                     Text("Crea tu identidad QSym")
+                        .accessibilityIdentifier("createIdentityTitle")
                         .font(QSymTypography.title)
                         .foregroundStyle(QSymPalette.white)
                     Text("Connected by Design")
@@ -31,14 +32,16 @@ struct CreateIdentityView: View {
                         prompt: "Cómo te verán los demás",
                         text: $viewModel.displayNameInput,
                         message: viewModel.displayNameProblem,
-                        isError: viewModel.displayNameProblem != nil
+                        isError: viewModel.displayNameProblem != nil,
+                        identifier: "displayNameField"
                     )
                     QSymField(
                         "Nombre de usuario",
                         prompt: "ej. ada_lovelace",
                         text: $viewModel.usernameInput,
                         message: viewModel.usernameProblem ?? viewModel.usernamePreview.map { "Se guardará como \($0)" },
-                        isError: viewModel.usernameProblem != nil
+                        isError: viewModel.usernameProblem != nil,
+                        identifier: "usernameField"
                     )
                 }
 
@@ -46,6 +49,7 @@ struct CreateIdentityView: View {
                     Text(error)
                         .font(QSymTypography.caption)
                         .foregroundStyle(QSymPalette.errorRed)
+                        .accessibilityIdentifier("submissionError")
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
@@ -60,6 +64,7 @@ struct CreateIdentityView: View {
                 }
                 .buttonStyle(QSymPrimaryButtonStyle())
                 .disabled(!viewModel.canSubmit)
+                .accessibilityIdentifier("createIdentityButton")
 
                 Text("Tu QSym ID se genera al azar y no cambia nunca. El nombre de usuario es único y no podrá modificarse en esta versión.")
                     .font(QSymTypography.caption)

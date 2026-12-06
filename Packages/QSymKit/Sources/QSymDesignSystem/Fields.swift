@@ -7,8 +7,10 @@ public struct QSymField: View {
     @Binding private var text: String
     private let message: String?
     private let isError: Bool
+    private let identifier: String?
 
-    public init(_ title: String, prompt: String, text: Binding<String>, message: String? = nil, isError: Bool = false) {
+    public init(_ title: String, prompt: String, text: Binding<String>, message: String? = nil, isError: Bool = false, identifier: String? = nil) {
+        self.identifier = identifier
         self.title = title
         self.prompt = prompt
         self._text = text
@@ -24,6 +26,7 @@ public struct QSymField: View {
             TextField("", text: $text, prompt: Text(prompt).foregroundStyle(QSymPalette.silver.opacity(0.5)))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
+                .accessibilityIdentifier(identifier ?? title)
                 .foregroundStyle(QSymPalette.white)
                 .padding(.horizontal, QSymSpacing.m)
                 .frame(minHeight: 48)
@@ -36,6 +39,7 @@ public struct QSymField: View {
                 Text(message)
                     .font(QSymTypography.caption)
                     .foregroundStyle(isError ? QSymPalette.errorRed : QSymPalette.silver)
+                    .accessibilityIdentifier((identifier ?? title) + ".message")
             }
         }
     }

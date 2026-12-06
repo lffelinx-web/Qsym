@@ -98,6 +98,16 @@
                ReferencedContainer = "container:QSym.xcodeproj">
             </BuildableReference>
          </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "A1C0DE000000000000000705"
+               BuildableName = "QSymUITests.xctest"
+               BlueprintName = "QSymUITests"
+               ReferencedContainer = "container:QSym.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
    </TestAction>
    <LaunchAction

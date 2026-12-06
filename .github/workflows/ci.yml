@@ -27,7 +27,7 @@ jobs:
   ios:
     name: Build & Test (iOS Simulator)
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       # Toolchain validado: Xcode 26.6 / Swift 6.3.3 (mínimo declarado Swift 6.2).
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
@@ -64,6 +64,10 @@ jobs:
 
       - name: 4 · Pruebas unitarias e integración (Firebase Emulator Suite)
         run: scripts/ci/test-with-emulators.sh "${{ steps.sim.outputs.udid }}"
+
+      - name: Capturas del simulador
+        if: always()
+        run: scripts/ci/export-screenshots.sh
 
       - name: 5 · Resumen de resultados
         if: always()

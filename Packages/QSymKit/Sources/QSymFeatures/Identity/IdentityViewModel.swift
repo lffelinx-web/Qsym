@@ -27,6 +27,8 @@ public final class IdentityViewModel {
     public var usernameInput = ""
     public private(set) var isSubmitting = false
     public private(set) var submissionError: String?
+    /// `false` si la identidad se restauró desde la caché local sin confirmar con el servidor.
+    public private(set) var isConfirmedWithServer = true
 
     private let repository: any IdentityRepository
 
@@ -68,6 +70,11 @@ public final class IdentityViewModel {
             case .noSession, .authenticatedWithoutIdentity:
                 phase = .needsIdentity
             case .identity(let profile):
+                isConfirmedWithServer = true
+                phase = .ready(profile)
+            case .cachedIdentity(let profile):
+                // Sin conexión: se muestra la identidad guardada. Nunca se ofrece crear otra.
+                isConfirmedWithServer = false
                 phase = .ready(profile)
             }
         } catch {
@@ -98,10 +105,14 @@ public final class IdentityViewModel {
         do {
             phase = .ready(try await repository.createIdentity(username: username, displayName: displayName))
         } catch {
-            if error == .alreadyHasIdentity {
+            switch error {
+            case .alreadyHasIdentity:
                 // La sesión ya tiene identidad: se restaura en lugar de crear otra.
                 await start()
-            } else {
+            case .outcomeUnknown, .incompleteRecord:
+                // Resultado incierto o registro roto: se bloquea la creación hasta resolver el estado.
+                phase = .unresolved(message: error.errorDescription ?? "No se pudo confirmar tu identidad.")
+            default:
                 submissionError = error.errorDescription
             }
         }

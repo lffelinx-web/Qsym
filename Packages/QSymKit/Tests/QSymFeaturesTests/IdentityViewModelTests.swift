@@ -161,3 +161,39 @@ struct IdentitySearchViewModelTests {
         guard case .failed = vm.outcome else { Issue.record("Se esperaba .failed"); return }
     }
 }
+
+@MainActor
+@Suite("IdentityViewModel · resiliencia (001-B3)")
+struct IdentityViewModelResilienceTests {
+    @Test("Identidad desde caché: se muestra el perfil sin confirmar y nunca el formulario")
+    func cached() async {
+        let repo = StubIdentityRepository(restore: [.success(.cachedIdentity(sampleProfile())), .success(.identity(sampleProfile()))])
+        let vm = IdentityViewModel(repository: repo)
+        await vm.start()
+        #expect(vm.phase == .ready(sampleProfile()))
+        #expect(vm.isConfirmedWithServer == false)
+        await vm.start() // reconexión
+        #expect(vm.isConfirmedWithServer)
+        #expect(await repo.createCalls == 0)
+    }
+
+    @Test("Resultado incierto del registro: se bloquea la creación")
+    func outcomeUnknownBlocks() async {
+        let repo = StubIdentityRepository(restore: [.success(.noSession)], create: .failure(.outcomeUnknown))
+        let vm = IdentityViewModel(repository: repo)
+        await vm.start()
+        vm.displayNameInput = "Ada"; vm.usernameInput = "ada"
+        await vm.create()
+        guard case .unresolved = vm.phase else { Issue.record("Se esperaba .unresolved"); return }
+        #expect(vm.canSubmit == false)
+        await vm.create()
+        #expect(await repo.createCalls == 1)
+    }
+
+    @Test("Errores de red durante la restauración nunca llevan al formulario", arguments: [IdentityError.offline, .timedOut, .temporarilyUnavailable, .cancelled])
+    func networkErrorsNeverOfferCreation(_ error: IdentityError) async {
+        let vm = IdentityViewModel(repository: StubIdentityRepository(restore: [.failure(error)]))
+        await vm.start()
+        guard case .unresolved = vm.phase else { Issue.record("Se esperaba .unresolved para \(error)"); return }
+    }
+}

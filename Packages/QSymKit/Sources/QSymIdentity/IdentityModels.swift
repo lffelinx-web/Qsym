@@ -28,8 +28,11 @@ public enum SessionRestoration: Equatable, Sendable {
     case noSession
     /// Hay sesión de autenticación, pero todavía no existe una identidad QSym asociada.
     case authenticatedWithoutIdentity
-    /// La identidad está restaurada.
+    /// La identidad está restaurada y confirmada con el servidor.
     case identity(IdentityProfile)
+    /// Sin conexión con el servidor: la identidad se restauró desde la caché local
+    /// persistente (misma sesión y misma asociación). Se debe volver a confirmar al reconectar.
+    case cachedIdentity(IdentityProfile)
 }
 
 /// Consulta de búsqueda exacta.
@@ -50,7 +53,7 @@ public enum UsernameProblem: String, Equatable, Sendable {
 }
 
 public enum DisplayNameProblem: String, Equatable, Sendable {
-    case empty, tooLong, invalidCharacters
+    case empty, tooLong, tooManyBytes, invalidCharacters
 }
 
 /// Errores de identidad, independientes del backend.
@@ -60,8 +63,18 @@ public enum IdentityError: Error, Equatable, Sendable, LocalizedError {
     case usernameTaken
     /// Esta sesión ya tiene una identidad: nunca se crea una segunda.
     case alreadyHasIdentity
-    /// Error transitorio (red o servidor). El estado no se ha resuelto: no se debe crear nada.
+    /// El servidor no está disponible o no responde correctamente (hay red local).
+    /// El estado no se ha resuelto: no se debe crear nada.
     case temporarilyUnavailable
+    /// El dispositivo no tiene conexión de red.
+    case offline
+    /// La operación superó su tiempo máximo de espera.
+    case timedOut
+    /// Se intentó registrar una identidad, pero no se pudo confirmar si quedó guardada.
+    /// Hay que volver a restaurar antes de cualquier otra acción; nunca se crea otra a ciegas.
+    case outcomeUnknown
+    /// La operación se canceló (por ejemplo, al salir de la pantalla).
+    case cancelled
     /// Registro de identidad incompleto o con formato inesperado.
     case incompleteRecord
     case permissionDenied
@@ -86,11 +99,16 @@ public enum IdentityError: Error, Equatable, Sendable, LocalizedError {
             switch p {
             case .empty: "Escribe un nombre visible."
             case .tooLong: "El nombre visible admite como máximo \(DisplayName.maxLength) caracteres."
+            case .tooManyBytes: "El nombre visible es demasiado largo (máximo \(DisplayName.maxUTF8Bytes) bytes)."
             case .invalidCharacters: "El nombre visible contiene caracteres no permitidos."
             }
         case .usernameTaken: "Ese nombre de usuario ya está en uso."
         case .alreadyHasIdentity: "Esta sesión ya tiene una identidad QSym."
-        case .temporarilyUnavailable: "No se pudo contactar con el servidor. Tu identidad no se ha modificado; vuelve a intentarlo."
+        case .temporarilyUnavailable: "El servidor de QSym no está disponible en este momento. Tu identidad no se ha modificado."
+        case .offline: "No hay conexión a internet. Tu identidad no se ha modificado."
+        case .timedOut: "El servidor tardó demasiado en responder. Tu identidad no se ha modificado."
+        case .outcomeUnknown: "No se pudo confirmar si tu identidad se creó. Hay que comprobarlo antes de continuar."
+        case .cancelled: "Operación cancelada."
         case .incompleteRecord: "Tu registro de identidad está incompleto. No se creará otro automáticamente."
         case .permissionDenied: "El servidor rechazó la operación."
         case .randomGenerationFailed: "No se pudo generar un identificador seguro."
@@ -103,7 +121,7 @@ public enum IdentityError: Error, Equatable, Sendable, LocalizedError {
     /// Si la operación puede reintentarse sin riesgo.
     public var isRetryable: Bool {
         switch self {
-        case .temporarilyUnavailable, .idCollisionExhausted: true
+        case .temporarilyUnavailable, .offline, .timedOut, .outcomeUnknown, .idCollisionExhausted: true
         default: false
         }
     }
