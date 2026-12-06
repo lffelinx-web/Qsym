@@ -4,7 +4,7 @@ import Testing
 @testable import QSymFeatures
 
 actor FakeDiagnostics: DiagnosticsProviding {
-    var session: DiagnosticsSnapshot.Session = .none
+    var session: DiagnosticsSnapshot.Session = .absent
     var firestore: DiagnosticsSnapshot.FirestoreAccess = .deniedByRules
     var network: DiagnosticsSnapshot.Network = .available
     var failStart = false

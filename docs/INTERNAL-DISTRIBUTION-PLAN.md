@@ -88,7 +88,7 @@ openssl pkcs12 -export -inkey qsym-dist.key -in distribution.pem -out qsym-dist.
 *Settings → Environments → New environment* → `testflight`:
 
 - **Required reviewers:** la dirección de LF’AZ. Cada ejecución queda en espera hasta que alguien la apruebe.
-- **Deployment branches:** solo `main` y `sprint/*`.
+- **Deployment branches and tags:** solo la etiqueta `identity-preview/v*`, ninguna rama. Procedimiento completo y verificación en [GITHUB-PROTECTION-SETUP.md](GITHUB-PROTECTION-SETUP.md).
 - *Prevent self-review* activado si hay más de un revisor.
 
 **Secretos del entorno** (nunca del repositorio). Se cargan desde PowerShell sin que aparezcan en pantalla:
@@ -120,7 +120,7 @@ gh secret set ASC_API_ISSUER_ID --env testflight --repo lffelinx-web/Qsym
 
 ### 6.1 Compilación sin subida
 
-*Actions → Distribución interna (TestFlight) → Run workflow*. Elegir la rama, dejar el número de compilación vacío y `upload_to_testflight` sin marcar. El revisor aprueba el entorno y el workflow hace lo siguiente:
+*Actions → Distribución interna (TestFlight) → Run workflow*. Elegir la **etiqueta** `identity-preview/vN` (no una rama), la variante `diagnostics` (F0) o `identity`, dejar el número de compilación vacío y `upload_to_testflight` sin marcar. El revisor aprueba el entorno y el workflow hace lo siguiente:
 
 1. Comprueba Xcode 26.6, los guardrails y que las dependencias salen del `Package.resolved` versionado.
 2. Crea un llavero temporal y valida el certificado (*Apple Distribution* del Team ID) y el perfil:

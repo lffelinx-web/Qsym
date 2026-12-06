@@ -12,7 +12,9 @@ xcrun xcresulttool export attachments --path "$bundle" --output-path "$out" || {
 # Renombra cada captura con su nombre sugerido (manifest.json).
 if [[ -f "$out/manifest.json" ]]; then
   jq -r '.[].attachments[]? | "\(.exportedFileName)\t\(.suggestedHumanReadableName)"' "$out/manifest.json" | while IFS=$'\t' read -r file name; do
-    [[ -f "$out/$file" ]] && mv -f "$out/$file" "$out/${name// /_}" 2>/dev/null
+    # Solo [A-Za-z0-9._-]: upload-artifact rechaza comillas, dos puntos, etc. (adjuntos de depuración de XCTest).
+    safe=$(printf %s "$name" | tr -c "A-Za-z0-9._-" "_")
+    [[ -f "$out/$file" ]] && mv -f "$out/$file" "$out/$safe" 2>/dev/null
   done
 fi
 {

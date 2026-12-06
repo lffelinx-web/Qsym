@@ -45,7 +45,7 @@ public final class FirebaseDiagnostics: DiagnosticsProviding, @unchecked Sendabl
     }
 
     private func session() -> DiagnosticsSnapshot.Session {
-        guard let uid = auth.currentUser?.uid else { return .none }
+        guard let uid = auth.currentUser?.uid else { return .absent }
         let id = SessionIdentifier(uid: uid)
         return createdUID.withLock { $0 } == uid ? .createdThisLaunch(id) : .restored(id)
     }

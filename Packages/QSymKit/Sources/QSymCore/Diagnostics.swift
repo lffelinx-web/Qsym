@@ -16,7 +16,7 @@ public struct DiagnosticsSnapshot: Equatable, Sendable {
 
     public enum Session: Equatable, Sendable {
         /// No hay sesión en el llavero.
-        case none
+        case absent
         /// Sesión encontrada al arrancar (persistida en el llavero de iOS).
         case restored(SessionIdentifier)
         /// Sesión creada en este arranque con «Iniciar sesión anónima».

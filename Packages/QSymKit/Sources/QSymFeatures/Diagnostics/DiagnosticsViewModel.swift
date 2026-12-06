@@ -58,7 +58,7 @@ public final class DiagnosticsViewModel {
     }
 
     public var canStartSession: Bool {
-        if case .none = snapshot?.session { return true }
+        if case .absent? = snapshot?.session { return true }
         return false
     }
 
@@ -91,7 +91,7 @@ public final class DiagnosticsViewModel {
     private func sessionRow(_ session: DiagnosticsSnapshot.Session) -> Row {
         let title = "Sesión anónima (Firebase Auth)"
         switch session {
-        case .none:
+        case .absent:
             return Row(id: "diagAuth", title: title, value: "Sin sesión", detail: "No hay ninguna sesión guardada en este iPhone.", tone: .warning)
         case .restored:
             return Row(id: "diagAuth", title: title, value: "Restaurada del llavero",

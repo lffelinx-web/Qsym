@@ -28,11 +28,17 @@ function fields(o) { return Object.fromEntries(Object.entries(o).map(([k, v]) =>
 
 async function call(method, path, { token, body } = {}) {
   assert.ok(FS.startsWith('http://127.0.0.1:'), 'Solo el emulador local');
-  const r = await fetch(`${FS}/${path}`, {
+  let r;
+  try {
+    r = await fetch(`${FS}/${path}`, {
     method,
     headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
     body: body ? JSON.stringify(body) : undefined,
-  });
+    signal: AbortSignal.timeout(15_000),
+    });
+  } catch (e) {
+    return { status: 'timeout', body: { error: { status: String(e?.name ?? e) } } };
+  }
   let json = null;
   try { json = await r.json(); } catch { /* sin cuerpo */ }
   return { status: r.status, body: json };
@@ -212,27 +218,36 @@ test('C8 · Proyecciones obsoletas: pasar a privado exige borrarlas en el mismo 
   evidence(`proyecciones: publicar → ${publish.status}; a privado sin borrar → ${privateKeepingCards.status}, borrando → ${privateWithCleanup.status}; tarjeta/búsqueda tras privado → ${card.status}/${lookup.status}; republicar en privado → ${republishWhilePrivate.status}`);
 });
 
-test('C9 · Reserva de nombres: ilegible frente a «solo existencia» con transacciones', async () => {
+test('C9 · Reserva de nombres: ilegible frente a «solo existencia» con el flujo transaccional actual', async () => {
   const a = await user(); const b = await user();
-  const name = `nombre${rnd(3)}`;
-  const tx = async (token, coll) => {
-    const begin = await call('POST', `${ROOT}:beginTransaction`, { token, body: {} });
-    const t = encodeURIComponent(begin.body.transaction);
-    return call('GET', `${ROOT}/${coll}/${name}?transaction=${t}`, { token });
+  const taken = `nombre${rnd(3)}`; const free = `libre${rnd(3)}`;
+  // Flujo de la app (001-B2): transacción read-write → leer la reserva → si no existe, crearla en el commit.
+  const reserve = async (token, coll, name) => {
+    const begin = await call('POST', `${ROOT}:beginTransaction`, { token, body: { options: { readWrite: {} } } });
+    if (begin.status !== 200) return { read: `begin ${begin.status}`, commit: '-' };
+    const t = begin.body.transaction;
+    const read = await call('GET', `${ROOT}/${coll}/${name}?transaction=${encodeURIComponent(t)}`, { token });
+    if (read.status !== 404) {
+      await call('POST', `${ROOT}:rollback`, { token, body: { transaction: t } });
+      return { read: read.status, commit: '-', fields: Object.keys(read.body?.fields ?? {}).length };
+    }
+    const c = await call('POST', `${ROOT}:commit`, { token, body: { transaction: t, writes: [create(`${coll}/${name}`, {})] } });
+    return { read: read.status, commit: c.status };
   };
-  const hiddenCreate = await commit(a.token, [create(`usernamesHidden/${name}`, {})]);
-  const hiddenDup = await commit(b.token, [create(`usernamesHidden/${name}`, {})]);
-  const hiddenTxRead = await tx(b.token, 'usernamesHidden');
-  const existCreate = await commit(a.token, [create(`usernamesExistence/${name}`, {})]);
-  const existDup = await commit(b.token, [create(`usernamesExistence/${name}`, {})]);
-  const existTxRead = await tx(b.token, 'usernamesExistence');
-  const freeTxRead = await call('GET', `${ROOT}/usernamesExistence/libre${rnd(3)}`, { token: b.token });
-  evidence(`nombres ilegibles: duplicado → ${hiddenDup.status} (${hiddenDup.body?.error?.status ?? '-'}), lectura en transacción → ${hiddenTxRead.status}`);
-  evidence(`nombres «solo existencia»: duplicado → ${existDup.status} (${existDup.body?.error?.status ?? '-'}), lectura en transacción ocupado/libre → ${existTxRead.status}/${freeTxRead.status}, campos expuestos: ${Object.keys(existTxRead.body?.fields ?? {}).length}`);
+  const hiddenCreate = await commit(a.token, [create(`usernamesHidden/${taken}`, {})]);
+  const hiddenDup = await commit(b.token, [create(`usernamesHidden/${taken}`, {})]);
+  const hiddenTaken = await reserve(b.token, 'usernamesHidden', taken);
+  const hiddenFree = await reserve(b.token, 'usernamesHidden', free);
+  const existCreate = await commit(a.token, [create(`usernamesExistence/${taken}`, {})]);
+  const existDup = await commit(b.token, [create(`usernamesExistence/${taken}`, {})]);
+  const existTaken = await reserve(b.token, 'usernamesExistence', taken);
+  const existFree = await reserve(b.token, 'usernamesExistence', free);
+  evidence(`nombres ilegibles: duplicado directo → ${hiddenDup.status} (${hiddenDup.body?.error?.status ?? '-'}); flujo transaccional ocupado → lectura ${hiddenTaken.read}; libre → lectura ${hiddenFree.read}, commit ${hiddenFree.commit}`);
+  evidence(`nombres «solo existencia»: duplicado directo → ${existDup.status} (${existDup.body?.error?.status ?? '-'}); flujo transaccional ocupado → lectura ${existTaken.read} (campos ${existTaken.fields}); libre → lectura ${existFree.read}, commit ${existFree.commit}`);
   assert.equal(hiddenCreate.status, 200); assert.equal(existCreate.status, 200);
   assert.notEqual(hiddenDup.status, 200); assert.notEqual(existDup.status, 200);
-  assert.equal(existTxRead.status, 200); assert.equal(freeTxRead.status, 404);
-  assert.equal(Object.keys(existTxRead.body?.fields ?? {}).length, 0, 'Solo se revela la existencia');
+  assert.equal(existTaken.read, 200); assert.equal(existTaken.fields, 0, 'Solo se revela la existencia');
+  assert.equal(existFree.read, 404); assert.equal(existFree.commit, 200);
 });
 
 test('C10 · Límite de frecuencia por uid y su elusión con nuevas sesiones anónimas', async () => {
