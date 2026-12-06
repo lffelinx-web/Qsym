@@ -60,3 +60,14 @@ fastlane/report.xml
 fastlane/Preview.html
 fastlane/screenshots/**/*.png
 fastlane/test_output
+
+## QSym
+build/
+.DS_Store
+# Credenciales: nunca se versionan (ver SECURITY.md)
+GoogleService-Info.plist
+*.p12
+*.p8
+*.mobileprovision
+*.provisionprofile
+.env

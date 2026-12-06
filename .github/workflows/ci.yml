@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [main, 'sprint/**']
+  pull_request:
+  workflow_dispatch:
+
+# Permisos mínimos: solo lectura del repositorio.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  ios:
+    name: Build & Test (iOS Simulator)
+    runs-on: macos-26
+    timeout-minutes: 40
+    env:
+      # Xcode fijado para compilaciones reproducibles (incluye Swift 6.2+ y SDK iOS 26).
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 1 · Verificar Xcode y Swift
+        run: scripts/ci/verify-toolchain.sh
+
+      - name: Guardrails (credenciales y dependencias)
+        run: scripts/ci/check-guardrails.sh
+
+      - name: 2 · Resolver dependencias
+        run: scripts/ci/xcodebuild.sh resolve
+
+      - name: Seleccionar simulador
+        id: sim
+        run: echo "udid=$(scripts/ci/select-simulator.sh)" >> "$GITHUB_OUTPUT"
+
+      - name: 3 · Compilar para simulador
+        run: scripts/ci/xcodebuild.sh build "${{ steps.sim.outputs.udid }}"
+
+      - name: 4 · Ejecutar pruebas unitarias
+        run: scripts/ci/xcodebuild.sh test "${{ steps.sim.outputs.udid }}"
+
+      - name: 5 · Resumen de resultados
+        if: always()
+        run: scripts/ci/summarize-tests.sh
+
+      - name: 5 · Conservar registros y resultados
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qsym-ci-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/ci/
+          if-no-files-found: warn
+          retention-days: 30
