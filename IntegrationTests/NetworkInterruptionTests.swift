@@ -28,16 +28,18 @@ struct NetworkInterruptionTests {
     @Test("Se distinguen servidor caído, tiempo agotado y permisos denegados")
     func errorTaxonomy() async throws {
         let c = try proxied("netTaxonomy")
-        // Creación con el tiempo máximo por defecto (arranque en frío); las consultas cortadas usan 4 s.
+        // Creación con el tiempo máximo por defecto (arranque en frío); las consultas cortadas tienen su propio límite.
         let me = try await FirebaseIdentityRepository(services: c.services).createIdentity(username: Clients.username("tax"), displayName: DisplayName("Tax"))
-        let repo = FirebaseIdentityRepository(services: c.services, operationTimeout: .seconds(4))
 
-        // Primero el servidor «mudo» (la conexión se acepta pero no hay respuesta)…
-        c.set(.blackhole)
+        // Servidor «mudo»: un cliente nuevo cuya conexión se acepta pero nunca recibe respuesta.
+        // (Si se corta una conexión ya establecida, Firestore detecta la caída al instante y la
+        // clasifica como servidor no disponible; ese caso se prueba a continuación.)
+        let mute = try proxied("netTaxonomyMute")
+        mute.set(.blackhole)
         await #expect(throws: IdentityError.timedOut, "El servidor acepta pero no responde") {
-            try await repo.lookup(.qsymID(me.qsymID))
+            try await FirebaseIdentityRepository(services: mute.services, operationTimeout: .seconds(4)).lookup(.qsymID(me.qsymID))
         }
-        // …después, conexión rechazada con la red local disponible.
+        // Conexión establecida que se rechaza, con la red local disponible.
         c.set(.refuse)
         await #expect(throws: IdentityError.temporarilyUnavailable, "Conexión rechazada con red local disponible") {
             try await FirebaseIdentityRepository(services: c.services, operationTimeout: .seconds(20)).lookup(.qsymID(me.qsymID))
