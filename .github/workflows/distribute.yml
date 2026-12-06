@@ -1,9 +1,9 @@
 # Distribución interna de QSym 0.1.0 — Identity Preview (TestFlight).
 #
 # Procedimiento de LF’AZ (Nexum): firma en la nube de Apple con la clave de API de
-# App Store Connect. Cuatro secretos en el entorno protegido «testflight»:
-#   ASC_KEY_ID · ASC_ISSUER_ID · ASC_KEY_P8_BASE64 · QSYM_GOOGLE_SERVICE_INFO_BASE64
-# Variables del entorno: APPLE_TEAM_ID, APPLE_SIGNING_ENABLED, APPLE_UPLOAD_ENABLED.
+# App Store Connect. Mismos cuatro secretos que Galería/Horizonte + uno de Firebase, en el entorno «testflight»:
+#   ASC_KEY_ID · ASC_ISSUER_ID · ASC_KEY_P8 · APPLE_TEAM_ID · QSYM_GOOGLE_SERVICE_INFO_BASE64
+# Variables del entorno: APPLE_SIGNING_ENABLED, APPLE_UPLOAD_ENABLED.
 #
 # Barreras:
 # - Solo manual y solo desde etiquetas identity-preview/vN cuyo commit tenga la CI en verde.
@@ -54,7 +54,7 @@ jobs:
     timeout-minutes: 60
     environment: testflight
     env:
-      APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       BUILD_NUMBER: ${{ inputs.build_number }}
       VARIANT: ${{ inputs.variant }}
     steps:
@@ -97,7 +97,7 @@ jobs:
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         run: scripts/dist/archive.sh
 
       - name: Subir a TestFlight (solo con autorización explícita)
@@ -107,7 +107,7 @@ jobs:
           UPLOAD_AUTHORIZATION: ${{ inputs.authorization }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         run: scripts/dist/upload.sh
 
       - name: Subida a TestFlight omitida
