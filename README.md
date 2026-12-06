@@ -1,2 +1,2 @@
 # Qsym
-Quantumm Symmetry - Coonect by Design
+Quantum Symmetry - Connect by Design
