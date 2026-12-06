@@ -163,3 +163,30 @@ Sin 001-C · sin mensajería · sin TestFlight · sin plan Blaze · **sin despli
 2. **Autorizar el despliegue remoto** de `firebase/firestore.rules` (SHA-256 `9e58064c…ab85e`) en `lfaz-qsym-dev` según [DEPLOYMENT-RULES-PLAN.md](DEPLOYMENT-RULES-PLAN.md), indicando quién lo ejecuta.
 3. Autorizar después las pruebas de humo y la validación en los dos iPhone.
 4. Decidir sobre la propuesta de protección de `main`.
+
+## 11. Correcciones previas al despliegue (tras la aprobación técnica del 001-B3)
+
+Evidencia: la CI [47675020370](https://github.com/lffelinx-web/Qsym/actions/runs/47675020370) sobre `91c28e043b0e5e346a68ab0cfae46337b5bcea7a`. Pasaron 194 ejecuciones de pruebas, sin fallos ni omitidas, y no hay avisos del compilador en el código de QSym.
+
+| Corrección | Resultado | Verificación |
+| --- | --- | --- |
+| U+061C en el cliente y en el servidor | Rechazado en `DisplayName` y en `validDisplayName`. La lista explícita coincide con toda la propiedad Unicode `Bidi_Control` | [CI] Prueba unitaria de cobertura (los 0x110000 escalares) y 3 vectores nuevos. Auditoría de reglas: 8 válidos aceptados y **21** prohibidos rechazados (antes 18) |
+| Segundo registro remoto | Misma sesión, con QSym ID y usuario **distintos y libres**. Se prueba con precondición (como la app) y sobrescribiendo la asociación. Después se verifica que no quedó perfil ni reserva y que la asociación no cambió | [CI, emulador] 16/16 ✅ |
+| Archivos temporales del script de humo | `mktemp -d` único, `umask 077` y borrado garantizado con `trap`. La clave y el token van en cabeceras desde archivo: nunca en la salida ni en la línea de órdenes | [Windows] `--self-test` 10/10. Con `curl` simulado: 0 secretos en la salida y en los argumentos, y 0 restos tras `kill -TERM`. [CI] `--self-test` 10/10 |
+| Comprobación de la reversión | Lecturas, listados, escrituras y registro completo, con y sin sesión: todo 403. Opcionalmente, también la identidad de humo ya creada | [CI, emulador] 11/11 ✅ con `firebase.deny-all.json` |
+| Firebase Auth con denegación total | Documentado: el alta anónima sigue en 200. La reversión no desactiva el proveedor anónimo | [CI, emulador] comprobado en el modo `deny-all` |
+| Ejecución desde Windows o la consola | Consola con PowerShell (`Get-FileHash`, `Set-Clipboard`). CLI con `firebase.deny-all.json`, que sustituye a `jq`, `/tmp` y `<( )`. Script de humo en Git Bash | [Windows] Huellas idénticas (LF garantizado por `.gitattributes`) y script funcional. **La CLI no se probó en Windows: la estación no tiene Node.js**. [CI] La CLI con ambas configuraciones se ensaya en el emulador |
+| Huella definitiva | `firebase/firestore.rules`: `e5bd7ff55c3d2a28bc0873118b16a32ac5bdd433bda44dc5f4a1e6d79df7c35d` (sustituye a `9e58064c…ab85e`). La reversión no cambia: `61a677f4…dbff5` | [CI] Guardrails y ensayo |
+
+### Incidencias
+
+- **Bloqueo en la CI:** la primera ejecución de las correcciones (`b19b262`) quedó colgada en el ensayo y se canceló a los 90 minutos. Causa: el runner ignora SIGPIPE, y con eso `tr < /dev/urandom | head` de macOS no termina nunca. Solución: lectura acotada de 4 KiB y límite de 15 minutos para ese paso.
+- **Peticiones remotas involuntarias:** al validar el script en Windows con un `curl` simulado, la primera ejecución usó el `curl` real porque la ruta del simulador estaba mal escrita en `PATH`. Llegó a `lfaz-qsym-dev` lo siguiente:
+  - 4 peticiones de Firestore **sin sesión**: 2 lecturas, 1 escritura y 1 commit. Todas respondieron 403, porque el proyecto sigue con denegación total.
+  - 1 alta anónima con una clave **ficticia**, rechazada con 400.
+
+  No se creó ninguna cuenta ni se escribió ningún dato.
+
+### Estado
+
+Las reglas remotas siguen con denegación total. No se ha desplegado nada, no se ha borrado nada y la cuenta de prueba `9l0H3n…` se conserva. Las 11 capturas están en el artefacto `qsym-capturas-47675020370-1` y en el ZIP de la ejecución 47625457010 entregado a LF’AZ.
