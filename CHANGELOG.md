@@ -4,6 +4,11 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). V
 
 ## [Unreleased]
 
+### Añadido — F0 (diagnóstico interno) y 001-B4.0 (prototipo de reglas)
+- Pantalla de diagnóstico para compilaciones internas (`QSymDiagnostics`): versión, red, sesión anónima de Auth (restaurada o creada), identificador parcial y huella, acceso a Firestore (solo lectura) y reintento.
+- `distribute.yml` restringido a etiquetas `identity-preview/vN` con CI en verde (`verify-ref.sh`) y la variante `diagnostics`/`identity`. Procedimiento `docs/GITHUB-PROTECTION-SETUP.md`.
+- `prototypes/b4`: 11 capacidades de reglas verificadas en el emulador (workflow `b4-prototype.yml`). Informe `docs/SPRINT-001-B4.0-REPORT.md`.
+
 ### Añadido — Protecciones y preparación de la distribución interna
 - `smoke-test.sh`: modo remoto solo con `--remote`, transporte simulado obligatorio en `--mock`, lista de destinos por modo, emulador solo en el bucle local y parada en la primera petición sin respuesta. Arnés `test-smoke-guards.sh` (16 casos, sin red) en la CI.
 - `BuildBackendPolicy` y `Config/QSym-Info.plist`: Release usa `lfaz-qsym-dev` sin variables del esquema.
