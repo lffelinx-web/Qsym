@@ -17,5 +17,6 @@ if [[ -f "$out/manifest.json" ]]; then
 fi
 {
   echo "### Capturas del simulador"
-  ls -1 "$out" | grep -viE 'manifest' | sed 's/^/- /'
+  ls -1 "$out" | grep -viE "manifest" | sed "s/^/- /" || true
 } >> "$summary"
+exit 0

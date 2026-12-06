@@ -539,7 +539,7 @@
 			};
 			name = Release;
 		};
-		A1C0DE0000000000000000A09 /* Debug */ = {
+		A1C0DE000000000000000A09 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_IDENTITY = "-";
@@ -559,7 +559,7 @@
 			};
 			name = Debug;
 		};
-		A1C0DE0000000000000000A0A /* Release */ = {
+		A1C0DE000000000000000A0A /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_IDENTITY = "-";
