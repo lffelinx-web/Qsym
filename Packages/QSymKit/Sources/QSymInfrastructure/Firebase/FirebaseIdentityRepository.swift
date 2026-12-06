@@ -25,7 +25,7 @@ public final class FirebaseIdentityRepository: IdentityRepository, @unchecked Se
     public convenience init(
         services: FirebaseServices,
         generator: QSymIDGenerator = QSymIDGenerator(),
-        operationTimeout: Duration = .seconds(10),
+        operationTimeout: Duration = .seconds(20),
         network: any NetworkPathStatusProviding = NetworkPathStatus.shared
     ) {
         self.init(auth: services.auth, firestore: services.firestore, generator: generator, operationTimeout: operationTimeout, network: network)
