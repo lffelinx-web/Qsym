@@ -16,7 +16,8 @@ hash() { (sha256sum "$1" 2>/dev/null || shasum -a 256 "$1") | cut -d' ' -f1; }
 grep -q '"rules": "firebase/firestore.rules.deny-all"' firebase.deny-all.json \
   || { echo "::error::firebase.deny-all.json no apunta a firestore.rules.deny-all."; exit 1; }
 
-scripts/remote/smoke-test.sh --self-test
+# Protecciones del script (sin red: curl trampa, proxy cerrado y destinos .invalid).
+scripts/remote/testing/test-smoke-guards.sh | tee build/ci/smoke-guards.log
 
 status=0
 for step in "firebase.json identity" "firebase.deny-all.json deny-all"; do
