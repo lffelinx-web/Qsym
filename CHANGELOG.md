@@ -4,6 +4,12 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). V
 
 ## [Unreleased]
 
+### Añadido — Protecciones y preparación de la distribución interna
+- `smoke-test.sh`: modo remoto solo con `--remote`, transporte simulado obligatorio en `--mock`, lista de destinos por modo, emulador solo en el bucle local y parada en la primera petición sin respuesta. Arnés `test-smoke-guards.sh` (16 casos, sin red) en la CI.
+- `BuildBackendPolicy` y `Config/QSym-Info.plist`: Release usa `lfaz-qsym-dev` sin variables del esquema.
+- `distribute.yml` (manual, entorno `testflight`, sin subida por defecto) y `scripts/dist/`. Documentado en `docs/INTERNAL-DISTRIBUTION-PLAN.md`.
+- Compatibilidad con bash 3.2 (macOS) en los scripts.
+
 ### Cambiado — Correcciones previas al despliegue (resolución del 001-B3)
 - U+061C (ARABIC LETTER MARK) se rechaza en el cliente y en las reglas. La lista cubre ahora toda la propiedad Unicode `Bidi_Control`, y una prueba lo comprueba.
 - Huella de `firestore.rules`: `e5bd7ff55c3d2a28bc0873118b16a32ac5bdd433bda44dc5f4a1e6d79df7c35d` (sustituye a `9e58064c…ab85e`).

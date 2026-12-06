@@ -190,3 +190,59 @@ Evidencia: la CI [47675020370](https://github.com/lffelinx-web/Qsym/actions/runs
 ### Estado
 
 Las reglas remotas siguen con denegación total. No se ha desplegado nada, no se ha borrado nada y la cuenta de prueba `9l0H3n…` se conserva. Las 11 capturas están en el artefacto `qsym-capturas-47675020370-1` y en el ZIP de la ejecución 47625457010 entregado a LF’AZ.
+
+## 12. Protecciones del script de humo y preparación de la distribución interna
+
+Resolución de LF’AZ:
+
+- las reglas `e5bd7ff5…c35d` las publica LF’AZ manualmente desde la consola;
+- sin CLI, sin credenciales administrativas y sin pruebas remotas hasta la confirmación;
+- el PR #2 sigue en borrador.
+
+Evidencia: CI [47688135241](https://github.com/lffelinx-web/Qsym/actions/runs/47688135241) sobre `de18ba99d5489c68391d633ee4a4c33c274e476c`.
+
+- **Pruebas:** 208 de la app y 149 de los paquetes, sin fallos ni omitidas.
+- **Registro:** ninguna línea con ❌.
+
+### 12.1 Protecciones contra solicitudes remotas involuntarias
+
+| Protección | Verificación (sin solicitudes remotas) |
+| --- | --- |
+| Solo `--remote` contacta Google. Un plist sin `--remote` se rechaza | [Windows y CI] Salida 2, 0 peticiones |
+| `--remote` solo con un plist de `lfaz-qsym-dev` y `com.lfaz.qsym`, y nunca junto a `QSYM_SMOKE_MOCK` | [Windows y CI] Salida 2, 0 peticiones |
+| `--mock` usa un transporte simulado marcado (`QSYM-MOCK-TRANSPORT`) por su ruta, nunca el `curl` del PATH, y destinos `.invalid` | [Windows y CI] Sin transporte, mudo o con el `curl` del sistema: salida 3, 0 peticiones |
+| Lista de destinos por modo, comprobada antes de cada petición | [Windows y CI] `--self-test` 13/13, incluido el rechazo de googleapis.com en el modo simulado y de otros proyectos en el remoto |
+| `--emulator` solo en el bucle local | [Windows y CI] googleapis.com y 10.0.0.5 rechazados: salida 2 |
+| Detención en la primera petición sin respuesta | [Windows y CI] El modo `--remote` interceptado hace 1 intento, hacia lfaz-qsym-dev |
+| Ensayos simulados completos | [Windows y CI] identity 16/16 y deny-all 11/11, con 0 peticiones reales y 0 secretos |
+
+**Arnés:** `scripts/remote/testing/test-smoke-guards.sh`, 16 casos.
+
+- Aísla la red con un `curl` trampa en el PATH, comprobado antes de cada caso, y con proxys hacia `127.0.0.1:9`.
+- Lo ejecuta la CI en cada push, y el paso exige «0 fallidas» en el registro.
+- El ensayo contra el emulador (16/16 y 11/11) sigue igual.
+
+### 12.2 Distribución interna: QSym 0.1.0 — Identity Preview
+
+| Entregable | Estado |
+| --- | --- |
+| Backend fijado en la compilación (`Config/QSym-Info.plist` y `BuildBackendPolicy`). Release: remoto, sin anulación por entorno y plist obligatoriamente de `lfaz-qsym-dev`/`com.lfaz.qsym` | [CI] 7 pruebas unitarias. Compilación Release real con `QSymBackend=remote`, `QSymBackendOverridable=NO`, `QSymExpectedFirebaseProject=lfaz-qsym-dev`, `0.1.0` y sin plist en la compilación pública |
+| `distribute.yml`: solo manual, entorno protegido `testflight`, llavero temporal, archivado verificado, exportación **sin subida**, subida con doble condición, IPA nunca publicado | [CI] `check-distribution.sh` 14/14. **No ejecutado:** faltan los secretos |
+| Firma desde Windows con OpenSSL 3 (`.p12` compatible con el llavero de macOS) | [Windows] Generación comprobada (OpenSSL 3.5.7). [CI] Importación de un `.p12` ficticio en macOS |
+| Procedimiento | [INTERNAL-DISTRIBUTION-PLAN.md](INTERNAL-DISTRIBUTION-PLAN.md) y plan físico actualizado para el iPhone 15 Pro y el iPhone 11 ([PHYSICAL-VALIDATION-PLAN.md](PHYSICAL-VALIDATION-PLAN.md)) |
+
+### 12.3 Incidencias
+
+1. **Compatibilidad con bash 3.2 de macOS.**
+   - Causa: en `"«$var»"`, bash 3.2 lee los bytes de «»» como parte del nombre de la variable. Los 7 casos de rechazo terminaban con «unbound variable».
+   - Efecto: los rechazos seguían ocurriendo antes de cualquier petición, pero con un código de salida incorrecto. `signing.sh` tenía el mismo patrón.
+   - Ocultación: un `trap EXIT` ocultaba el fallo del arnés, y la CI 47685706374 salió verde con esos casos fallidos.
+   - Corrección: las variables van entre llaves, los traps conservan el código de salida y el paso de CI exige el resumen «0 fallidas».
+2. **Arranque en frío del emulador (CI 47681881344).** La primera conexión de la suite de integración coincidió con otros paquetes de pruebas: la sonda de 8 s se rindió y la lectura siguiente devolvió `unavailable`. Ahora se sondea hasta 90 s antes de las lecturas del servidor.
+3. Un error de compilación en esa corrección (`.unreachable(reason:)`), detectado por la CI 47684368148 y corregido.
+
+### 12.4 Estado
+
+- **Reglas:** el proyecto remoto sigue con denegación total. No se ha desplegado nada y no se ha hecho ninguna petición remota en esta fase.
+- **Datos:** no se han borrado cuentas ni datos.
+- **App:** no se ha archivado, firmado ni subido ninguna compilación.
