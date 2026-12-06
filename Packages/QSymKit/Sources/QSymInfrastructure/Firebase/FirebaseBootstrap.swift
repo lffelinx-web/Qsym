@@ -79,3 +79,39 @@ public enum FirebaseBootstrap {
         }
     }
 }
+
+extension FirebaseBootstrap {
+    /// Crea servicios Firebase **aislados** (app con nombre propio) contra el emulador.
+    /// Solo para pruebas de integración que necesitan varios clientes simultáneos con
+    /// sesiones distintas. No se usa en la app.
+    private static let isolated = Mutex<[String: FirebaseServices]>([:])
+
+    static func makeIsolatedEmulatorServices(name: String, endpoint: EmulatorEndpoint) -> FirebaseServices {
+        isolated.withLock { cache in
+            if let existing = cache[name] { return existing }
+            let services = createIsolated(name: name, endpoint: endpoint)
+            cache[name] = services
+            return services
+        }
+    }
+
+    private static func createIsolated(name: String, endpoint: EmulatorEndpoint) -> FirebaseServices {
+        let app: FirebaseApp
+        do {
+            let options = FirebaseOptions(googleAppID: emulatorGoogleAppID, gcmSenderID: emulatorSenderID)
+            options.projectID = endpoint.projectID
+            options.apiKey = emulatorAPIKey
+            FirebaseApp.configure(name: name, options: options)
+            app = FirebaseApp.app(name: name)!
+        }
+        let auth = Auth.auth(app: app)
+        auth.useEmulator(withHost: endpoint.host, port: endpoint.authPort)
+        let firestore = Firestore.firestore(app: app)
+        let settings = firestore.settings
+        settings.host = "\(endpoint.host):\(endpoint.firestorePort)"
+        settings.isSSLEnabled = false
+        settings.cacheSettings = MemoryCacheSettings()
+        firestore.settings = settings
+        return FirebaseServices(environment: .emulator(endpoint), auth: auth, firestore: firestore)
+    }
+}

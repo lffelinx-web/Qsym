@@ -1,0 +1,67 @@
+import QSymDesignSystem
+import QSymIdentity
+import SwiftUI
+
+/// Búsqueda exacta por @usuario o QSym ID. No hay listados ni búsquedas parciales.
+struct IdentitySearchView: View {
+    // @State: el ViewModel sobrevive a los redibujados de la vista padre.
+    @State private var viewModel: IdentitySearchViewModel
+
+    init(viewModel: IdentitySearchViewModel) {
+        _viewModel = State(initialValue: viewModel)
+    }
+
+    var body: some View {
+        ZStack {
+            QSymPalette.midnightBlue.ignoresSafeArea()
+            ScrollView {
+                VStack(spacing: QSymSpacing.m) {
+                    QSymField(
+                        "Usuario o QSym ID",
+                        prompt: "@usuario o XXXX-XXXX-XXXX-XXXX",
+                        text: $viewModel.query,
+                        message: "Búsqueda exacta: escribe el nombre completo o el ID."
+                    )
+                    .onSubmit { Task { await viewModel.search() } }
+
+                    Button("Buscar") { Task { await viewModel.search() } }
+                        .buttonStyle(QSymPrimaryButtonStyle())
+                        .disabled(viewModel.query.trimmingCharacters(in: .whitespaces).isEmpty || viewModel.outcome == .searching)
+
+                    result
+                }
+                .padding(QSymSpacing.l)
+            }
+        }
+        .navigationTitle("Buscar")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    @ViewBuilder
+    private var result: some View {
+        switch viewModel.outcome {
+        case .idle:
+            EmptyView()
+        case .searching:
+            ProgressView().tint(QSymPalette.teal)
+        case .found(let profile):
+            QSymCard {
+                Text(profile.displayName.rawValue)
+                    .font(QSymTypography.title)
+                    .foregroundStyle(QSymPalette.white)
+                Text(profile.username.handle)
+                    .foregroundStyle(QSymPalette.teal)
+                Text(profile.qsymID.formatted)
+                    .font(.system(.footnote, design: .monospaced))
+                    .foregroundStyle(QSymPalette.silver)
+                    .textSelection(.enabled)
+            }
+        case .notFound:
+            Text("No existe ninguna identidad con ese usuario o ID.")
+                .foregroundStyle(QSymPalette.silver)
+        case .invalid(let message), .failed(let message):
+            Text(message)
+                .foregroundStyle(QSymPalette.errorRed)
+        }
+    }
+}

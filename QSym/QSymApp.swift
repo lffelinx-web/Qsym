@@ -9,7 +9,7 @@ import SwiftUI
 @main
 struct QSymApp: App {
     private enum Root {
-        case ready(WelcomeViewModel)
+        case ready(identity: IdentityViewModel, status: WelcomeViewModel, environment: QSymEnvironment)
         case configurationError(String)
     }
 
@@ -20,11 +20,13 @@ struct QSymApp: App {
             let environment = try QSymEnvironment.fromProcess()
             _root = State(
                 initialValue: .ready(
-                    WelcomeViewModel(
+                    identity: IdentityViewModel(repository: environment.identityRepository),
+                    status: WelcomeViewModel(
                         identity: environment.identity,
                         backendName: environment.backendDescription,
                         connectivity: environment.connectivity
-                    )
+                    ),
+                    environment: environment
                 )
             )
         } catch {
@@ -36,8 +38,10 @@ struct QSymApp: App {
         WindowGroup {
             Group {
                 switch root {
-                case .ready(let welcome):
-                    WelcomeView(viewModel: welcome)
+                case .ready(let identity, let status, let environment):
+                    IdentityRootView(viewModel: identity, status: status) {
+                        IdentitySearchViewModel(repository: environment.identityRepository)
+                    }
                 case .configurationError(let message):
                     ConfigurationErrorView(message: message)
                 }

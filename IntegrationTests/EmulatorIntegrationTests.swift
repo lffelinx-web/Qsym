@@ -94,7 +94,7 @@ struct EmulatorIntegrationTests {
         }
     }
 
-    @Test("Reglas: un usuario autenticado tampoco puede escribir (denegación por defecto)")
+    @Test("Reglas: un usuario autenticado no puede escribir datos arbitrarios ni leer colecciones no autorizadas")
     func authenticatedWriteDenied() async throws {
         let services = try Integration.services()
         let gateway = FirebaseAnonymousAuthGateway(services: services)
@@ -103,8 +103,9 @@ struct EmulatorIntegrationTests {
         await expectPermissionDenied {
             try await services.firestore.collection("profiles").document(uid).setData(["displayName": "x"])
         }
+        // 001-B2: profiles/ es legible con sesión por diseño; la denegación por defecto se comprueba en otra colección.
         await expectPermissionDenied {
-            _ = try await services.firestore.collection("profiles").document(uid).getDocument(source: .server)
+            _ = try await services.firestore.collection("private").document(uid).getDocument(source: .server)
         }
     }
 

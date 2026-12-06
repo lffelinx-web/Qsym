@@ -8,6 +8,7 @@ import QSymMessaging
 public struct QSymEnvironment: Sendable {
     public let backend: BackendKind
     public let backendDescription: String
+    public let identityRepository: any IdentityRepository
     public let identity: any IdentityProviding
     public let conversations: any ConversationRepository
     public let messages: any MessageRepository
@@ -17,6 +18,7 @@ public struct QSymEnvironment: Sendable {
     public init(
         backend: BackendKind,
         backendDescription: String? = nil,
+        identityRepository: any IdentityRepository,
         identity: any IdentityProviding,
         conversations: any ConversationRepository,
         messages: any MessageRepository,
@@ -24,6 +26,7 @@ public struct QSymEnvironment: Sendable {
     ) {
         self.backend = backend
         self.backendDescription = backendDescription ?? backend.displayName
+        self.identityRepository = identityRepository
         self.identity = identity
         self.conversations = conversations
         self.messages = messages
@@ -33,9 +36,11 @@ public struct QSymEnvironment: Sendable {
     /// Entorno local: sin red, sin credenciales, sin persistencia.
     public static func local() -> QSymEnvironment {
         let store = InMemoryMessageStore()
+        let identities = InMemoryIdentityRepository()
         return QSymEnvironment(
             backend: .local,
-            identity: LocalIdentityProvider(),
+            identityRepository: identities,
+            identity: IdentitySessionProvider(repository: identities),
             conversations: store,
             messages: store
         )
@@ -50,10 +55,12 @@ public struct QSymEnvironment: Sendable {
         case .emulator, .remote:
             let services = try FirebaseBootstrap.configure(environment)
             let unavailable = UnavailableMessageStore()
+            let identities = FirebaseIdentityRepository(services: services)
             return QSymEnvironment(
                 backend: .firebase,
                 backendDescription: environment.displayName,
-                identity: PendingIdentityProvider(),
+                identityRepository: identities,
+                identity: IdentitySessionProvider(repository: identities),
                 conversations: unavailable,
                 messages: unavailable,
                 connectivity: FirestoreConnectivityProbe(services: services)

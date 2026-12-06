@@ -23,6 +23,25 @@ if grep -nE 'allow[^;]*:\s*if\s+true\s*;|allow\s+[a-z, ]+;\s*$' firebase/firesto
   echo "::error::firebase/firestore.rules contiene una regla permisiva."; fail=1
 fi
 
+# Solo se admiten las reglas autorizadas y verificadas: su huella debe coincidir con la aprobada.
+expected=$(tr -d '[:space:]' < firebase/firestore.rules.sha256)
+actual=$( (sha256sum firebase/firestore.rules 2>/dev/null || shasum -a 256 firebase/firestore.rules) | cut -d' ' -f1)
+if [[ "$expected" != "$actual" ]]; then
+  echo "::error::firebase/firestore.rules no coincide con la huella aprobada (firestore.rules.sha256)."
+  echo "Esperada: $expected · actual: $actual. Cualquier cambio de reglas exige pruebas y actualizar la huella en el mismo commit."
+  fail=1
+fi
+
+# La denegación por defecto debe seguir siendo el último bloque de reglas.
+if ! tr -s ' \n' ' ' < firebase/firestore.rules | grep -qE 'match /\{document=\*\*\} \{ allow read, write: if false; \} \} \}\s*$'; then
+  echo "::error::Falta la denegación por defecto final (match /{document=**} … if false)."; fail=1
+fi
+
+# Ninguna regla de lectura masiva (list) ni borrado.
+if grep -nE 'allow[^:]*\b(list|delete)\b' firebase/firestore.rules; then
+  echo "::error::Las reglas no pueden permitir list ni delete en el Sprint 001-B2."; fail=1
+fi
+
 # Solo autenticación anónima: el código no puede usar correo, teléfono ni otros proveedores.
 providers=$(grep -RInE 'EmailAuthProvider|PhoneAuthProvider|OAuthProvider|GoogleAuthProvider|createUser\(withEmail|signIn\(withEmail|verifyPhoneNumber|sendSignInLink|signIn\(with(Custom)?Token' QSym Packages/QSymKit/Sources || true)
 if [[ -n "$providers" ]]; then
