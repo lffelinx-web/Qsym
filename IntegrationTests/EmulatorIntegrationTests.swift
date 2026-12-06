@@ -27,7 +27,7 @@ enum Integration {
     /// de pruebas contra el mismo emulador (informe 001-B3, error 5). Un sondeo aislado de 8 s
     /// dejaba el cliente «sin conexión» y la siguiente lectura fallaba con `unavailable`.
     static func awaitFirestoreReachable() async -> ConnectivityStatus {
-        guard let services = try? services() else { return .unreachable }
+        guard let services = try? services() else { return .unreachable(reason: "sin configuración del emulador") }
         let probe = FirestoreConnectivityProbe(services: services, timeout: .seconds(8))
         var status = await probe.check()
         let deadline = ContinuousClock.now + .seconds(90)
