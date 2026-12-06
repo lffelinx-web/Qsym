@@ -66,6 +66,7 @@ jobs:
         run: scripts/ci/test-with-emulators.sh "${{ steps.sim.outputs.udid }}"
 
       - name: Ensayo de despliegue y reversión de reglas (emulador)
+        timeout-minutes: 15
         run: scripts/ci/check-deployment-procedure.sh
 
       - name: Capturas del simulador

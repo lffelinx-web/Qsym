@@ -40,6 +40,9 @@ check() { # descripción, códigos esperados (regex), código obtenido
   if [[ "$3" =~ ^($2)$ ]]; then echo "✅ $1 → $3"; pass=$((pass+1)); else echo "❌ $1 → $3 (esperado $2)"; fail=$((fail+1)); fi
 }
 http() { curl -sS -m 20 -o "$RESP" -w '%{http_code}' "$@" || echo "000"; }
+# Lectura ACOTADA de /dev/urandom: con SIGPIPE ignorado (p. ej. GitHub Actions), «tr < /dev/urandom | head»
+# no termina nunca en macOS. 4 KiB dan cientos de caracteres válidos.
+rand_chars() { { head -c 4096 /dev/urandom | LC_ALL=C tr -dc "$1" 2>/dev/null | head -c "$2"; } || true; }
 
 if [[ "${1:-}" == "--self-test" ]]; then
   for tool in curl sed tr head date mktemp; do
@@ -51,7 +54,7 @@ if [[ "${1:-}" == "--self-test" ]]; then
   # En Windows (NTFS) los bits POSIX no aplican: el directorio queda en el perfil privado del usuario.
   [[ "$mode" == "drwx------" || "${OSTYPE:-}" == msys* || "${OSTYPE:-}" == cygwin* ]] \
     && check "Permisos del directorio temporal ($mode)" 0 0 || check "Permisos del directorio temporal ($mode)" 0 1
-  ID=$(LC_ALL=C tr -dc '0-9A-HJKMNP-TV-Z' </dev/urandom | head -c16 || true)
+  ID=$(rand_chars '0-9A-HJKMNP-TV-Z' 16)
   [[ "$ID" =~ ^[0-9A-HJKMNP-TV-Z]{16}$ ]] && check "Generación de QSym ID aleatorio" 0 0 || check "Generación de QSym ID aleatorio" 0 1
   # «-H @archivo» (cabeceras desde archivo, fuera de la línea de órdenes) requiere curl ≥ 7.55.
   cv=$(curl --version | head -1 | cut -d' ' -f2); IFS=. read -r cmaj cmin _ <<<"$cv"
@@ -88,8 +91,8 @@ echo "Destino: $PROJECT · modo esperado: $expect"
 DB="projects/$PROJECT/databases/(default)"
 BASE="$FIRESTORE_URL/$DB/documents"
 COMMIT="$BASE:commit"
-rand_id() { LC_ALL=C tr -dc '0-9A-HJKMNP-TV-Z' </dev/urandom | head -c16 || true; }
-rand_name() { echo "smoke_$(LC_ALL=C tr -dc 'a-z0-9' </dev/urandom | head -c8 || true)"; }
+rand_id() { rand_chars '0-9A-HJKMNP-TV-Z' 16; }
+rand_name() { echo "smoke_$(rand_chars 'a-z0-9' 8)"; }
 
 # Registro completo (accounts + profiles + usernames) en un solo commit.
 # $4 = "precondition" (como la app) o "overwrite" (sin precondición en accounts: debe impedirlo la regla).
