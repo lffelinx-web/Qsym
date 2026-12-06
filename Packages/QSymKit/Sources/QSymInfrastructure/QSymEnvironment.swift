@@ -75,6 +75,7 @@ public struct QSymEnvironment: Sendable {
     ) throws(BackendConfigurationError) -> QSymEnvironment {
         let resolved = try BackendConfigurationResolver.resolve(
             environment: processInfo.environment,
+            policy: BuildBackendPolicy(infoDictionary: bundle.infoDictionary),
             googleServiceInfoURL: bundle.url(forResource: "GoogleService-Info", withExtension: "plist")
         )
         return try make(resolved)

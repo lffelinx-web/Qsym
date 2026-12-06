@@ -99,6 +99,88 @@ struct BackendConfigurationTests {
         #expect(try resolve(["QSYM_BACKEND": "remote"], plist: url) == .remote(googleServiceInfoPath: url.path, projectID: "qsym-test"))
     }
 
+    // MARK: Política de compilación (Info.plist), base de la compilación distribuida
+
+    /// Info.plist de una compilación Release (Config/QSym-Info.plist con sus ajustes).
+    private var releaseInfo: [String: Any] { [
+        "CFBundleIdentifier": "com.lfaz.qsym",
+        "QSymBackend": "remote",
+        "QSymBackendOverridable": "NO",
+        "QSymExpectedFirebaseProject": "lfaz-qsym-dev",
+    ] }
+
+    private func validPlist(project: String = "lfaz-qsym-dev", bundle: String = "com.lfaz.qsym") throws -> URL {
+        try plist([
+            "GOOGLE_APP_ID": "1:111111111111:ios:aaaaaaaaaaaaaaaa", "GCM_SENDER_ID": "111111111111",
+            "API_KEY": "fictitious-test-value", "PROJECT_ID": project, "BUNDLE_ID": bundle,
+        ])
+    }
+
+    @Test("Release: remoto sin ninguna variable de entorno")
+    func releaseRemoteWithoutEnvironment() throws {
+        let url = try validPlist()
+        let policy = BuildBackendPolicy(infoDictionary: releaseInfo)
+        #expect(policy == BuildBackendPolicy(defaultBackend: "remote", allowsEnvironmentOverride: false,
+                                             expectedFirebaseProject: "lfaz-qsym-dev", bundleIdentifier: "com.lfaz.qsym"))
+        #expect(try BackendConfigurationResolver.resolve(environment: [:], policy: policy, googleServiceInfoURL: url)
+                == .remote(googleServiceInfoPath: url.path, projectID: "lfaz-qsym-dev"))
+    }
+
+    @Test("Release: las variables de entorno no cambian el backend", arguments: ["local", "emulator", "remote"])
+    func releaseIgnoresEnvironment(_ value: String) throws {
+        let url = try validPlist()
+        let env = ["QSYM_BACKEND": value, "QSYM_EMULATOR_HOST": "127.0.0.1", "QSYM_FIREBASE_PROJECT_ID": "demo-x"]
+        #expect(try BackendConfigurationResolver.resolve(environment: env, policy: BuildBackendPolicy(infoDictionary: releaseInfo),
+                                                         googleServiceInfoURL: url)
+                == .remote(googleServiceInfoPath: url.path, projectID: "lfaz-qsym-dev"))
+    }
+
+    @Test("Release: un backend no remoto en el Info.plist es un error, nunca local")
+    func releaseRequiresRemote() {
+        var info = releaseInfo; info["QSymBackend"] = "local"
+        #expect(throws: BackendConfigurationError.distributionRequiresRemote("local")) {
+            try BackendConfigurationResolver.resolve(environment: [:], policy: BuildBackendPolicy(infoDictionary: info), googleServiceInfoURL: nil)
+        }
+        info["QSymBackend"] = "emulator"
+        #expect(throws: BackendConfigurationError.distributionRequiresRemote("emulator")) {
+            try BackendConfigurationResolver.resolve(environment: [:], policy: BuildBackendPolicy(infoDictionary: info), googleServiceInfoURL: nil)
+        }
+    }
+
+    @Test("Release: plist de otro proyecto o de otra app se rechaza")
+    func releaseRejectsWrongPlist() throws {
+        let policy = BuildBackendPolicy(infoDictionary: releaseInfo)
+        let other = try validPlist(project: "otro-proyecto")
+        #expect(throws: BackendConfigurationError.unexpectedFirebaseProject(expected: "lfaz-qsym-dev", found: "otro-proyecto")) {
+            try BackendConfigurationResolver.resolve(environment: [:], policy: policy, googleServiceInfoURL: other)
+        }
+        let otherApp = try validPlist(bundle: "com.lfaz.isocaus")
+        #expect(throws: BackendConfigurationError.bundleIdentifierMismatch(expected: "com.lfaz.qsym", found: "com.lfaz.isocaus")) {
+            try BackendConfigurationResolver.resolve(environment: [:], policy: policy, googleServiceInfoURL: otherApp)
+        }
+        #expect(throws: BackendConfigurationError.missingGoogleServiceInfo) {
+            try BackendConfigurationResolver.resolve(environment: [:], policy: policy, googleServiceInfoURL: nil)
+        }
+    }
+
+    @Test("La anulación solo se admite con un «sí» inequívoco", arguments: [
+        ("YES", true), ("true", true), ("1", true), ("NO", false), ("", false), ("$(QSYM_BACKEND_OVERRIDABLE)", false), ("quizá", false),
+    ])
+    func overridableParsing(_ raw: String, _ expected: Bool) {
+        #expect(BuildBackendPolicy(infoDictionary: ["QSymBackendOverridable": raw]).allowsEnvironmentOverride == expected)
+    }
+
+    @Test("Debug: el entorno puede elegir backend; sin claves se comporta como desarrollo")
+    func debugPolicy() throws {
+        let debug = BuildBackendPolicy(infoDictionary: ["QSymBackend": "local", "QSymBackendOverridable": "YES",
+                                                        "QSymExpectedFirebaseProject": "lfaz-qsym-dev"])
+        #expect(try BackendConfigurationResolver.resolve(environment: [:], policy: debug, googleServiceInfoURL: nil) == .local)
+        #expect(try BackendConfigurationResolver.resolve(environment: ["QSYM_BACKEND": "emulator"], policy: debug, googleServiceInfoURL: nil)
+                == .emulator(EmulatorEndpoint()))
+        #expect(BuildBackendPolicy(infoDictionary: nil) == .development)
+        #expect(BuildBackendPolicy(infoDictionary: ["QSymBackend": "$(QSYM_DEFAULT_BACKEND)"]).defaultBackend == "")
+    }
+
     @Test("Los errores tienen descripción legible")
     func descriptions() {
         #expect(BackendConfigurationError.missingGoogleServiceInfo.errorDescription?.contains("GoogleService-Info.plist") == true)

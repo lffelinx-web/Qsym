@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Uso: scripts/ci/xcodebuild.sh <resolve|build|test> [UDID]
-# build: compila QSym para el simulador SIN firma.
+# build: compila QSym para el simulador SIN firma (QSYM_CONFIGURATION=Release: configuración distribuida).
 # test: firma ad hoc («-», sin certificado) solo para la app anfitriona de integración,
 #       que necesita el llavero del simulador (Firebase Auth). Nunca usa certificados.
 #
@@ -35,18 +35,19 @@ case "$action" in
     ;;
   build|test)
     : "${udid:?UDID requerido}"
-    bundle="$out/$( [[ $action == build ]] && echo Build || echo Test ).xcresult"
+    config="${QSYM_CONFIGURATION:-Debug}"; suffix=""; [[ "$config" == Debug ]] || suffix="-$config"
+    bundle="$out/$( [[ $action == build ]] && echo Build || echo Test )$suffix.xcresult"
     rm -rf "$bundle"
     signing=()
     if [[ $action == build ]]; then
       signing=(CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO)
     fi
     xcodebuild "$action" "${common[@]}" ${build_flags[@]+"${build_flags[@]}"} \
-      -configuration Debug \
+      -configuration "$config" \
       -destination "platform=iOS Simulator,id=$udid" \
       -resultBundlePath "$bundle" \
       ${signing[@]+"${signing[@]}"} \
-      2>&1 | tee "$out/$action.log"
+      2>&1 | tee "$out/$action$suffix.log"
     ;;
   *)
     echo "Acción desconocida: $action" >&2

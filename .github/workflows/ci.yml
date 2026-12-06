@@ -62,6 +62,9 @@ jobs:
       - name: Verificar SDK enlazados
         run: scripts/ci/check-linked-sdks.sh
 
+      - name: Configuración distribuida (Release, backend remoto incrustado)
+        run: scripts/ci/check-release-config.sh "${{ steps.sim.outputs.udid }}"
+
       - name: 4 · Pruebas unitarias e integración (Firebase Emulator Suite)
         run: scripts/ci/test-with-emulators.sh "${{ steps.sim.outputs.udid }}"
 

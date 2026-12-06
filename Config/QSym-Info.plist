@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Claves de QSym que se combinan con el Info.plist generado por Xcode.
+  Los valores salen de ajustes de compilación del target QSym (project.pbxproj):
+    Debug:   QSYM_DEFAULT_BACKEND=local,  QSYM_BACKEND_OVERRIDABLE=YES (esquema y pruebas)
+    Release: QSYM_DEFAULT_BACKEND=remote, QSYM_BACKEND_OVERRIDABLE=NO  (TestFlight)
+  Lo interpreta BuildBackendPolicy (QSymInfrastructure/BackendConfiguration.swift).
+-->
+<plist version="1.0">
+<dict>
+	<key>QSymBackend</key>
+	<string>$(QSYM_DEFAULT_BACKEND)</string>
+	<key>QSymBackendOverridable</key>
+	<string>$(QSYM_BACKEND_OVERRIDABLE)</string>
+	<key>QSymExpectedFirebaseProject</key>
+	<string>$(QSYM_EXPECTED_FIREBASE_PROJECT)</string>
+</dict>
+</plist>

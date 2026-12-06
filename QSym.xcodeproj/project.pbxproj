@@ -398,6 +398,10 @@
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/QSym-Info.plist";
+				QSYM_BACKEND_OVERRIDABLE = YES;
+				QSYM_DEFAULT_BACKEND = local;
+				QSYM_EXPECTED_FIREBASE_PROJECT = "lfaz-qsym-dev";
 				INFOPLIST_KEY_CFBundleDisplayName = QSym;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -429,6 +433,14 @@
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/QSym-Info.plist";
+				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Distribution";
+				"CODE_SIGN_STYLE[sdk=iphoneos*]" = Manual;
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]" = "$(QSYM_DISTRIBUTION_PROFILE)";
+				QSYM_BACKEND_OVERRIDABLE = NO;
+				QSYM_DEFAULT_BACKEND = remote;
+				QSYM_DISTRIBUTION_PROFILE = "QSym App Store";
+				QSYM_EXPECTED_FIREBASE_PROJECT = "lfaz-qsym-dev";
 				INFOPLIST_KEY_CFBundleDisplayName = QSym;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;

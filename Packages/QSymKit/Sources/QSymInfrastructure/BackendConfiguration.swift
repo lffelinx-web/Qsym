@@ -63,6 +63,10 @@ public enum BackendConfigurationError: Error, Equatable, Sendable, LocalizedErro
     case unreadableGoogleServiceInfo
     case incompleteGoogleServiceInfo(missingKeys: [String])
     case conflictingConfiguration
+    /// Una compilación distribuida (sin anulación por entorno) solo admite el modo remoto.
+    case distributionRequiresRemote(String)
+    case unexpectedFirebaseProject(expected: String, found: String)
+    case bundleIdentifierMismatch(expected: String, found: String)
 
     public var errorDescription: String? {
         switch self {
@@ -82,31 +86,106 @@ public enum BackendConfigurationError: Error, Equatable, Sendable, LocalizedErro
             "A GoogleService-Info.plist le faltan claves obligatorias: \(keys.joined(separator: ", "))."
         case .conflictingConfiguration:
             "Firebase ya estaba configurado con otro entorno en este proceso."
+        case .distributionRequiresRemote(let value):
+            "Esta compilación distribuida solo admite el backend remoto (configurado: «\(value)»)."
+        case .unexpectedFirebaseProject(let expected, let found):
+            "GoogleService-Info.plist pertenece al proyecto «\(found)», pero esta compilación espera «\(expected)»."
+        case .bundleIdentifierMismatch(let expected, let found):
+            "GoogleService-Info.plist es para «\(found)», pero la app es «\(expected)»."
         }
     }
 }
 
-/// Resuelve el entorno de backend a partir de variables de entorno y del bundle.
+/// Política de backend fijada **en la compilación**, leída del `Info.plist` de la app.
 ///
-/// Variables:
-/// - `QSYM_BACKEND`: `local` (por defecto), `emulator` o `remote`.
+/// Las claves salen de ajustes de compilación (`Config/QSym-Info.plist`):
+/// - `QSymBackend` ← `QSYM_DEFAULT_BACKEND`: backend por defecto (`local`, `emulator`, `remote`).
+/// - `QSymBackendOverridable` ← `QSYM_BACKEND_OVERRIDABLE`: si `QSYM_BACKEND` del entorno
+///   puede cambiarlo. Debug: `YES` (esquema local, pruebas). Release: `NO`.
+/// - `QSymExpectedFirebaseProject` ← `QSYM_EXPECTED_FIREBASE_PROJECT`: proyecto que debe
+///   figurar en `GoogleService-Info.plist` (`lfaz-qsym-dev`).
+///
+/// Así, una compilación distribuida (TestFlight) usa el proyecto remoto correcto sin
+/// depender de variables del esquema de Xcode, que no existen fuera de Xcode.
+public struct BuildBackendPolicy: Equatable, Sendable {
+    public static let backendKey = "QSymBackend"
+    public static let overridableKey = "QSymBackendOverridable"
+    public static let expectedProjectKey = "QSymExpectedFirebaseProject"
+
+    public var defaultBackend: String
+    public var allowsEnvironmentOverride: Bool
+    public var expectedFirebaseProject: String?
+    public var bundleIdentifier: String?
+
+    public init(defaultBackend: String, allowsEnvironmentOverride: Bool, expectedFirebaseProject: String? = nil, bundleIdentifier: String? = nil) {
+        self.defaultBackend = defaultBackend
+        self.allowsEnvironmentOverride = allowsEnvironmentOverride
+        self.expectedFirebaseProject = expectedFirebaseProject
+        self.bundleIdentifier = bundleIdentifier
+    }
+
+    /// Sin claves de compilación (paquetes, app anfitriona de pruebas): local y anulable.
+    public static let development = BuildBackendPolicy(defaultBackend: "", allowsEnvironmentOverride: true)
+
+    /// Lee la política del `Info.plist`. Si existe la clave de anulación y no es un «sí»
+    /// inequívoco, la anulación queda **desactivada** (falla de forma segura).
+    public init(infoDictionary info: [String: Any]?) {
+        let info = info ?? [:]
+        func string(_ key: String) -> String? {
+            let value = (info[key] as? String)?.trimmingCharacters(in: .whitespaces) ?? ""
+            return value.isEmpty || value.hasPrefix("$(") ? nil : value
+        }
+        let overridable: Bool
+        switch info[Self.overridableKey] {
+        case nil: overridable = true
+        case let flag as Bool: overridable = flag
+        case let text as String: overridable = ["yes", "true", "1"].contains(text.lowercased())
+        default: overridable = false
+        }
+        self.init(
+            defaultBackend: string(Self.backendKey) ?? "",
+            allowsEnvironmentOverride: overridable,
+            expectedFirebaseProject: string(Self.expectedProjectKey),
+            bundleIdentifier: string("CFBundleIdentifier")
+        )
+    }
+}
+
+/// Resuelve el entorno de backend a partir de la política de compilación, las variables
+/// de entorno (solo si la política lo permite) y el bundle.
+///
+/// Variables (solo con `allowsEnvironmentOverride`):
+/// - `QSYM_BACKEND`: `local`, `emulator` o `remote`.
 /// - `QSYM_EMULATOR_HOST`, `QSYM_AUTH_EMULATOR_PORT`, `QSYM_FIRESTORE_EMULATOR_PORT`,
 ///   `QSYM_FIREBASE_PROJECT_ID` (solo emulador; el proyecto debe empezar por `demo-`).
 public enum BackendConfigurationResolver {
     public static let requiredGoogleServiceKeys = ["GOOGLE_APP_ID", "GCM_SENDER_ID", "API_KEY", "PROJECT_ID", "BUNDLE_ID"]
 
+    /// Resolución de desarrollo (sin política de compilación): equivale a `.development`.
     public static func resolve(
         environment: [String: String],
         googleServiceInfoURL: URL?
     ) throws(BackendConfigurationError) -> BackendEnvironment {
-        let raw = environment["QSYM_BACKEND"]?.trimmingCharacters(in: .whitespaces).lowercased() ?? ""
+        try resolve(environment: environment, policy: .development, googleServiceInfoURL: googleServiceInfoURL)
+    }
+
+    public static func resolve(
+        environment: [String: String],
+        policy: BuildBackendPolicy,
+        googleServiceInfoURL: URL?
+    ) throws(BackendConfigurationError) -> BackendEnvironment {
+        let override = policy.allowsEnvironmentOverride ? environment["QSYM_BACKEND"] : nil
+        let raw = (override ?? policy.defaultBackend).trimmingCharacters(in: .whitespaces).lowercased()
+        if !policy.allowsEnvironmentOverride && raw != "remote" {
+            throw .distributionRequiresRemote(raw.isEmpty ? "local" : raw)
+        }
         switch raw {
         case "", "local":
             return .local
         case "emulator":
             return .emulator(try emulatorEndpoint(from: environment))
         case "remote":
-            return try remote(googleServiceInfoURL)
+            return try remote(googleServiceInfoURL, policy: policy)
         default:
             throw .unknownBackend(raw)
         }
@@ -132,7 +211,7 @@ public enum BackendConfigurationResolver {
         return port
     }
 
-    static func remote(_ url: URL?) throws(BackendConfigurationError) -> BackendEnvironment {
+    static func remote(_ url: URL?, policy: BuildBackendPolicy = .development) throws(BackendConfigurationError) -> BackendEnvironment {
         guard let url, FileManager.default.fileExists(atPath: url.path) else { throw .missingGoogleServiceInfo }
         guard
             let data = try? Data(contentsOf: url),
@@ -143,6 +222,12 @@ public enum BackendConfigurationResolver {
         }
         guard missing.isEmpty, let projectID = plist["PROJECT_ID"] as? String else {
             throw .incompleteGoogleServiceInfo(missingKeys: missing)
+        }
+        if let expected = policy.expectedFirebaseProject, expected != projectID {
+            throw .unexpectedFirebaseProject(expected: expected, found: projectID)
+        }
+        if let bundle = policy.bundleIdentifier, let plistBundle = plist["BUNDLE_ID"] as? String, plistBundle != bundle {
+            throw .bundleIdentifierMismatch(expected: bundle, found: plistBundle)
         }
         return .remote(googleServiceInfoPath: url.path, projectID: projectID)
     }
