@@ -14,7 +14,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 smoke="$here/../smoke-test.sh"
 mock="$here/mock-transport.sh"
 T=$(mktemp -d "${TMPDIR:-/tmp}/qsym-guards.XXXXXXXX")
-trap 'rm -rf -- "$T"' EXIT
+trap 'rc=$?; rm -rf -- "$T"; exit "$rc"' EXIT   # conserva el código (bash 3.2)
 
 mkdir -p "$T/bin"
 cat >"$T/bin/curl" <<'TRAP'
@@ -77,9 +77,9 @@ for rules in identity deny-all; do
   summary=$(grep -E "^Resultado" "$st/out" || true)
   leaks=$(cat "$st/out" "$st/args" | grep -c "MOCK_TOKEN_SECRET\|demo-mock" || true)
   if [[ $got -eq 0 && "$(tripwire_count)" == "$before" && "$leaks" == 0 ]]; then
-    ok "Simulado «$rules»: ${summary#Resultado: } · 0 peticiones reales · 0 secretos en salida o argumentos"
+    ok "Simulado «${rules}»: ${summary#Resultado: } · 0 peticiones reales · 0 secretos en salida o argumentos"
   else
-    bad "Simulado «$rules»: salida $got, secretos $leaks"; sed 's/^/     /' "$st/out"
+    bad "Simulado «${rules}»: salida $got, secretos $leaks"; sed 's/^/     /' "$st/out"
   fi
 done
 

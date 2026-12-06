@@ -28,7 +28,7 @@ refuse() { echo "⛔ $1" >&2; exit "${2:-2}"; }
 
 # --- Archivos temporales privados con limpieza garantizada -------------------------------
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/qsym-smoke.XXXXXXXXXX")
-cleanup() { rm -rf -- "$WORK"; }
+cleanup() { local rc=$?; rm -rf -- "$WORK"; exit "$rc"; }   # conserva el código (bash 3.2)
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -131,8 +131,8 @@ case "$mode_flag" in
     plist="$target"; [[ -n "$plist" && -f "$plist" ]] || refuse "No se encuentra el plist: $plist"
     val() { sed -n "/<key>$1<\/key>/{n;s/.*<string>\(.*\)<\/string>.*/\1/p;}" "$plist" | tr -d '\r'; }
     PROJECT=$(val PROJECT_ID); BUNDLE=$(val BUNDLE_ID)
-    [[ "$PROJECT" == "lfaz-qsym-dev" ]] || refuse "Proyecto inesperado en el plist: «$PROJECT». Solo se admite lfaz-qsym-dev."
-    [[ "$BUNDLE" == "com.lfaz.qsym" ]] || refuse "Bundle inesperado en el plist: «$BUNDLE»."
+    [[ "$PROJECT" == "lfaz-qsym-dev" ]] || refuse "Proyecto inesperado en el plist: «${PROJECT}». Solo se admite lfaz-qsym-dev."
+    [[ "$BUNDLE" == "com.lfaz.qsym" ]] || refuse "Bundle inesperado en el plist: «${BUNDLE}»."
     [[ -z "${QSYM_SMOKE_MOCK:-}" ]] || refuse "QSYM_SMOKE_MOCK está definido: no se mezcla un ensayo simulado con el modo remoto."
     TRANSPORT=$(command -v curl) || refuse "No hay curl."
     printf 'X-Goog-Api-Key: %s\n' "$(val API_KEY)" >"$KEY_H"
@@ -142,7 +142,7 @@ case "$mode_flag" in
     ;;
   --emulator)
     host="${QSYM_EMULATOR_HOST:-127.0.0.1}"
-    [[ "$host" =~ ^(127\.0\.0\.1|localhost|::1|\[::1\])$ ]] || refuse "El emulador debe estar en el bucle local (recibido «$host»)."
+    [[ "$host" =~ ^(127\.0\.0\.1|localhost|::1|\[::1\])$ ]] || refuse "El emulador debe estar en el bucle local (recibido «${host}»)."
     [[ "$host" == "::1" ]] && host="[::1]"
     PROJECT="demo-qsym"; BUNDLE="com.lfaz.qsym"
     TRANSPORT=$(command -v curl) || refuse "No hay curl."
@@ -153,8 +153,8 @@ case "$mode_flag" in
     ;;
   --mock)
     # El transporte simulado es obligatorio y se usa por su ruta: nunca el curl del PATH.
-    [[ -n "$target" && -f "$target" && -x "$target" ]] || refuse "Transporte simulado no disponible: «$target». No se envía nada." 3
-    grep -q "QSYM-MOCK-TRANSPORT" "$target" || refuse "«$target» no es un transporte simulado de QSym. No se envía nada." 3
+    [[ -n "$target" && -f "$target" && -x "$target" ]] || refuse "Transporte simulado no disponible: «${target}». No se envía nada." 3
+    grep -q "QSYM-MOCK-TRANSPORT" "$target" || refuse "«${target}» no es un transporte simulado de QSym. No se envía nada." 3
     PROJECT="demo-qsym"; BUNDLE="com.lfaz.qsym"
     TRANSPORT="$target"
     printf 'X-Goog-Api-Key: demo-mock\n' >"$KEY_H"

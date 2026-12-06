@@ -18,6 +18,10 @@ grep -q '"rules": "firebase/firestore.rules.deny-all"' firebase.deny-all.json \
 
 # Protecciones del script (sin red: curl trampa, proxy cerrado y destinos .invalid).
 scripts/remote/testing/test-smoke-guards.sh | tee build/ci/smoke-guards.log
+# No basta el código de salida (en bash 3.2 un trap EXIT puede ocultarlo): se exige el resumen.
+tail -1 build/ci/smoke-guards.log | grep -qE '^Resultado: [0-9]+ correctas, 0 fallidas$' \
+  || { echo "::error::Las protecciones del script de humo no superaron todas las pruebas."; exit 1; }
+grep -q '❌' build/ci/smoke-guards.log && { echo "::error::Hay casos fallidos en smoke-guards.log."; exit 1; }
 
 status=0
 for step in "firebase.json identity" "firebase.deny-all.json deny-all"; do

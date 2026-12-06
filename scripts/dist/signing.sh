@@ -41,7 +41,7 @@ case "${1:-}" in
     # Comprobación del perfil: App Store, com.lfaz.qsym, equipo correcto, vigente y con el nombre esperado.
     security cms -D -i "$work/profile.mobileprovision" >"$work/profile.plist"
     pb() { /usr/libexec/PlistBuddy -c "Print :$1" "$work/profile.plist" 2>/dev/null || true; }
-    [[ "$(pb Name)" == "$QSYM_DIST_PROFILE_NAME" ]] || { echo "::error::El perfil no se llama «$QSYM_DIST_PROFILE_NAME»."; exit 1; }
+    [[ "$(pb Name)" == "$QSYM_DIST_PROFILE_NAME" ]] || { echo "::error::El perfil no se llama «${QSYM_DIST_PROFILE_NAME}»."; exit 1; }
     [[ "$(pb 'Entitlements:application-identifier')" == "${QSYM_APPLE_TEAM_ID}.com.lfaz.qsym" ]] \
       || { echo "::error::El perfil no es para ${QSYM_APPLE_TEAM_ID}.com.lfaz.qsym."; exit 1; }
     [[ -z "$(pb ProvisionedDevices)" ]] || { echo "::error::El perfil tiene dispositivos: no es de App Store."; exit 1; }
@@ -52,7 +52,7 @@ case "${1:-}" in
     uuid=$(pb UUID)
     cp "$work/profile.mobileprovision" "$profiles_new/$uuid.mobileprovision"
     cp "$work/profile.mobileprovision" "$profiles_old/$uuid.mobileprovision"
-    echo "Perfil «$QSYM_DIST_PROFILE_NAME» instalado (caduca: $expires)."
+    echo "Perfil «${QSYM_DIST_PROFILE_NAME}» instalado (caduca: $expires)."
     echo "QSYM_KEYCHAIN=$keychain" >>"$GITHUB_ENV"
     echo "QSYM_PROFILE_UUID=$uuid" >>"$GITHUB_ENV"
     ;;
