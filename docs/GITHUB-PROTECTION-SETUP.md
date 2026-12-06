@@ -57,7 +57,6 @@ El script hace exactamente lo descrito en A–D, no carga secretos y es idempote
    - tipo **Tag**, patrón `identity-preview/v*`;
    - ninguna rama.
 5. **Environment variables:**
-   - `APPLE_TEAM_ID` = `DQ8GKWMTSV`
    - `APPLE_SIGNING_ENABLED` = `true`
    - `APPLE_UPLOAD_ENABLED` = `false`
 6. **No añadir secretos todavía.**
@@ -97,7 +96,7 @@ bash scripts/github/verify-protections.sh --dispatch
 | --- | --- | --- | --- |
 | 1 | Entorno protegido | Script | Revisores obligatorios, sin bypass de administradores, política personalizada |
 | 2 | Solo etiquetas autorizadas | Script | Únicamente `tag:identity-preview/v*` |
-| 3 | Sin secretos; variables correctas | Script | 0 secretos; `APPLE_SIGNING_ENABLED=true`, `APPLE_TEAM_ID=DQ8GKWMTSV`, `APPLE_UPLOAD_ENABLED=false` |
+| 3 | Sin secretos; variables correctas | Script | 0 secretos; `APPLE_SIGNING_ENABLED=true`, `APPLE_UPLOAD_ENABLED=false` |
 | 4 | Rulesets activos | Script | Inmutables (update, deletion, non_fast_forward; sin bypass), creación (solo Admin) y protección de `main` |
 | 5 | Una rama no puede distribuir | `--dispatch` lanza el workflow desde `sprint/001-b-identity` | En *Actions*, el trabajo aparece **skipped**, sin pedir aprobación |
 | 6 | Etiqueta autorizada: espera aprobación y no hay secretos | Crear `identity-preview/v1` (§4 de INTERNAL-DISTRIBUTION-PLAN.md) y lanzar con `build_number=1` | *Waiting for review*. Al aprobar, pasa «Verificar referencia» (etiqueta y CI en verde) y **falla en «Configuración de Firebase»** con «Falta QSYM_GOOGLE_SERVICE_INFO_BASE64». Eso demuestra que no hay secretos |
@@ -109,7 +108,7 @@ El script de la comprobación 1–5 debe terminar con **0 fallidas**. Code puede
 
 ## 4. Secretos (solo con las siete comprobaciones en verde)
 
-Se cargan los mismos tres secretos que en Nexum, más el plist de Firebase. Los valores viajan por stdin: nunca aparecen en pantalla, en el historial ni en la línea de órdenes.
+Se cargan los **cuatro secretos habituales de LF’AZ** (mismos nombres y formato que en Galería y Horizonte), más el plist de Firebase. `-TeamId` vale `DQ8GKWMTSV` por defecto. Los valores viajan por stdin: nunca aparecen en pantalla, en el historial ni en la línea de órdenes.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\github\Set-QSymSecrets.ps1 `
@@ -130,10 +129,10 @@ Después:
 
 ```powershell
 gh secret list --env testflight --repo lffelinx-web/Qsym
-$env:QSYM_EXPECT_SECRETS = "4"; bash scripts/github/verify-protections.sh; Remove-Item Env:QSYM_EXPECT_SECRETS
+$env:QSYM_EXPECT_SECRETS = "5"; bash scripts/github/verify-protections.sh; Remove-Item Env:QSYM_EXPECT_SECRETS
 ```
 
-Deben aparecer exactamente `ASC_ISSUER_ID`, `ASC_KEY_ID`, `ASC_KEY_P8_BASE64` y `QSYM_GOOGLE_SERVICE_INFO_BASE64`.
+Deben aparecer exactamente `APPLE_TEAM_ID`, `ASC_ISSUER_ID`, `ASC_KEY_ID`, `ASC_KEY_P8` y `QSYM_GOOGLE_SERVICE_INFO_BASE64`: los cuatro habituales de Galería y Horizonte, más Firebase.
 
 ## 5. Reversión
 

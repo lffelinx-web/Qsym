@@ -8,7 +8,7 @@ umask 077
 [[ "${UPLOAD_ENABLED:-false}" == true ]] || { echo "::error::Subida no habilitada (APPLE_UPLOAD_ENABLED)."; exit 1; }
 [[ "${UPLOAD_AUTHORIZATION:-}" == UPLOAD_INTERNAL_TESTFLIGHT ]] || { echo "::error::Falta la autorización explícita."; exit 1; }
 [[ "${ASC_KEY_ID:-}" =~ ^[A-Z0-9]{10}$ ]] && [[ "${ASC_ISSUER_ID:-}" =~ ^[0-9a-fA-F-]{36}$ ]] || { echo "::error::Clave de API con formato no válido."; exit 1; }
-: "${ASC_KEY_P8_BASE64:?}" "${RUNNER_TEMP:?}"
+: "${ASC_KEY_P8:?}" "${RUNNER_TEMP:?}"
 ipa="$RUNNER_TEMP/qsym-ipa/QSym.ipa"
 expected=$(sed -nE 's/.*"ipa_sha256":"([0-9a-f]{64})".*/\1/p' build/dist/report/manifest.json)
 [[ -f "$ipa" && -n "$expected" && "$(shasum -a 256 "$ipa" | cut -d' ' -f1)" == "$expected" ]] \
@@ -17,7 +17,7 @@ SESSION="$(mktemp -d "$RUNNER_TEMP/qsym-upload.XXXXXXXX")"
 cleanup() { local rc=$?; case "$SESSION" in "$RUNNER_TEMP"/qsym-upload.*) rm -rf -- "$SESSION";; esac; exit "$rc"; }
 trap cleanup EXIT
 mkdir -p "$SESSION/keys"
-printf '%s' "$ASC_KEY_P8_BASE64" | base64 --decode >"$SESSION/keys/AuthKey_${ASC_KEY_ID}.p8"
+printf '%s\n' "$ASC_KEY_P8" >"$SESSION/keys/AuthKey_${ASC_KEY_ID}.p8"
 export API_PRIVATE_KEYS_DIR="$SESSION/keys"
 xcrun altool --upload-app --type ios --file "$ipa" --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" \
   2>&1 | tee build/dist/report/upload.log

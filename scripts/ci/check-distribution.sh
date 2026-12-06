@@ -21,10 +21,10 @@ grep -A5 '      variant:' "$wf" | grep -q 'default: diagnostics' && ok "Variante
 inj=$(awk -f scripts/ci/find-run-interpolation.awk "$wf" | grep '${{' || true)
 [[ -z "$inj" ]] && ok "Ninguna entrada se interpola en órdenes de shell" || bad "Interpolación en run: $inj"
 
-# Secretos: exactamente los cuatro previstos.
+# Secretos: los cuatro de LF’AZ (Galería/Horizonte) + el plist de Firebase.
 secrets=$(grep -oE 'secrets\.[A-Z0-9_]+' "$wf" | sort -u | sed 's/secrets\.//' | tr '\n' ' ')
-[[ "$secrets" == "ASC_ISSUER_ID ASC_KEY_ID ASC_KEY_P8_BASE64 QSYM_GOOGLE_SERVICE_INFO_BASE64 " ]] \
-  && ok "Cuatro secretos: $secrets" || bad "Secretos inesperados: $secrets"
+[[ "$secrets" == "APPLE_TEAM_ID ASC_ISSUER_ID ASC_KEY_ID ASC_KEY_P8 QSYM_GOOGLE_SERVICE_INFO_BASE64 " ]] \
+  && ok "Los cuatro secretos de LF’AZ + Firebase: $secrets" || bad "Secretos inesperados: $secrets"
 
 # Subida: doble condición (variable + frase de autorización) y nunca por defecto.
 grep -q "if: inputs.authorization == 'UPLOAD_INTERNAL_TESTFLIGHT' && vars.APPLE_UPLOAD_ENABLED == 'true'" "$wf" \
@@ -44,7 +44,7 @@ vr refs/tags/v1 tag && bad "verify-ref acepta una etiqueta ajena" || ok "verify-
 vr "refs/tags/identity-preview/v1;x" tag && bad "verify-ref acepta una etiqueta malformada" || ok "verify-ref rechaza etiquetas malformadas"
 for n in 0 10000 '1;id' '$(id)' '-1' '' '01'; do
   BUILD_NUMBER="$n" VARIANT=diagnostics APPLE_TEAM_ID=DQ8GKWMTSV ASC_KEY_ID=ABCDEFGHIJ ASC_ISSUER_ID=00000000-0000-0000-0000-000000000000 \
-    ASC_KEY_P8_BASE64=x RUNNER_TEMP="$(mktemp -d)" scripts/dist/archive.sh >/dev/null 2>&1 \
+    ASC_KEY_P8=x RUNNER_TEMP="$(mktemp -d)" scripts/dist/archive.sh >/dev/null 2>&1 \
     && bad "archive.sh acepta el número de compilación «$n»" || true
 done
 ok "archive.sh rechaza números de compilación no válidos (0, 10000, inyección, vacío, ceros a la izquierda)"

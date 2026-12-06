@@ -7,7 +7,7 @@
 #
 # Entradas por ENTORNO (nunca interpoladas en la línea de órdenes del workflow):
 #   BUILD_NUMBER (1–9999), VARIANT (diagnostics|identity), APPLE_TEAM_ID,
-#   ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8_BASE64 (secretos), y el plist ya instalado
+#   ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 (secretos), y el plist ya instalado
 #   por firebase-config.sh.
 # Resultado: build/dist/report/ (sin secretos). El IPA queda en $RUNNER_TEMP y NO se sube.
 set -euo pipefail
@@ -20,7 +20,7 @@ case "${VARIANT:-}" in diagnostics) diag=YES ;; identity) diag=NO ;; *) echo "::
 [[ "${APPLE_TEAM_ID:-}" == DQ8GKWMTSV ]] || { echo "::error::Equipo de Apple inesperado."; exit 1; }
 [[ "${ASC_KEY_ID:-}" =~ ^[A-Z0-9]{10}$ ]] || { echo "::error::ASC_KEY_ID con formato no válido."; exit 1; }
 [[ "${ASC_ISSUER_ID:-}" =~ ^[0-9a-fA-F-]{36}$ ]] || { echo "::error::ASC_ISSUER_ID con formato no válido."; exit 1; }
-: "${ASC_KEY_P8_BASE64:?Falta ASC_KEY_P8_BASE64}"
+: "${ASC_KEY_P8:?Falta ASC_KEY_P8}"
 : "${RUNNER_TEMP:?}"
 BUNDLE_ID=com.lfaz.qsym
 
@@ -30,7 +30,8 @@ echo "QSYM_SIGN_SESSION=$SESSION" >>"${GITHUB_ENV:-/dev/null}"
 cleanup() { local rc=$?; case "$SESSION" in "$RUNNER_TEMP"/qsym-sign.*) rm -rf -- "$SESSION";; esac; exit "$rc"; }
 trap cleanup EXIT
 
-printf '%s' "$ASC_KEY_P8_BASE64" | base64 --decode >"$SESSION/AuthKey.p8"
+# ASC_KEY_P8 contiene el PEM en texto, como en Galería y Horizonte.
+printf '%s\n' "$ASC_KEY_P8" >"$SESSION/AuthKey.p8"
 openssl pkey -in "$SESSION/AuthKey.p8" -check -noout >/dev/null 2>&1 \
   || { echo "::error::La clave .p8 no es válida (no se muestra su contenido)."; exit 1; }
 AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$SESSION/AuthKey.p8"

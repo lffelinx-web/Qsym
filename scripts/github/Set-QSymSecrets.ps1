@@ -1,7 +1,7 @@
 ﻿# Carga los CUATRO secretos de QSym en el entorno protegido «testflight».
 # Ejecutar en Windows PowerShell 5.1 o PowerShell 7, en la estación de LF’AZ, SOLO después de superar
 # scripts/github/verify-protections.sh (docs/GITHUB-PROTECTION-SETUP.md §6).
-# Mismo procedimiento que Nexum: los valores viajan por stdin a «gh secret set»,
+# Como en Nexum, los valores viajan por stdin a «gh secret set»,
 # nunca en la línea de órdenes, en el historial ni en pantalla. Nunca pegues la .p8 en un chat.
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\github\Set-QSymSecrets.ps1 -P8Path C:\privado\AuthKey_XXXXXXXXXX.p8 `
@@ -12,7 +12,8 @@ param(
     [Parameter(Mandatory)][string]$P8Path,
     [Parameter(Mandatory)][ValidatePattern('^[A-Z0-9]{10}$')][string]$KeyId,
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-fA-F-]{36}$')][string]$IssuerId,
-    [Parameter(Mandatory)][string]$GoogleServiceInfoPath
+    [Parameter(Mandatory)][string]$GoogleServiceInfoPath,
+    [ValidatePattern('^[A-Z0-9]{10}$')][string]$TeamId = 'DQ8GKWMTSV'
 )
 $ErrorActionPreference = 'Stop'
 $Repo = 'lffelinx-web/Qsym'
@@ -32,6 +33,9 @@ $p8 = (Resolve-Path -LiteralPath $P8Path).Path
 if ([IO.Path]::GetExtension($p8) -ne '.p8') { throw 'Selecciona el archivo .p8 de App Store Connect.' }
 $p8Bytes = [IO.File]::ReadAllBytes($p8)
 if ($p8Bytes.Length -lt 100 -or $p8Bytes.Length -gt 8192) { throw 'Tamaño inesperado de la clave; no se cargó.' }
+$p8Text = [Text.Encoding]::UTF8.GetString($p8Bytes)
+if (-not $p8Text.TrimStart().StartsWith('-----BEGIN PRIVATE KEY-----')) { throw 'El archivo no parece una clave .p8 (PEM). No se cargó.' }
+if ($TeamId -ne 'DQ8GKWMTSV') { Write-Warning "Team ID distinto del de LF’AZ (DQ8GKWMTSV): la distribución lo rechazará." }
 
 # GoogleService-Info.plist: debe ser de lfaz-qsym-dev y com.lfaz.qsym.
 $plistPath = (Resolve-Path -LiteralPath $GoogleServiceInfoPath).Path
@@ -68,13 +72,14 @@ function Set-QSymSecret([string]$Name, [string]$Value) {
     $p.Dispose()
 }
 try {
-    Set-QSymSecret 'ASC_KEY_P8_BASE64' ([Convert]::ToBase64String($p8Bytes))
+    Set-QSymSecret 'ASC_KEY_P8' $p8Text
+    Set-QSymSecret 'APPLE_TEAM_ID' $TeamId
     Set-QSymSecret 'ASC_KEY_ID' $KeyId
     Set-QSymSecret 'ASC_ISSUER_ID' $IssuerId
     Set-QSymSecret 'QSYM_GOOGLE_SERVICE_INFO_BASE64' ([Convert]::ToBase64String($plistBytes))
 } finally {
-    [Array]::Clear($p8Bytes, 0, $p8Bytes.Length)
+    [Array]::Clear($p8Bytes, 0, $p8Bytes.Length); $p8Text = $null
     [Array]::Clear($plistBytes, 0, $plistBytes.Length)
 }
-Write-Output "Cuatro secretos cargados en el entorno $Environment mediante stdin. No se ha lanzado ninguna compilación."
+Write-Output "Cinco secretos (los cuatro habituales + Firebase) cargados en el entorno $Environment mediante stdin. No se ha lanzado ninguna compilación."
 Write-Output "Comprueba los nombres con: gh secret list --env $Environment --repo $Repo  (el contenido no se puede volver a leer)."

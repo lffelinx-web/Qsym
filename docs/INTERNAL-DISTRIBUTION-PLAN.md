@@ -12,8 +12,17 @@ Revisión de solo lectura de las apps de LF’AZ. No se ha modificado nada en el
 | --- | --- | --- |
 | Isocaus | fastlane match: certificado `KU44C648PA` cifrado en la rama `certificados` de su repositorio privado | `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8_BASE64` |
 | **Nexum** | **Firma en la nube de Apple**: archivo sin firmar y exportación con `-allowProvisioningUpdates` y la clave de API. El certificado Apple Distribution lo gestiona Apple en la nube | Los mismos tres, cargados con `scripts/set-apple-secrets.ps1` por stdin |
+| Galería (`Galer-a-FV-Nas`) y Horizonte | fastlane match (`readonly: false`): certificado y perfil cifrados en la rama `certificados` **del propio repositorio, que es público**. Contraseña derivada de la `.p8`. `fastlane beta` firma y sube | **Los cuatro habituales:** `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` (PEM en texto) y `APPLE_TEAM_ID` |
 
-**QSym usa el procedimiento de Nexum**, por tres motivos:
+**Decisión para QSym:** los **mismos cuatro secretos y formato** que Galería y Horizonte, más uno de Firebase, con la **firma en la nube** de Nexum. No se reutiliza el almacén match de Galería y Horizonte, por tres motivos:
+
+- Copiarlo a QSym, que también es público, **publicaría material de firma**, aunque vaya cifrado. LF’AZ lo prohíbe.
+- Habría que leer el almacén de otras apps.
+- Con `readonly: false`, match podría **crear un certificado de distribución nuevo**, y el equipo tiene un cupo limitado.
+
+> **Observación de seguridad, para LF’AZ, sin cambios hechos:** en Galería y Horizonte, el certificado y la clave privada de distribución están cifrados en una rama de un repositorio **público**. Su protección depende solo de que la `.p8` no se filtre, y la contraseña de match se deriva de ella. Conviene valorar si esos repositorios deben ser privados o usar la firma en la nube.
+
+Ventajas de la firma en la nube para QSym:
 
 - **Reutiliza la identidad de distribución vigente del equipo `DQ8GKWMTSV` por la vía autorizada:** Apple aplica el certificado gestionado en la nube. No hay que exportar, copiar ni revocar ningún certificado, ni tocar el almacén cifrado de Isocaus.
 - **Perfil de aprovisionamiento:** con la clave de API, Xcode crea o reutiliza automáticamente el perfil App Store de `com.lfaz.qsym`, sin pasos manuales. El script verifica después que el perfil incrustado es de App Store, sin dispositivos y para `DQ8GKWMTSV.com.lfaz.qsym`.
@@ -21,20 +30,20 @@ Revisión de solo lectura de las apps de LF’AZ. No se ha modificado nada en el
 
 **Condición:** la clave de API debe tener un rol que permita la firma en la nube (*Admin*, o el que ya use Nexum con éxito). Si LF’AZ reutiliza la **misma clave** que Nexum, los valores ya están en su poder por la vía habitual. No se pueden recuperar de los secretos de GitHub de Nexum, y no hace falta.
 
-## 2. Los cuatro secretos
+## 2. Secretos: los cuatro habituales + Firebase
 
 | Secreto | Contenido | Origen |
 | --- | --- | --- |
 | `ASC_KEY_ID` | Identificador de la clave de API (10 caracteres) | App Store Connect → *Users and Access → Integrations* |
 | `ASC_ISSUER_ID` | Issuer ID (UUID) | Misma página |
-| `ASC_KEY_P8_BASE64` | Clave `.p8` en Base64 | Archivo `.p8` que LF’AZ conserva |
-| `QSYM_GOOGLE_SERVICE_INFO_BASE64` | `GoogleService-Info.plist` de `lfaz-qsym-dev` en Base64 | Secreto adicional de Firebase: el único que no existe en Nexum |
+| `ASC_KEY_P8` | Contenido de la `.p8` **en texto** (PEM), igual que en Galería y Horizonte | Archivo `.p8` que LF’AZ conserva |
+| `APPLE_TEAM_ID` | `DQ8GKWMTSV` | Igual que en Galería y Horizonte |
+| `QSYM_GOOGLE_SERVICE_INFO_BASE64` | `GoogleService-Info.plist` de `lfaz-qsym-dev` en Base64 | **Secreto adicional de Firebase**, el único nuevo |
 
 Se guardan en el **entorno protegido `testflight`**, no en el repositorio. Así la CI pública y cualquier ejecución que no sea una etiqueta autorizada y aprobada no pueden leerlos. Se cargan con `scripts/github/Set-QSymSecrets.ps1` (§4 de [GITHUB-PROTECTION-SETUP.md](GITHUB-PROTECTION-SETUP.md)).
 
 **Variables del entorno** (no secretas, las crea `Set-QSymProtections.ps1`):
 
-- `APPLE_TEAM_ID=DQ8GKWMTSV`
 - `APPLE_SIGNING_ENABLED=true`
 - `APPLE_UPLOAD_ENABLED=false`
 
@@ -88,7 +97,7 @@ gh variable set APPLE_UPLOAD_ENABLED --env testflight --repo lffelinx-web/Qsym -
 
 En App Store Connect:
 
-- Responder a la pregunta de cumplimiento de exportación. Es una declaración de LF’AZ: QSym solo usa el cifrado estándar del sistema.
+- Responder a la pregunta de cumplimiento de exportación. Es una declaración de LF’AZ: QSym solo usa el cifrado estándar del sistema. En Horizonte, LF’AZ la fija en el Info.plist (`ITSAppUsesNonExemptEncryption = false`). Si LF’AZ lo confirma para QSym, se añadiría `INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO` y la pregunta dejaría de aparecer.
 - Añadir la compilación al grupo interno «LF’AZ Identity Preview».
 
 En cada iPhone:

@@ -3,7 +3,7 @@
 # Solo lectura (usa «gh api --jq»; no necesita jq). Con --dispatch, además lanza distribute.yml
 # desde una rama para comprobar que se omite (comprobación 5). Las comprobaciones 6 y 7 son manuales.
 # Uso: bash scripts/github/verify-protections.sh [--dispatch]
-#      QSYM_EXPECT_SECRETS=4 bash scripts/github/verify-protections.sh   (después de cargar los secretos)
+#      QSYM_EXPECT_SECRETS=5 bash scripts/github/verify-protections.sh   (después de cargar los secretos)
 set -uo pipefail
 R=lffelinx-web/Qsym
 pass=0; fail=0
@@ -24,7 +24,7 @@ if gh api "repos/$R/environments/testflight" >/dev/null 2>&1; then
   expect="${QSYM_EXPECT_SECRETS:-0}"
   [[ "$nsec" == "$expect" ]] && ok "3. Secretos en testflight: $nsec (esperado $expect)" || bad "3. Secretos en testflight: «$nsec» (esperado $expect)"
   vars=$(q "repos/$R/environments/testflight/variables" '[.variables[] | .name + "=" + .value] | sort | join(" ")')
-  [[ "$vars" == "APPLE_SIGNING_ENABLED=true APPLE_TEAM_ID=DQ8GKWMTSV APPLE_UPLOAD_ENABLED=false" ]] \
+  [[ "$vars" == "APPLE_SIGNING_ENABLED=true APPLE_UPLOAD_ENABLED=false" ]] \
     && ok "3b. Variables: $vars" || bad "3b. Variables: «$vars»"
 else
   bad "1. El entorno testflight no existe"

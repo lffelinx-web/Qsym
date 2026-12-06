@@ -39,7 +39,6 @@ if (-not ($policies -contains 'tag:identity-preview/v*')) {
 foreach ($p in $policies) { if ($p -ne 'tag:identity-preview/v*') { Write-Warning "Política adicional en el entorno: $p (revísala)" } }
 
 # 2. Variables del entorno (no secretas). La subida queda DESACTIVADA.
-& $gh variable set APPLE_TEAM_ID --env testflight --repo $Repo --body 'DQ8GKWMTSV' | Out-Null
 & $gh variable set APPLE_SIGNING_ENABLED --env testflight --repo $Repo --body 'true' | Out-Null
 & $gh variable set APPLE_UPLOAD_ENABLED --env testflight --repo $Repo --body 'false' | Out-Null
 
