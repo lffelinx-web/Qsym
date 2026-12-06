@@ -4,6 +4,17 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). V
 
 ## [Unreleased]
 
+### Cambiado — Correcciones previas al despliegue (resolución del 001-B3)
+- U+061C (ARABIC LETTER MARK) se rechaza en el cliente y en las reglas. La lista cubre ahora toda la propiedad Unicode `Bidi_Control`, y una prueba lo comprueba.
+- Huella de `firestore.rules`: `e5bd7ff55c3d2a28bc0873118b16a32ac5bdd433bda44dc5f4a1e6d79df7c35d` (sustituye a `9e58064c…ab85e`).
+- `smoke-test.sh`:
+  - El segundo registro usa otro QSym ID y otro usuario, ambos libres, con y sin precondición.
+  - Archivos temporales privados (`mktemp -d`, `umask 077`) con limpieza garantizada. La clave y el token van en cabeceras desde archivo.
+  - Verificación de la reversión con lecturas y escrituras, con y sin sesión.
+  - Modos `--self-test` y `--emulator`.
+- Reversión por CLI con `firebase.deny-all.json`, sin `jq` ni `/tmp`. Procedimientos por consola y PowerShell para Windows.
+- La CI ensaya el despliegue y la reversión en el emulador con el mismo script de humo. Las capturas se publican como un artefacto independiente.
+
 ### Añadido — Sprint 001-B3 (seguridad, persistencia y resiliencia)
 - `RetryPolicy` (espera exponencial, jitter, cancelación) y `ResilientIdentityRepository` (reintentos y reconciliación de registros con resultado incierto, sin duplicados).
 - Taxonomía de errores: `offline`, `timedOut`, `temporarilyUnavailable`, `permissionDenied`, `outcomeUnknown` y `cancelled`. Tiempo máximo por operación (20 s).

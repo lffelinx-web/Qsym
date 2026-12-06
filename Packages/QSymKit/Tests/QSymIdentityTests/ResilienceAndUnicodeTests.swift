@@ -131,10 +131,24 @@ struct UnicodePolicyTests {
     @Test("Se rechazan", arguments: [
         ("Ada\u{0007}", DisplayNameProblem.invalidCharacters), ("Ada\u{202E}nimda", .invalidCharacters),
         ("\u{2066}Ada", .invalidCharacters), ("Ada\u{200F}", .invalidCharacters), ("Ada\u{007F}", .invalidCharacters),
+        ("Ada\u{061C}", .invalidCharacters), ("\u{061C}علي", .invalidCharacters), ("علي\u{061C}123", .invalidCharacters),
         ("", .empty), ("\u{2028}", .empty),
     ])
     func rejected(_ input: String, _ problem: DisplayNameProblem) {
         #expect(throws: IdentityError.invalidDisplayName(problem)) { try DisplayName(input) }
+    }
+
+    @Test("La lista explícita cubre exactamente la propiedad Unicode Bidi_Control")
+    func bidiControlCoverage() {
+        // Las reglas de Firestore usan la misma lista explícita (RE2 no garantiza \p{Bidi_Control}).
+        let explicit = Set<UInt32>([0x061C, 0x200E, 0x200F]).union(0x202A...0x202E).union(0x2066...0x2069)
+        var bidiControl = Set<UInt32>()
+        for value in UInt32(0)...0x10FFFF {
+            guard let scalar = Unicode.Scalar(value) else { continue }
+            if scalar.properties.isBidiControl { bidiControl.insert(value) }
+            if explicit.contains(value) { #expect(DisplayName.isForbidden(scalar), "U+\(String(value, radix: 16, uppercase: true))") }
+        }
+        #expect(bidiControl == explicit)
     }
 
     @Test("Límite doble: 40 grafemas y 160 bytes UTF-8")

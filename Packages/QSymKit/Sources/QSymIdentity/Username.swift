@@ -49,7 +49,7 @@ public struct Username: Hashable, Sendable, Codable, CustomStringConvertible {
 /// - NFC; cualquier secuencia de espacios Unicode se colapsa en un único U+0020 y se recorta.
 /// - 1–40 grafemas (límite de interfaz, solo cliente) **y** como máximo 160 bytes UTF-8
 ///   (límite que el servidor comprueba con `toUtf8().size()`).
-/// - Sin caracteres de control (Cc) ni de control bidireccional (U+200E, U+200F, U+202A–U+202E, U+2066–U+2069).
+/// - Sin caracteres de control (Cc) ni de control bidireccional (U+061C, U+200E, U+200F, U+202A–U+202E, U+2066–U+2069).
 /// - Se admiten emoji y secuencias ZWJ.
 public struct DisplayName: Hashable, Sendable, Codable, CustomStringConvertible {
     public static let maxLength = 40
@@ -73,7 +73,7 @@ public struct DisplayName: Hashable, Sendable, Codable, CustomStringConvertible 
     static func isForbidden(_ scalar: Unicode.Scalar) -> Bool {
         if scalar.properties.generalCategory == .control { return true }
         switch scalar.value {
-        case 0x200E, 0x200F, 0x202A...0x202E, 0x2066...0x2069: return true
+        case 0x061C, 0x200E, 0x200F, 0x202A...0x202E, 0x2066...0x2069: return true
         default: return false
         }
     }

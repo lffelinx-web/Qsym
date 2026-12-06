@@ -54,7 +54,7 @@ service cloud.firestore {
     //    un límite de 40 grafemas, que las reglas no pueden medir.
     //  - El único espacio permitido es U+0020, nunca al inicio ni al final ni repetido.
     //  - Sin otros espacios Unicode (White_Space), sin controles Cc y sin controles
-    //    bidireccionales (U+200E, U+200F, U+202A–U+202E, U+2066–U+2069).
+    //    bidireccionales (U+061C, U+200E, U+200F, U+202A–U+202E, U+2066–U+2069).
     function validDisplayName(name) {
       return name is string
         && name.size() >= 1
@@ -63,7 +63,7 @@ service cloud.firestore {
         && !name.matches('(?s).* ')
         && !name.matches('(?s).*  .*')
         && !name.matches('(?s).*[\\t\\n\\r\\x{0B}\\x{0C}\\x{85}\\x{A0}\\x{1680}\\x{2000}-\\x{200A}\\x{2028}\\x{2029}\\x{202F}\\x{205F}\\x{3000}].*')
-        && !name.matches('(?s).*[\\p{Cc}\\x{200E}\\x{200F}\\x{202A}-\\x{202E}\\x{2066}-\\x{2069}].*');
+        && !name.matches('(?s).*[\\p{Cc}\\x{061C}\\x{200E}\\x{200F}\\x{202A}-\\x{202E}\\x{2066}-\\x{2069}].*');
     }
 
     // Asociación privada: solo su propietario la lee. Se crea una sola vez y nunca cambia.

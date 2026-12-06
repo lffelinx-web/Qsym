@@ -17,7 +17,7 @@
 | Longitud en bytes | ≤ 160 bytes UTF-8 | `toUtf8().size() <= 160` |
 | Espacios | Solo U+0020, nunca al inicio, al final ni repetido | Rechaza el espacio inicial, final o doble, y \t \n \r VT FF NEL NBSP U+1680 U+2000–U+200A U+2028 U+2029 U+202F U+205F U+3000 |
 | Controles | Rechaza Cc | Rechaza `\p{Cc}` |
-| Controles bidireccionales | Rechaza U+200E, U+200F, U+202A–U+202E y U+2066–U+2069 | Igual |
+| Controles bidireccionales (propiedad Unicode `Bidi_Control` completa) | Rechaza U+061C, U+200E, U+200F, U+202A–U+202E y U+2066–U+2069 | Igual |
 | Emoji y ZWJ | Permitidos | Permitidos |
 
 **Por qué bytes y no `size()`:** la referencia de reglas define `size()` como «número de caracteres» sin precisar la unidad ([rules.String](https://firebase.google.com/docs/reference/rules/rules.String)). `toUtf8().size()` es inequívoco.

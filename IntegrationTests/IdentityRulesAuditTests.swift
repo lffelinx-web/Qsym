@@ -39,7 +39,8 @@ struct IdentityRulesAuditTests {
             ("vacío", ""), ("espacio inicial", " Ada"), ("espacio final", "Ada "), ("espacio doble", "Ada  B"),
             ("tabulador", "Ada\tB"), ("salto de línea", "Ada\nB"), ("NBSP", "Ada\u{00A0}B"), ("ideográfico", "Ada\u{3000}B"),
             ("separador de línea", "Ada\u{2028}B"), ("BEL", "Ada\u{0007}"), ("DEL", "Ada\u{007F}"), ("NUL", "Ada\u{0000}B"),
-            ("RLO", "Ada\u{202E}nimda"), ("RLM", "Ada\u{200F}"), ("LRI", "\u{2066}Ada"), ("161 bytes", String(repeating: "a", count: 161)),
+            ("RLO", "Ada\u{202E}nimda"), ("RLM", "Ada\u{200F}"), ("LRI", "\u{2066}Ada"),
+            ("ALM", "Ada\u{061C}"), ("ALM inicial", "\u{061C}علي"), ("ALM entre cifras", "علي\u{061C}123"), ("161 bytes", String(repeating: "a", count: 161)),
             ("número", "__NUMBER__"), ("mapa", "__MAP__"),
         ]
         for (label, name) in serverForbidden {

@@ -1,6 +1,6 @@
 # Auditoría de reglas de Firestore — Sprint 001-B3
 
-Archivo auditado: `firebase/firestore.rules` (SHA-256 `9e58064ce0bc3ebc70a9616efcb5932e12efd88ec0ca6649d8e886ac0d4ab85e`). Todas las pruebas se han hecho **solo en el emulador**.
+Archivo auditado: `firebase/firestore.rules` (SHA-256 `9e58064ce0bc3ebc70a9616efcb5932e12efd88ec0ca6649d8e886ac0d4ab85e` en el cierre del 001-B3; la huella vigente, tras añadir U+061C, está en `firebase/firestore.rules.sha256` y en DEPLOYMENT-RULES-PLAN.md). Todas las pruebas se han hecho **solo en el emulador**.
 
 ## 1. Revisión de las condiciones
 
