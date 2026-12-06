@@ -4,7 +4,7 @@
 
 QSym es la plataforma de comunicación de LF’AZ. Su primera implementación será la mensajería instantánea para iOS.
 
-> Estado: **Sprint 001-B1 — Integración de infraestructura (Firebase).** El 001-A está cerrado y fusionado. Todavía no hay mensajería ni identidad QSym reales.
+> Estado: **Sprint 001-B2 — QSym Identity**, implementado y probado contra el emulador. Ya funciona la identidad anónima con nombre de usuario único, QSym ID, código QR personal y búsqueda exacta. Todavía no hay mensajería.
 
 [![CI](https://github.com/lffelinx-web/Qsym/actions/workflows/ci.yml/badge.svg)](https://github.com/lffelinx-web/Qsym/actions/workflows/ci.yml)
 
@@ -14,6 +14,7 @@ QSym es la plataforma de comunicación de LF’AZ. Su primera implementación se
 | --- | --- |
 | Xcode | 26.x · **probado: 26.6 (17F113)** |
 | Swift: versión mínima declarada | **6.2** (`swift-tools-version: 6.2`, modo de lenguaje Swift 6) |
+| Swift: mínimo efectivo con las dependencias actuales | **6.2.3** (lo exige Firebase 13.2.0; equivale a Xcode 26.2 o posterior) |
 | Swift: versión probada | **6.3.3** (la incluida en Xcode 26.6, en el ejecutor `macos-26` de la CI) |
 | iOS (mínimo) | 26.0 |
 | Gestor de dependencias | Swift Package Manager |
@@ -21,7 +22,13 @@ QSym es la plataforma de comunicación de LF’AZ. Su primera implementación se
 | Firebase iOS SDK | 13.2.0, exacto (FirebaseCore, FirebaseAuth y FirebaseFirestore) |
 | Emulator Suite (opcional) | firebase-tools 15.38.1 · Node.js 20+ · Java 21+ |
 
-> **Mínima declarada y probada.** El paquete exige Swift 6.2 como mínimo y la CI lo comprueba. El toolchain validado oficialmente es **Xcode 26.6 con Swift 6.3.3**: con esa combinación pasan la compilación y las pruebas. Las versiones entre 6.2 y 6.3.3 deberían funcionar, pero no se prueban en la CI.
+> **Tres versiones de Swift, cada una con su papel:**
+>
+> - **6.2, mínimo declarado:** `swift-tools-version` de `Packages/QSymKit`.
+> - **6.2.3, mínimo efectivo:** lo exige Firebase 13.2.0, que no compila con versiones anteriores.
+> - **6.3.3, probada:** Xcode 26.6 en la CI; es el toolchain validado oficialmente.
+>
+> Las versiones entre 6.2.3 y 6.3.3 deberían funcionar, pero la CI no las prueba.
 
 ## Estructura
 
@@ -94,6 +101,7 @@ Cada push a `main` o a `sprint/**`, y cada pull request, ejecuta el workflow [CI
 - [CHANGELOG.md](CHANGELOG.md): historial de cambios
 - [docs/SPRINT-001-A-REPORT.md](docs/SPRINT-001-A-REPORT.md): informe del Sprint 001-A
 - [docs/SPRINT-001-B1-REPORT.md](docs/SPRINT-001-B1-REPORT.md): informe del Sprint 001-B1
+- [docs/SPRINT-001-B2-REPORT.md](docs/SPRINT-001-B2-REPORT.md): informe del Sprint 001-B2
 - [docs/FIREBASE-SETUP.md](docs/FIREBASE-SETUP.md): configuración de Firebase (emulador y proyecto remoto)
 
 © LF’AZ

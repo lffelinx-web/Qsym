@@ -4,7 +4,7 @@
 
 1. **MVVM modular.** Las vistas SwiftUI solo leen estado de ViewModels `@Observable`. Los ViewModels solo hablan con protocolos.
 2. **Backend sustituible.** El dominio, los contratos y la interfaz no conocen Firebase ni ningún otro SDK. Las implementaciones concretas viven en `QSymInfrastructure` y se inyectan desde la raíz de composición (`QSym/QSymApp.swift`).
-3. **Swift 6 estricto.** Mínimo declarado: Swift 6.2 (`swift-tools-version: 6.2`). Probado en CI: Swift 6.3.3 con Xcode 26.6. Modo de lenguaje Swift 6 con comprobación completa de concurrencia: los modelos son `Sendable`, los contratos son `Sendable` y `async`, y el estado mutable compartido vive en `actor`s. Los ViewModels son `@MainActor`.
+3. **Swift 6 estricto.** Mínimo declarado: Swift 6.2 (`swift-tools-version: 6.2`). Mínimo efectivo: **Swift 6.2.3**, que exige Firebase 13.2.0. Probado en CI: Swift 6.3.3 con Xcode 26.6. Modo de lenguaje Swift 6 con comprobación completa de concurrencia: los modelos son `Sendable`, los contratos son `Sendable` y `async`, y el estado mutable compartido vive en `actor`s. Los ViewModels son `@MainActor`.
 4. **Dependencias externas mínimas:** solo `firebase-ios-sdk` 13.2.0 (FirebaseCore, FirebaseAuth y FirebaseFirestore), y solo en `QSymInfrastructure`, desde el Sprint 001-B1.
 
 ## Módulos
@@ -12,11 +12,11 @@
 | Módulo (target SPM) | Responsabilidad | Depende de |
 | --- | --- | --- |
 | `QSymCore` | Modelos de dominio (`UserProfile`, `Conversation`, `Message`, IDs tipados), `QSymError`, marca y contrato `ConnectivityChecking` | — |
-| `QSymIdentity` | Contrato `IdentityProviding`, `AuthenticationState`, `IdentitySession` | Core |
+| `QSymIdentity` | Contratos `IdentityProviding` e `IdentityRepository`. Dominio `QSymID`, `Username`, `DisplayName`, `IdentityProfile` y `QSymContactCode` | Core (y Security, para `SecRandomCopyBytes`) |
 | `QSymMessaging` | Contratos `ConversationRepository` y `MessageRepository`, validación `MessageDraft` | Core |
 | `QSymInfrastructure` | Implementaciones: locales (`LocalIdentityProvider`, `InMemoryMessageStore`) y Firebase (`FirebaseBootstrap`, `FirestoreConnectivityProbe`, `FirebaseAnonymousAuthGateway`), más la configuración de entornos (`BackendConfigurationResolver`) y `QSymEnvironment` | Core, Identity, Messaging, **Firebase 13.2.0** |
 | `QSymDesignSystem` | `QSymPalette`, contraste WCAG, espaciado, tipografía, `ProvisionalMark`, `QSymPrimaryButtonStyle`, `StatusBadge` | — (SwiftUI) |
-| `QSymFeatures` | Pantallas y ViewModels (`WelcomeView`, `WelcomeViewModel`, `ConfigurationErrorView`) | Core, Identity, Messaging, DesignSystem |
+| `QSymFeatures` | Pantallas y ViewModels: identidad (`IdentityRootView`, `CreateIdentityView`, `ProfileView`, `IdentitySearchView`), estado y `ConfigurationErrorView` | Core, Identity, Messaging, DesignSystem |
 | App `QSym` | Raíz de composición | Features, Infrastructure |
 
 Los módulos llevan el prefijo `QSym` para evitar choques de nombres con SDK de terceros (por ejemplo, un futuro `FirebaseCore`).
@@ -90,6 +90,52 @@ La identidad QSym (QSym ID, perfil, nombre de usuario) llega en el 001-B2.
 
 Guía de configuración: [docs/FIREBASE-SETUP.md](docs/FIREBASE-SETUP.md).
 
+## QSym Identity (Sprint 001-B2)
+
+### Modelo
+
+| Concepto | Tipo | Regla |
+| --- | --- | --- |
+| QSym ID | `QSymID` | 80 bits de `SecRandomCopyBytes` en 16 caracteres Crockford Base32. Permanente, independiente del UID de Firebase. Se muestra como `XXXX-XXXX-XXXX-XXXX` |
+| Nombre de usuario | `Username` | NFKC, sin `@` inicial, minúsculas, solo ASCII `^[a-z][a-z0-9_]{2,19}$`, sin nombres reservados. Único |
+| Nombre visible | `DisplayName` | 1–40 grafemas, espacios colapsados, sin caracteres de control ni bidireccionales. Admite emoji |
+| Código QR | `QSymContactCode` | `qsym://id/<QSYMID>`: solo el ID público, sin tokens ni UID |
+
+### Firestore
+
+```
+profiles/{qsymId}     { qsymId, username, displayName, createdAt }   get: con sesión · sin list
+usernames/{username}  { qsymId }                                     get: con sesión · sin list
+accounts/{uid}        { qsymId, createdAt }                          get: solo el propietario (privado)
+```
+
+La creación es **una transacción** (`FirebaseIdentityRepository.createIdentity`):
+
+1. Inicia una sesión anónima solo si no existe ninguna.
+2. Lee `accounts/{uid}`. Si ya existe, devuelve `alreadyHasIdentity` y no escribe nada.
+3. Lee `usernames/{username}`. Si ya existe, devuelve `usernameTaken`.
+4. Prueba hasta 5 QSym ID candidatos hasta encontrar uno sin perfil.
+5. Escribe los tres documentos con `createdAt = serverTimestamp()`.
+6. Al terminar, vuelve a leer el perfil desde el servidor.
+
+Las reglas (`firebase/firestore.rules`) validan cada documento y su coherencia con los otros dos mediante `getAfter()`. Una transacción incompleta, manipulada o en carrera se rechaza entera.
+
+### Flujo en la app (`IdentityViewModel`)
+
+```
+restoring ──► needsIdentity ──(crear)──► ready(perfil)
+    │              ▲
+    ├─► ready      └── solo si la restauración se resolvió: sin sesión, o sesión sin identidad
+    ├─► unresolved (error transitorio): solo «Reintentar». Nunca se crea una identidad
+    └─► incomplete (registro roto): no se crea otra; se pide soporte
+```
+
+No hay cierre de sesión: sin recuperación de cuentas, cerrar la sesión anónima destruiría la identidad.
+
+### Pruebas alojadas
+
+Firebase Auth guarda la sesión en el llavero, que en el simulador solo es accesible desde una app firmada. Por eso las pruebas de integración se ejecutan en `QSymIntegrationTests`, alojado en `QSymIntegrationHost`: una app mínima firmada en ad hoc, sin certificado y solo para el simulador.
+
 ## Proyecto Xcode
 
 - `QSym.xcodeproj` usa un grupo sincronizado con el sistema de archivos (formato de objeto 77), así que los archivos nuevos en `QSym/` se incluyen sin editar el proyecto.
@@ -108,4 +154,4 @@ Guía de configuración: [docs/FIREBASE-SETUP.md](docs/FIREBASE-SETUP.md).
 
 Las pruebas verifican que Teal, Silver y White sobre Midnight Blue, y Midnight Blue sobre Teal, cumplen el contraste WCAG AA (≥ 4,5:1).
 
-El icono es un **recurso provisional** (recuadro discontinuo con el texto «QSym PROVISIONAL»). No reinterpreta el icono oficial y se sustituirá cuando esté disponible el archivo definitivo.
+El icono oficial es el **AppIcon V2** entregado por LF’AZ (`QSym_AppIcon_1024.png`, 1024×1024 RGB sin transparencia), sin modificaciones. La app lo muestra dentro de la interfaz con el recurso `QSymMark`, que es una copia idéntica.

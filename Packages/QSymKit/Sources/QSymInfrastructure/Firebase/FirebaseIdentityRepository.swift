@@ -45,7 +45,7 @@ public final class FirebaseIdentityRepository: IdentityRepository, @unchecked Se
         do {
             let snapshot = try await db.collection(FirestoreIdentitySchema.profiles).document(qsymID.rawValue).getDocument()
             guard snapshot.exists else { throw IdentityError.incompleteRecord }
-            return .identity(try FirestoreIdentitySchema.profile(from: snapshot.data(serverTimestampBehavior: .estimate), id: qsymID.rawValue))
+            return .identity(try FirestoreIdentitySchema.profile(from: snapshot.data(with: .estimate), id: qsymID.rawValue))
         } catch let error as IdentityError {
             throw error
         } catch {
@@ -121,7 +121,7 @@ public final class FirebaseIdentityRepository: IdentityRepository, @unchecked Se
         // Relectura desde el servidor: se devuelve lo que realmente quedó guardado.
         do {
             let snapshot = try await profiles.document(chosenID).getDocument(source: .server)
-            return try FirestoreIdentitySchema.profile(from: snapshot.data(serverTimestampBehavior: .estimate), id: chosenID)
+            return try FirestoreIdentitySchema.profile(from: snapshot.data(with: .estimate), id: chosenID)
         } catch let error as IdentityError {
             throw error
         } catch {
@@ -150,7 +150,7 @@ public final class FirebaseIdentityRepository: IdentityRepository, @unchecked Se
                 if case .username = query { throw IdentityError.incompleteRecord }
                 return nil
             }
-            return try FirestoreIdentitySchema.profile(from: snapshot.data(serverTimestampBehavior: .estimate), id: id)
+            return try FirestoreIdentitySchema.profile(from: snapshot.data(with: .estimate), id: id)
         } catch let error as IdentityError {
             throw error
         } catch {

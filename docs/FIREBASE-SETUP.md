@@ -45,7 +45,7 @@ scripts/ci/test-with-emulators.sh "$UDID"
 3. **Authentication → Sign-in method:** habilita solo **Anónimo**. No habilites correo, teléfono ni otros proveedores.
 4. **Authentication → Settings:** no actives la eliminación automática de cuentas anónimas.
 5. **Firestore Database:** créala en modo producción, en la región que decida LF’AZ.
-6. **Reglas:** despliega solo las versionadas (`firebase/firestore.rules`, que deniegan todo):
+6. **Reglas:** ⚠️ **No despliegues las reglas del repositorio hasta que LF’AZ apruebe el 001-B3.** Las reglas de identidad del 001-B2 solo se han validado en el emulador, y el proyecto remoto debe seguir con denegación total. Cuando se autorice, el comando será:
    ```bash
    npx --yes firebase-tools@15.38.1 deploy --only firestore:rules --project qsym-dev
    ```
@@ -64,6 +64,18 @@ La clave de API de un cliente iOS de Firebase identifica el proyecto, pero **no 
 ### Nunca en el repositorio ni en la app
 
 Las cuentas de servicio (`*-firebase-adminsdk-*.json`), los tokens de `firebase login:ci` y cualquier credencial administrativa. La CI no los necesita y los bloquea.
+
+## Estado del proyecto remoto `lfaz-qsym-dev`
+
+Configurado por LF’AZ: QSym Development, región `northamerica-south1`, plan Spark, Firestore Standard `(default)`, autenticación anónima habilitada y reglas con denegación total.
+
+La validación preliminar del 2026-12-06 se hizo por REST desde la estación de trabajo, no desde la app. Detalle en `docs/SPRINT-001-B2-REPORT.md`.
+
+- **Disponibilidad:** Firestore responde.
+- **Autenticación:** se acepta una sesión anónima de prueba.
+- **Autorización:** lecturas y escrituras se rechazan con y sin sesión (403 `PERMISSION_DENIED`).
+
+Con las reglas remotas actuales, crear una identidad en remoto **fallará por permisos, como está previsto**, hasta que se desplieguen las reglas aprobadas.
 
 ## 3. CI
 
