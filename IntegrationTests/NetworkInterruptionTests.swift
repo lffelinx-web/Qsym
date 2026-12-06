@@ -28,8 +28,9 @@ struct NetworkInterruptionTests {
     @Test("Se distinguen servidor caído, tiempo agotado y permisos denegados")
     func errorTaxonomy() async throws {
         let c = try proxied("netTaxonomy")
+        // Creación con el tiempo máximo por defecto (arranque en frío); las consultas cortadas usan 4 s.
+        let me = try await FirebaseIdentityRepository(services: c.services).createIdentity(username: Clients.username("tax"), displayName: DisplayName("Tax"))
         let repo = FirebaseIdentityRepository(services: c.services, operationTimeout: .seconds(4))
-        let me = try await repo.createIdentity(username: Clients.username("tax"), displayName: DisplayName("Tax"))
 
         // Primero el servidor «mudo» (la conexión se acepta pero no hay respuesta)…
         c.set(.blackhole)

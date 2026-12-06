@@ -173,6 +173,13 @@ final class QSymUITests: XCTestCase {
         // 8. Icono oficial V2 en la pantalla de inicio.
         XCUIDevice.shared.press(.home)
         try await Task.sleep(for: .seconds(2))
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let icon = springboard.icons["QSym"]
+        for _ in 0..<4 where !(icon.exists && icon.isHittable) {
+            springboard.swipeLeft()
+            try await Task.sleep(for: .seconds(1))
+        }
+        XCTAssertTrue(icon.exists && icon.isHittable, "El icono de QSym debe verse en la pantalla de inicio")
         shot("11-icono-v2")
     }
 
