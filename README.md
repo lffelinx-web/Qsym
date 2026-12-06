@@ -4,7 +4,7 @@
 
 QSym es la plataforma de comunicación de LF’AZ. Su primera implementación será la mensajería instantánea para iOS.
 
-> Estado: **Sprint 001-B2 — QSym Identity**, implementado y probado contra el emulador. Ya funciona la identidad anónima con nombre de usuario único, QSym ID, código QR personal y búsqueda exacta. Todavía no hay mensajería.
+> Estado: **Sprint 001-B3 — QSym Identity**, validada en el emulador y el simulador (persistencia, resiliencia y reglas auditadas). El despliegue remoto de reglas está pendiente de aprobación. Ya funciona la identidad anónima con nombre de usuario único, QSym ID, código QR personal y búsqueda exacta. Todavía no hay mensajería.
 
 [![CI](https://github.com/lffelinx-web/Qsym/actions/workflows/ci.yml/badge.svg)](https://github.com/lffelinx-web/Qsym/actions/workflows/ci.yml)
 
@@ -102,6 +102,8 @@ Cada push a `main` o a `sprint/**`, y cada pull request, ejecuta el workflow [CI
 - [docs/SPRINT-001-A-REPORT.md](docs/SPRINT-001-A-REPORT.md): informe del Sprint 001-A
 - [docs/SPRINT-001-B1-REPORT.md](docs/SPRINT-001-B1-REPORT.md): informe del Sprint 001-B1
 - [docs/SPRINT-001-B2-REPORT.md](docs/SPRINT-001-B2-REPORT.md): informe del Sprint 001-B2
+- [docs/SPRINT-001-B3-REPORT.md](docs/SPRINT-001-B3-REPORT.md): informe del Sprint 001-B3
+- [docs/DEPLOYMENT-RULES-PLAN.md](docs/DEPLOYMENT-RULES-PLAN.md): despliegue y reversión de reglas (preparado, no ejecutado)
 - [docs/FIREBASE-SETUP.md](docs/FIREBASE-SETUP.md): configuración de Firebase (emulador y proyecto remoto)
 
 © LF’AZ
