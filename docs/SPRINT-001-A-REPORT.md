@@ -4,12 +4,26 @@
 | --- | --- |
 | Proyecto | QSym (Quantum Symmetry) · *Connected by Design* |
 | Rama | `sprint/001-a-foundation` |
-| Commit validado | `26bf023` |
-| Ejecución de CI | [#47600991274](https://github.com/lffelinx-web/Qsym/actions/runs/47600991274): **success** |
+| Último commit de código validado | `567482c118fa7f7913ba9725061b1f62552a252e` |
+| Ejecuciones de CI | [#47600991274](https://github.com/lffelinx-web/Qsym/actions/runs/47600991274) · [#47601407062](https://github.com/lffelinx-web/Qsym/actions/runs/47601407062) · [#47602360063](https://github.com/lffelinx-web/Qsym/actions/runs/47602360063) (final): **success** en las tres |
+| Toolchain validado | Xcode 26.6 (17F113) · Swift 6.3.3 · mínimo declarado Swift 6.2 |
 | Fecha | 2026-12-06 |
-| Estado propuesto | **Listo para aprobación.** No se inicia el 001-B sin aprobación. |
+| Estado | **Aprobación técnica preliminar de LF’AZ.** Pendiente de aprobación definitiva. PR en borrador, sin fusionar. 001-B no iniciado. |
 
 ## 1. Evidencia de validación
+
+### Ejecución final — #47602360063 (commit `567482c`)
+
+| Paso | Resultado |
+| --- | --- |
+| Verificar Xcode y Swift | ✅ «Xcode 26.6 · Swift 6.3.3 — toolchain compatible» |
+| Guardrails | ✅ «sin credenciales versionadas ni Firebase fuera de Infrastructure» |
+| Resolver dependencias | ✅ |
+| Compilar para simulador | ✅ `** BUILD SUCCEEDED **` |
+| Pruebas unitarias | ✅ `** TEST SUCCEEDED **`: 21/21 en 6 suites (4 + 2 + 3 + 5 + 4 + 3), 0 fallos |
+| Registro de resultados | ✅ Artefacto `qsym-ci-47602360063-1` |
+
+### Ejecución inicial — #47600991274
 
 Todos los pasos del workflow `CI` terminaron con éxito en el ejecutor estándar `macos-26` (imagen 20261130, macOS 26.7.2):
 
@@ -66,22 +80,46 @@ Destino de pruebas: iPhone 17 Pro, iOS 26.5 (simulador, arm64).
 
 ## 6. Limitaciones y desviaciones
 
-- **Versión de Swift:** el requisito es Swift 6.2. Xcode 26.6, el predeterminado de la imagen `macos-26`, incluye **Swift 6.3.3**. El paquete declara `swift-tools-version: 6.2` y la CI exige como mínimo 6.2, así que el código es compatible con 6.2. Para compilar exactamente con 6.2.x habría que fijar un Xcode 26.0–26.3 (disponibles en la imagen). **Se pide decisión.**
+- **Versión de Swift (resuelto):** el mínimo declarado es Swift 6.2 (`swift-tools-version: 6.2`). LF’AZ adoptó como toolchain validado **Xcode 26.6 con Swift 6.3.3**. No se prueba en la CI ninguna versión entre 6.2 y 6.3.3. Documentado en README y ARCHITECTURE.
 - **Sin Mac local:** el proyecto se escribió y validó exclusivamente a través de la CI. No se ha abierto en Xcode de forma interactiva.
 - **`project.pbxproj` escrito a mano** (formato 77 con grupo sincronizado). Xcode puede reformatearlo la primera vez que se abra; es normal.
 - **Firma:** `DEVELOPMENT_TEAM` vacío. No se puede instalar en un dispositivo sin configuración local.
 - **Isocaus, revisión técnica (solo lectura):** su interfaz (`IsocausApp.swift`, `IdentityDevelopmentView.swift`) está acoplada a `CryptoCore`, Keychain y la validación física, y no contiene componentes visuales desacoplados. **No se reutilizó ningún código ni recurso de Isocaus**, tampoco su icono. La línea visual se trasladó solo mediante la paleta aprobada. Isocaus no se modificó.
 - **Contratos mínimos:** no hay inicio de sesión, flujos en tiempo real ni paginación. Se definirán en sprints posteriores.
-- **Descripción del repositorio:** dice «Connect by Design». El lema oficial es «Connected by Design». **Se pide confirmación para alinearla.**
+- **Descripción del repositorio (resuelto):** ahora es «Quantum Symmetry — Connected by Design».
 
 ## 7. Restricciones respetadas
 
 Sin mensajería real · sin autenticación real · sin criptografía personalizada · sin notificaciones push · sin servicios de pago · sin credenciales publicadas · sin distribución por TestFlight · Isocaus sin modificar · 001-B no iniciado.
 
-## 8. Decisiones pendientes para LF’AZ
+## 8. Resolución de LF’AZ y su ejecución
 
-1. Aprobar el Sprint 001-A e integrar la rama en `main`.
-2. Mantener Xcode 26.6 / Swift 6.3.3 o fijar un Xcode con Swift 6.2.x.
-3. Alinear la descripción del repositorio con «Connected by Design».
-4. Entregar el icono oficial.
-5. Definir el alcance del Sprint 001-B.
+| # | Decisión | Estado |
+| --- | --- | --- |
+| 1 | Abrir un PR en borrador de `sprint/001-a-foundation` hacia `main` | ✅ Abierto como borrador, sin fusionar |
+| 2 | Mantener Xcode 26.6 / Swift 6.3.3 como toolchain validado | ✅ Fijado en la CI (`DEVELOPER_DIR`) |
+| 3 | Distinguir el Swift mínimo declarado del probado | ✅ README, ARCHITECTURE, ROADMAP y CHANGELOG |
+| 4 | Descripción del repositorio: «Quantum Symmetry — Connected by Design» | ✅ Aplicada |
+| 5 | Mantener Isocaus intacto | ✅ Solo se leyó; sin cambios |
+| 6 | Reconstruir después los componentes visuales sin dependencias criptográficas ni infraestructura | 📋 Registrado en ROADMAP para un sprint posterior |
+| 7 | Mantener el icono provisional | ✅ Sin cambios |
+| 8 | Volver a ejecutar la CI sobre los cambios finales | ✅ #47602360063 en verde |
+| 9 | Revisar el diff completo | ✅ Ver la sección 9 |
+| 10 | Actualizar este informe | ✅ |
+
+No se ha fusionado el PR, no se ha iniciado el 001-B, no se han activado servicios de pago y no se ha distribuido nada.
+
+## 9. Revisión del diff completo (`main...sprint/001-a-foundation`)
+
+Son 44 archivos, todos de texto salvo el PNG del icono provisional.
+
+| Comprobación | Resultado |
+| --- | --- |
+| Patrones de credenciales (API keys de Google y AWS, tokens de GitHub y Slack, claves privadas PEM, contraseñas) | ✅ Ninguna. Las únicas coincidencias son palabras de la documentación de SECURITY |
+| Archivos sensibles (`GoogleService-Info.plist`, `.p12`, `.p8`, `.mobileprovision`, `.env`…) | ✅ Ninguno (`check-guardrails.sh`) |
+| Datos privados: correos, nombres de usuario y rutas locales | ✅ Ninguno en el contenido. Los commits usan el correo *noreply* de GitHub |
+| Metadatos del PNG (texto, EXIF, fecha) | ✅ Ninguno |
+| Dependencias de Swift Package Manager | ✅ Cero externas. Sin `Package.resolved` |
+| Imports | ✅ Solo Foundation, Observation, SwiftUI, Testing, PackageDescription y módulos QSym |
+| Acciones de GitHub | ✅ Solo `actions/checkout` (v7.0.1) y `actions/upload-artifact` (v7.0.2), fijadas por SHA |
+| Código o recursos de Isocaus | ✅ Ninguno |
