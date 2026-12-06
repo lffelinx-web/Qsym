@@ -22,6 +22,7 @@ expect QSymExpectedFirebaseProject lfaz-qsym-dev
 expect CFBundleIdentifier com.lfaz.qsym
 expect CFBundleShortVersionString 0.1.0
 expect CFBundleDisplayName QSym
+expect QSymDiagnostics NO
 
 # La CI pública no tiene ni debe tener la configuración real.
 if [[ -e "$app/GoogleService-Info.plist" ]]; then

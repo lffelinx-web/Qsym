@@ -14,6 +14,8 @@ public struct QSymEnvironment: Sendable {
     public let messages: any MessageRepository
     /// `nil` en el entorno local (no hay red que comprobar).
     public let connectivity: (any ConnectivityChecking)?
+    /// Diagnóstico interno (F0). Nunca escribe en Firestore.
+    public let diagnostics: any DiagnosticsProviding
 
     public init(
         backend: BackendKind,
@@ -22,7 +24,8 @@ public struct QSymEnvironment: Sendable {
         identity: any IdentityProviding,
         conversations: any ConversationRepository,
         messages: any MessageRepository,
-        connectivity: (any ConnectivityChecking)? = nil
+        connectivity: (any ConnectivityChecking)? = nil,
+        diagnostics: any DiagnosticsProviding = LocalDiagnostics()
     ) {
         self.backend = backend
         self.backendDescription = backendDescription ?? backend.displayName
@@ -31,6 +34,7 @@ public struct QSymEnvironment: Sendable {
         self.conversations = conversations
         self.messages = messages
         self.connectivity = connectivity
+        self.diagnostics = diagnostics
     }
 
     /// Entorno local: sin red, sin credenciales, sin persistencia.
@@ -63,7 +67,8 @@ public struct QSymEnvironment: Sendable {
                 identity: IdentitySessionProvider(repository: identities),
                 conversations: unavailable,
                 messages: unavailable,
-                connectivity: FirestoreConnectivityProbe(services: services)
+                connectivity: FirestoreConnectivityProbe(services: services),
+                diagnostics: FirebaseDiagnostics(services: services, backend: environment.displayName)
             )
         }
     }

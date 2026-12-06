@@ -53,6 +53,65 @@ final class QSymUITests: XCTestCase {
         return e.label.isEmpty ? (e.value as? String ?? "") : e.label
     }
 
+    // MARK: F0 — pantalla de diagnóstico (compilación interna)
+
+    /// Se ejecuta antes que test01 (orden alfabético): en un simulador recién creado no hay
+    /// sesión, así que se prueba la creación de la sesión anónima. Si ya la hubiera, se prueba
+    /// igualmente la restauración.
+    @MainActor
+    func test00_DiagnosticsScreen() async throws {
+        let diag = online.merging(["QSYM_DIAGNOSTICS": "1"]) { _, new in new }
+        let accountsBefore = try await Self.allAccountsCount()
+
+        var app = launch(diag)
+        XCTAssertTrue(element(app, "diagnosticsTitle").waitForExistence(timeout: 30), "La compilación de diagnóstico abre el diagnóstico")
+        XCTAssertFalse(element(app, "createIdentityTitle").exists, "El diagnóstico sustituye al flujo de identidad")
+        XCTAssertTrue(element(app, "diagFirestore").waitForExistence(timeout: 30))
+        XCTAssertTrue(text(app, "diagVersion").hasPrefix("0.1.0 ("), "Versión y compilación: \(text(app, "diagVersion"))")
+        XCTAssertEqual(text(app, "diagNetwork"), "Disponible")
+        XCTAssertEqual(text(app, "diagFirestore"), "Servidor accesible · denegado por reglas",
+                       "Las reglas operativas deniegan el sondeo: el servidor responde")
+
+        if text(app, "diagAuth") == "Sin sesión" {
+            XCTAssertFalse(element(app, "diagSessionID").exists)
+            shot("12-diagnostico-sin-sesion")
+            element(app, "diagStartSessionButton").tap()
+            XCTAssertTrue(element(app, "diagSessionID").waitForExistence(timeout: 30))
+            XCTAssertEqual(text(app, "diagAuth"), "Creada en este arranque")
+        } else {
+            XCTAssertEqual(text(app, "diagAuth"), "Restaurada del llavero")
+        }
+        let masked = text(app, "diagSessionID")
+        let fingerprint = text(app, "diagFingerprint")
+        XCTAssertTrue(masked.contains("…") && masked.count <= 7, "Identificador parcialmente oculto: \(masked)")
+        XCTAssertTrue(fingerprint.range(of: #"^[0-9a-f]{4}·[0-9a-f]{4}$"#, options: .regularExpression) != nil)
+        XCTAssertFalse(element(app, "diagStartSessionButton").exists, "Con sesión no se ofrece crear otra")
+        shot("13-diagnostico-sesion")
+
+        // Persistencia: proceso nuevo, misma sesión restaurada del llavero.
+        app.terminate()
+        app = launch(diag)
+        XCTAssertTrue(element(app, "diagSessionID").waitForExistence(timeout: 30))
+        XCTAssertEqual(text(app, "diagAuth"), "Restaurada del llavero")
+        XCTAssertEqual(text(app, "diagFingerprint"), fingerprint, "Misma sesión tras relanzar")
+
+        // Servidor inaccesible: la sesión sigue en el llavero; Firestore sin respuesta. Reintentar.
+        app.terminate()
+        app = launch(offline.merging(["QSYM_DIAGNOSTICS": "1"]) { _, new in new })
+        XCTAssertTrue(element(app, "diagFirestore").waitForExistence(timeout: 40))
+        XCTAssertEqual(text(app, "diagFirestore"), "Sin respuesta del servidor")
+        XCTAssertEqual(text(app, "diagFingerprint"), fingerprint, "La sesión no depende del servidor")
+        element(app, "diagRetryButton").tap()
+        XCTAssertTrue(element(app, "diagFirestore").waitForExistence(timeout: 40))
+        shot("14-diagnostico-sin-servidor")
+        app.terminate()
+
+        // El diagnóstico nunca escribe en Firestore.
+        let accountsAfter = try await Self.allAccountsCount()
+        XCTAssertEqual(accountsAfter, accountsBefore, "El diagnóstico no crea asociaciones ni datos en Firestore")
+        print("EVIDENCIA diagnóstico: sesión \(masked) · huella \(fingerprint) · asociaciones \(accountsBefore) → \(accountsAfter)")
+    }
+
     // MARK: Prueba principal
 
     @MainActor

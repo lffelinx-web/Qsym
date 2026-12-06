@@ -21,6 +21,18 @@ grep -A4 'upload_to_testflight:' "$wf" | grep -q 'default: false' \
 grep -qE 'path: build/dist/(export|QSym\.xcarchive)' "$wf" && bad "Se publica el IPA o el archivo" || ok "El IPA y el archivo no se publican como artefacto"
 grep -q 'secrets\.' .github/workflows/ci.yml && bad "ci.yml usa secretos" || ok "La CI pública no usa secretos"
 
+grep -q "if: github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/identity-preview/v')" "$wf" \
+  && ok "Solo se ejecuta desde etiquetas identity-preview/v*" || bad "El workflow admite referencias que no son etiquetas autorizadas"
+grep -q 'run: scripts/dist/verify-ref.sh' "$wf" && ok "Comprueba etiqueta y CI en verde antes de firmar" || bad "Falta verify-ref.sh"
+grep -A4 '      variant:' "$wf" | grep -q 'default: diagnostics' && ok "Variante por defecto: diagnóstico (F0)" || bad "La variante por defecto no es diagnostics"
+perms=$(awk '/^permissions:/{f=1;next} f&&/^[^ ]/{f=0} f&&/^  [a-z-]+:/{print $1 $2}' "$wf" | tr '\n' ' ')
+[[ "$perms" == "contents:read actions:read " ]] && ok "Permisos mínimos: $perms" || bad "Permisos inesperados: $perms"
+# verify-ref.sh rechaza ramas y etiquetas no autorizadas antes de cualquier consulta.
+vr() { GITHUB_REF="$1" GITHUB_REF_TYPE="$2" GITHUB_SHA=0000000 GITHUB_REPOSITORY=x/y scripts/dist/verify-ref.sh >/dev/null 2>&1; }
+vr refs/heads/main branch && bad "verify-ref acepta una rama" || ok "verify-ref rechaza ramas"
+vr refs/tags/v1 tag && bad "verify-ref acepta una etiqueta ajena" || ok "verify-ref rechaza etiquetas no autorizadas"
+vr "refs/tags/identity-preview/v1;x" tag && bad "verify-ref acepta una etiqueta malformada" || ok "verify-ref rechaza etiquetas malformadas"
+
 for s in scripts/dist/*.sh; do bash -n "$s" && ok "Sintaxis: $s" || bad "Sintaxis: $s"; done
 
 # Validación del plist de Firebase con valores ficticios.

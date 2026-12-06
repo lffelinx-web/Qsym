@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
 # Archiva, verifica y exporta QSym 0.1.0 — Identity Preview para App Store Connect.
-# Uso: scripts/dist/archive.sh <número de compilación>
+# Uso: scripts/dist/archive.sh <número de compilación> <diagnostics|identity>
+#   diagnostics: variante interna F0 (QSymDiagnostics=YES: abre la pantalla de diagnóstico).
+#   identity:    flujo de identidad (QSymDiagnostics=NO).
 # Requiere: signing.sh install y firebase-config.sh install ya ejecutados.
 # Resultado: build/dist/export/QSym.ipa (NO se sube; la subida es un paso aparte y autorizado)
 # y build/dist/report/ (informe sin secretos, apto para artefacto).
 set -euo pipefail
 build_number="${1:?número de compilación requerido}"
 [[ "$build_number" =~ ^[0-9]+$ ]] || { echo "::error::Número de compilación no válido: $build_number"; exit 1; }
+variant="${2:?variante requerida: diagnostics|identity}"
+case "$variant" in diagnostics) diag=YES ;; identity) diag=NO ;; *) echo "::error::Variante no válida: $variant"; exit 1 ;; esac
 : "${QSYM_APPLE_TEAM_ID:?}" "${QSYM_DIST_PROFILE_NAME:?}" "${QSYM_KEYCHAIN:?}"
 
 dist="build/dist"; archive="$dist/QSym.xcarchive"; report="$dist/report"
@@ -19,6 +23,7 @@ xcodebuild archive -project QSym.xcodeproj -scheme QSym -configuration Release \
   DEVELOPMENT_TEAM="$QSYM_APPLE_TEAM_ID" \
   QSYM_DISTRIBUTION_PROFILE="$QSYM_DIST_PROFILE_NAME" \
   CURRENT_PROJECT_VERSION="$build_number" \
+  QSYM_DIAGNOSTICS="$diag" \
   OTHER_CODE_SIGN_FLAGS="--keychain $QSYM_KEYCHAIN" \
   2>&1 | tee "$report/archive.log" | grep -E "error:|warning: .*QSym|ARCHIVE (SUCCEEDED|FAILED)" || true
 grep -q "ARCHIVE SUCCEEDED" "$report/archive.log" || { echo "::error::El archivado falló (ver archive.log)."; exit 1; }
@@ -30,7 +35,7 @@ pb() { /usr/libexec/PlistBuddy -c "Print :$1" "$2" 2>/dev/null || echo "<ausente
 fail=0
 expect() { local got; got=$(pb "$1" "$3"); if [[ "$got" == "$2" ]]; then echo "✅ $1 = $got"; else echo "❌ $1 = $got (esperado $2)"; fail=1; fi; }
 {
-  echo "QSym 0.1.0 — Identity Preview · compilación $build_number · commit ${GITHUB_SHA:-local}"
+  echo "QSym 0.1.0 — Identity Preview · variante ${variant} · compilación $build_number · commit ${GITHUB_SHA:-local}"
   expect CFBundleIdentifier com.lfaz.qsym "$info"
   expect CFBundleShortVersionString 0.1.0 "$info"
   expect CFBundleVersion "$build_number" "$info"
@@ -38,6 +43,7 @@ expect() { local got; got=$(pb "$1" "$3"); if [[ "$got" == "$2" ]]; then echo "�
   expect QSymBackend remote "$info"
   expect QSymBackendOverridable NO "$info"
   expect QSymExpectedFirebaseProject lfaz-qsym-dev "$info"
+  expect QSymDiagnostics "$diag" "$info"
   expect PROJECT_ID lfaz-qsym-dev "$app/GoogleService-Info.plist"
   expect BUNDLE_ID com.lfaz.qsym "$app/GoogleService-Info.plist"
   codesign --verify --deep --strict "$app" && echo "✅ Firma válida" || { echo "❌ Firma no válida"; fail=1; }

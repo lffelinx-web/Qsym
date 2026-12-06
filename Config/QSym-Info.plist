@@ -5,6 +5,7 @@
   Los valores salen de ajustes de compilación del target QSym (project.pbxproj):
     Debug:   QSYM_DEFAULT_BACKEND=local,  QSYM_BACKEND_OVERRIDABLE=YES (esquema y pruebas)
     Release: QSYM_DEFAULT_BACKEND=remote, QSYM_BACKEND_OVERRIDABLE=NO  (TestFlight)
+    QSYM_DIAGNOSTICS=NO en ambas; la variante interna de diagnóstico (F0) lo pone a YES al archivar.
   Lo interpreta BuildBackendPolicy (QSymInfrastructure/BackendConfiguration.swift).
 -->
 <plist version="1.0">
@@ -15,5 +16,7 @@
 	<string>$(QSYM_BACKEND_OVERRIDABLE)</string>
 	<key>QSymExpectedFirebaseProject</key>
 	<string>$(QSYM_EXPECTED_FIREBASE_PROJECT)</string>
+	<key>QSymDiagnostics</key>
+	<string>$(QSYM_DIAGNOSTICS)</string>
 </dict>
 </plist>
