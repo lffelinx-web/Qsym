@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Uso: scripts/ci/xcodebuild.sh <resolve|build|test> [UDID]
-# Compila o prueba QSym en el simulador sin firma de código.
+# build: compila QSym para el simulador SIN firma.
+# test: firma ad hoc («-», sin certificado) solo para la app anfitriona de integración,
+#       que necesita el llavero del simulador (Firebase Auth). Nunca usa certificados.
 #
 # Las dependencias se resuelven SOLO desde el Package.resolved versionado.
 # Para actualizarlo de forma deliberada: QSYM_ALLOW_PACKAGE_UPDATE=1.
@@ -35,11 +37,15 @@ case "$action" in
     : "${udid:?UDID requerido}"
     bundle="$out/$( [[ $action == build ]] && echo Build || echo Test ).xcresult"
     rm -rf "$bundle"
+    signing=()
+    if [[ $action == build ]]; then
+      signing=(CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO)
+    fi
     xcodebuild "$action" "${common[@]}" ${build_flags[@]+"${build_flags[@]}"} \
       -configuration Debug \
       -destination "platform=iOS Simulator,id=$udid" \
       -resultBundlePath "$bundle" \
-      CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+      ${signing[@]+"${signing[@]}"} \
       2>&1 | tee "$out/$action.log"
     ;;
   *)

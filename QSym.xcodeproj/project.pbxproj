@@ -9,17 +9,40 @@
 /* Begin PBXBuildFile section */
 		A1C0DE000000000000000101 /* QSymFeatures in Frameworks */ = {isa = PBXBuildFile; productRef = A1C0DE000000000000000201 /* QSymFeatures */; };
 		A1C0DE000000000000000102 /* QSymInfrastructure in Frameworks */ = {isa = PBXBuildFile; productRef = A1C0DE000000000000000202 /* QSymInfrastructure */; };
+		A1C0DE000000000000000103 /* QSymInfrastructure in Frameworks (IntegrationTests) */ = {isa = PBXBuildFile; productRef = A1C0DE000000000000000203 /* QSymInfrastructure */; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		A1C0DE000000000000000B01 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A1C0DE000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A1C0DE000000000000000703;
+			remoteInfo = QSymIntegrationHost;
+		};
+/* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
 		A1C0DE000000000000000301 /* QSym.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = QSym.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1C0DE000000000000000302 /* QSymKit */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = QSymKit; path = Packages/QSymKit; sourceTree = "<group>"; };
+		A1C0DE000000000000000303 /* QSymIntegrationHost.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = QSymIntegrationHost.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A1C0DE000000000000000304 /* QSymIntegrationTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = QSymIntegrationTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		A1C0DE000000000000000401 /* QSym */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = QSym;
+			sourceTree = "<group>";
+		};
+		A1C0DE000000000000000403 /* IntegrationHost */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = IntegrationHost;
+			sourceTree = "<group>";
+		};
+		A1C0DE000000000000000404 /* IntegrationTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = IntegrationTests;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -34,6 +57,21 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A1C0DE000000000000000812 /* Frameworks (IntegrationHost) */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1C0DE000000000000000822 /* Frameworks (IntegrationTests) */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A1C0DE000000000000000103 /* QSymInfrastructure in Frameworks (IntegrationTests) */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -41,6 +79,8 @@
 			isa = PBXGroup;
 			children = (
 				A1C0DE000000000000000401 /* QSym */,
+				A1C0DE000000000000000403 /* IntegrationHost */,
+				A1C0DE000000000000000404 /* IntegrationTests */,
 				A1C0DE000000000000000302 /* QSymKit */,
 				A1C0DE000000000000000602 /* Products */,
 			);
@@ -50,6 +90,8 @@
 			isa = PBXGroup;
 			children = (
 				A1C0DE000000000000000301 /* QSym.app */,
+				A1C0DE000000000000000303 /* QSymIntegrationHost.app */,
+				A1C0DE000000000000000304 /* QSymIntegrationTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -81,6 +123,50 @@
 			productReference = A1C0DE000000000000000301 /* QSym.app */;
 			productType = "com.apple.product-type.application";
 		};
+		A1C0DE000000000000000703 /* QSymIntegrationHost */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A1C0DE000000000000000903 /* Build configuration list for PBXNativeTarget "QSymIntegrationHost" */;
+			buildPhases = (
+				A1C0DE000000000000000811 /* Sources */,
+				A1C0DE000000000000000812 /* Frameworks (IntegrationHost) */,
+				A1C0DE000000000000000813 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				A1C0DE000000000000000403 /* IntegrationHost */,
+			);
+			name = QSymIntegrationHost;
+			productName = QSymIntegrationHost;
+			productReference = A1C0DE000000000000000303 /* QSymIntegrationHost.app */;
+			productType = "com.apple.product-type.application";
+		};
+		A1C0DE000000000000000704 /* QSymIntegrationTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A1C0DE000000000000000904 /* Build configuration list for PBXNativeTarget "QSymIntegrationTests" */;
+			buildPhases = (
+				A1C0DE000000000000000821 /* Sources */,
+				A1C0DE000000000000000822 /* Frameworks (IntegrationTests) */,
+				A1C0DE000000000000000823 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				A1C0DE000000000000000B02 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				A1C0DE000000000000000404 /* IntegrationTests */,
+			);
+			name = QSymIntegrationTests;
+			packageProductDependencies = (
+				A1C0DE000000000000000203 /* QSymInfrastructure */,
+			);
+			productName = QSymIntegrationTests;
+			productReference = A1C0DE000000000000000304 /* QSymIntegrationTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -93,6 +179,13 @@
 				TargetAttributes = {
 					A1C0DE000000000000000701 = {
 						CreatedOnToolsVersion = 26.0;
+					};
+					A1C0DE000000000000000703 = {
+						CreatedOnToolsVersion = 26.0;
+					};
+					A1C0DE000000000000000704 = {
+						CreatedOnToolsVersion = 26.0;
+						TestTargetID = A1C0DE000000000000000703;
 					};
 				};
 			};
@@ -112,12 +205,28 @@
 			projectRoot = "";
 			targets = (
 				A1C0DE000000000000000701 /* QSym */,
+				A1C0DE000000000000000703 /* QSymIntegrationHost */,
+				A1C0DE000000000000000704 /* QSymIntegrationTests */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
 		A1C0DE000000000000000802 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1C0DE000000000000000813 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1C0DE000000000000000823 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -134,7 +243,29 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A1C0DE000000000000000811 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1C0DE000000000000000821 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		A1C0DE000000000000000B02 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A1C0DE000000000000000703 /* QSymIntegrationHost */;
+			targetProxy = A1C0DE000000000000000B01 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		A1C0DE000000000000000A01 /* Debug */ = {
@@ -243,6 +374,98 @@
 			};
 			name = Release;
 		};
+		A1C0DE000000000000000A05 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = IntegrationHost/IntegrationHost.entitlements;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.lfaz.qsym.integration-host";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				SUPPORTED_PLATFORMS = iphonesimulator;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		A1C0DE000000000000000A06 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = IntegrationHost/IntegrationHost.entitlements;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.lfaz.qsym.integration-host";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				SUPPORTED_PLATFORMS = iphonesimulator;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		A1C0DE000000000000000A07 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.lfaz.qsym.integration-tests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				SUPPORTED_PLATFORMS = iphonesimulator;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/QSymIntegrationHost.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/QSymIntegrationHost";
+			};
+			name = Debug;
+		};
+		A1C0DE000000000000000A08 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.lfaz.qsym.integration-tests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				SUPPORTED_PLATFORMS = iphonesimulator;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/QSymIntegrationHost.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/QSymIntegrationHost";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -264,6 +487,24 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		A1C0DE000000000000000903 /* Build configuration list for PBXNativeTarget "QSymIntegrationHost" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A1C0DE000000000000000A05 /* Debug */,
+				A1C0DE000000000000000A06 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A1C0DE000000000000000904 /* Build configuration list for PBXNativeTarget "QSymIntegrationTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A1C0DE000000000000000A07 /* Debug */,
+				A1C0DE000000000000000A08 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -272,6 +513,10 @@
 			productName = QSymFeatures;
 		};
 		A1C0DE000000000000000202 /* QSymInfrastructure */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = QSymInfrastructure;
+		};
+		A1C0DE000000000000000203 /* QSymInfrastructure */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = QSymInfrastructure;
 		};

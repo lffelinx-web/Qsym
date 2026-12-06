@@ -8,6 +8,7 @@ import QSymCore
 /// Pruebas de integración contra Firebase Emulator Suite.
 /// Se activan con `QSYM_INTEGRATION=1` (en CI: `TEST_RUNNER_QSYM_INTEGRATION=1`).
 /// En CI, una prueba omitida hace fallar el job (ver scripts/ci/summarize-tests.sh).
+/// Se ejecutan alojadas en QSymIntegrationHost: Firebase Auth necesita el llavero.
 enum Integration {
     static var isEnabled: Bool {
         ProcessInfo.processInfo.environment["QSYM_INTEGRATION"] == "1"
