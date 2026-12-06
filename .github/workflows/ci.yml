@@ -5,6 +5,11 @@ on:
     branches: [main, 'sprint/**']
   pull_request:
   workflow_dispatch:
+    inputs:
+      allow_package_update:
+        description: 'Permitir regenerar Package.resolved (solo para actualizar dependencias de forma deliberada)'
+        type: boolean
+        default: false
 
 # Permisos mínimos: solo lectura del repositorio.
 permissions:
@@ -22,10 +27,13 @@ jobs:
   ios:
     name: Build & Test (iOS Simulator)
     runs-on: macos-26
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
-      # Xcode fijado para compilaciones reproducibles (incluye Swift 6.2+ y SDK iOS 26).
+      # Toolchain validado: Xcode 26.6 / Swift 6.3.3 (mínimo declarado Swift 6.2).
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      QSYM_ALLOW_PACKAGE_UPDATE: ${{ inputs.allow_package_update && '1' || '0' }}
+      FIREBASE_TOOLS_VERSION: 15.38.1
+      QSYM_REQUIRE_NO_SKIPS: '1'
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -35,11 +43,14 @@ jobs:
       - name: 1 · Verificar Xcode y Swift
         run: scripts/ci/verify-toolchain.sh
 
-      - name: Guardrails (credenciales y dependencias)
+      - name: Guardrails (credenciales, Firebase confinado, reglas)
         run: scripts/ci/check-guardrails.sh
 
-      - name: 2 · Resolver dependencias
+      - name: 2 · Resolver dependencias (desde Package.resolved)
         run: scripts/ci/xcodebuild.sh resolve
+
+      - name: Verificar dependencias autorizadas
+        run: scripts/ci/check-dependencies.sh
 
       - name: Seleccionar simulador
         id: sim
@@ -48,8 +59,11 @@ jobs:
       - name: 3 · Compilar para simulador
         run: scripts/ci/xcodebuild.sh build "${{ steps.sim.outputs.udid }}"
 
-      - name: 4 · Ejecutar pruebas unitarias
-        run: scripts/ci/xcodebuild.sh test "${{ steps.sim.outputs.udid }}"
+      - name: Verificar SDK enlazados
+        run: scripts/ci/check-linked-sdks.sh
+
+      - name: 4 · Pruebas unitarias e integración (Firebase Emulator Suite)
+        run: scripts/ci/test-with-emulators.sh "${{ steps.sim.outputs.udid }}"
 
       - name: 5 · Resumen de resultados
         if: always()

@@ -1,24 +1,32 @@
 #!/usr/bin/env bash
-# Impide que se versionen credenciales o material de firma.
+# Impide versionar credenciales, filtrar Firebase fuera de Infrastructure
+# o desplegar reglas de Firestore permisivas.
 set -euo pipefail
+fail=0
 
-forbidden='(GoogleService-Info\.plist|\.p12$|\.p8$|\.cer$|\.mobileprovision$|\.provisionprofile$|\.keystore$|\.env$)'
+forbidden='(GoogleService-Info\.plist|\.p12$|\.p8$|\.cer$|\.mobileprovision$|\.provisionprofile$|\.keystore$|\.env$|serviceAccount.*\.json$|-firebase-adminsdk-.*\.json$)'
 found=$(git ls-files | grep -E "$forbidden" || true)
 if [[ -n "$found" ]]; then
-  echo "::error::Archivos sensibles versionados:"
-  echo "$found"
-  exit 1
+  echo "::error::Archivos sensibles versionados:"; echo "$found"; fail=1
 fi
 
-# Los módulos de dominio y presentación no pueden importar Firebase.
-leaks=$(grep -RInE '^\s*import\s+Firebase' \
-  Packages/QSymKit/Sources/QSymCore Packages/QSymKit/Sources/QSymIdentity \
-  Packages/QSymKit/Sources/QSymMessaging Packages/QSymKit/Sources/QSymFeatures \
-  Packages/QSymKit/Sources/QSymDesignSystem QSym || true)
+# Firebase solo puede importarse en QSymInfrastructure y sus pruebas.
+leaks=$(grep -RInE '^\s*(@preconcurrency\s+)?import\s+(Firebase|FirebaseCore|FirebaseAuth|FirebaseFirestore)\b' \
+  QSym Packages/QSymKit/Sources Packages/QSymKit/Tests \
+  | grep -vE '^Packages/QSymKit/(Sources/QSymInfrastructure|Tests/QSymInfrastructureTests)/' || true)
 if [[ -n "$leaks" ]]; then
-  echo "::error::Dependencia directa de Firebase fuera de Infrastructure:"
-  echo "$leaks"
-  exit 1
+  echo "::error::Dependencia directa de Firebase fuera de Infrastructure:"; echo "$leaks"; fail=1
 fi
 
-echo "Guardrails OK: sin credenciales versionadas ni Firebase fuera de Infrastructure."
+# Las reglas de Firestore nunca pueden conceder acceso incondicional.
+if grep -nE 'allow[^;]*:\s*if\s+true\s*;|allow\s+[a-z, ]+;\s*$' firebase/firestore.rules; then
+  echo "::error::firebase/firestore.rules contiene una regla permisiva."; fail=1
+fi
+
+# Ninguna clave de API real de Google en el repositorio.
+if git grep -nE 'AIza[0-9A-Za-z_-]{35}' -- . ':!*.md' >/dev/null; then
+  echo "::error::Posible clave de API de Google versionada."; git grep -nE 'AIza[0-9A-Za-z_-]{35}' -- . ':!*.md'; fail=1
+fi
+
+[[ $fail -eq 0 ]] && echo "Guardrails OK: sin credenciales, Firebase confinado a Infrastructure y reglas sin accesos incondicionales."
+exit $fail
