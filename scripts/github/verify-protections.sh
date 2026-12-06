@@ -78,9 +78,15 @@ if [[ "${1:-}" == "--dispatch" ]]; then
     for _ in $(seq 1 60); do
       [[ "$(gh run view "$run" --repo "$R" --json status --jq .status)" == completed ]] && break; sleep 5
     done
-    job=$(gh run view "$run" --repo "$R" --json jobs --jq '[.jobs[] | .conclusion] | join(",")')
+    # La lista de trabajos puede tardar unos segundos en publicarse tras completarse la ejecución.
+    job=""
+    for _ in $(seq 1 12); do
+      job=$(gh api "repos/$R/actions/runs/$run/jobs" --jq '[.jobs[] | .conclusion] | join(",")')
+      [[ -n "$job" ]] && break; sleep 5
+    done
+    conclusion=$(gh run view "$run" --repo "$R" --json conclusion --jq .conclusion)
     pending=$(gh api "repos/$R/actions/runs/$run/pending_deployments" --jq 'length' 2>/dev/null || echo "?")
-    [[ "$job" == skipped && "$pending" == 0 ]] \
+    [[ "$job" == skipped && "$conclusion" == skipped && "$pending" == 0 ]] \
       && ok "5. Desde una rama: trabajo omitido (run $run), sin aprobación pendiente ni acceso a secretos" \
       || bad "5. Desde una rama: trabajos «$job», aprobaciones pendientes «$pending» (run $run)"
   else
