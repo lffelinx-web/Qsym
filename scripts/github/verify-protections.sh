@@ -14,6 +14,8 @@ q() { gh api "$1" --jq "$2" 2>/dev/null; }   # ruta, filtro
 if gh api "repos/$R/environments/testflight" >/dev/null 2>&1; then
   rules=$(q "repos/$R/environments/testflight" '[.protection_rules[].type] | join(",")')
   [[ "$rules" == *required_reviewers* ]] && ok "1. testflight exige revisores ($rules)" || bad "1. testflight sin revisores ($rules)"
+  revs=$(q "repos/$R/environments/testflight" '[.protection_rules[] | select(.type=="required_reviewers") | .reviewers[] | .type + ":" + .reviewer.login] | join(",")')
+  [[ "$revs" == "User:lffelinx-web" ]] && ok "1a. Revisor: lffelinx-web" || bad "1a. Revisores inesperados: «$revs»"
   [[ "$(q "repos/$R/environments/testflight" '.can_admins_bypass')" == false ]] \
     && ok "1b. Sin bypass de administradores" || bad "1b. Los administradores pueden saltarse la protección"
   [[ "$(q "repos/$R/environments/testflight" '.deployment_branch_policy.custom_branch_policies')" == true ]] \
@@ -44,13 +46,46 @@ check_ruleset "identity-preview tags: inmutables" "tag/active/refs/tags/identity
 check_ruleset "identity-preview tags: creación" "tag/active/refs/tags/identity-preview/v*" "creation" "RepositoryRole:5"
 check_ruleset "Protección de main" "branch/active/refs/heads/main" "deletion,non_fast_forward,pull_request,required_status_checks" ""
 
+# Detalle de la protección de main: PR sin aprobaciones obligatorias (mantenedor único), hilos resueltos,
+# aprobaciones obsoletas descartadas, y el check de la CI exigido, estricto y emitido por GitHub Actions.
+main_id=$(q "repos/$R/rulesets" '.[] | select(.name == "Protección de main") | .id')
+if [[ -n "$main_id" ]]; then
+  prp=$(q "repos/$R/rulesets/$main_id" '.rules[] | select(.type=="pull_request") | .parameters | "\(.required_approving_review_count)/\(.required_review_thread_resolution)/\(.dismiss_stale_reviews_on_push)"')
+  [[ "$prp" == "0/true/true" ]] && ok "4a. main: PR obligatorio, conversaciones resueltas, aprobaciones obsoletas descartadas" \
+    || bad "4a. Parámetros del PR inesperados: $prp"
+  sc=$(q "repos/$R/rulesets/$main_id" '.rules[] | select(.type=="required_status_checks") | .parameters | "\(.strict_required_status_checks_policy)/" + ([.required_status_checks[] | .context + "@" + ((.integration_id // 0)|tostring)] | join(","))')
+  [[ "$sc" == "true/Build & Test (iOS Simulator)@15368" ]] \
+    && ok "4b. main: exige «Build & Test (iOS Simulator)» de GitHub Actions, rama actualizada" || bad "4b. Checks exigidos inesperados: $sc"
+fi
+for n in "identity-preview tags: inmutables" "identity-preview tags: creación" "Protección de main"; do
+  id=$(q "repos/$R/rulesets" ".[] | select(.name == \"$n\") | .id")
+  [[ -n "$id" ]] || continue
+  [[ "$(q "repos/$R/rulesets/$id" '.conditions.ref_name.exclude | length')" == 0 ]] || bad "4c. «$n» tiene exclusiones"
+done
+
 gh api "repos/$R/contents/.github/workflows/distribute.yml?ref=main" >/dev/null 2>&1 \
   && ok "distribute.yml existe en main (se puede lanzar a mano)" || bad "distribute.yml no está en main (falta fusionar el PR mínimo)"
 
 if [[ "${1:-}" == "--dispatch" ]]; then
   # 5. Desde una rama, el trabajo debe quedar omitido sin pedir aprobación ni tocar secretos.
-  gh workflow run distribute.yml --repo "$R" --ref sprint/001-b-identity -f variant=diagnostics -f build_number=1 \
-    && echo "ℹ️  Lanzado desde sprint/001-b-identity: comprobar en Actions que el trabajo aparece «skipped»."
+  before=$(gh run list --repo "$R" --workflow distribute.yml --limit 1 --json databaseId --jq '.[0].databaseId // 0')
+  if gh workflow run distribute.yml --repo "$R" --ref sprint/001-b-identity -f variant=diagnostics -f build_number=1; then
+    run=""
+    for _ in $(seq 1 30); do
+      run=$(gh run list --repo "$R" --workflow distribute.yml --branch sprint/001-b-identity --limit 1 --json databaseId --jq '.[0].databaseId // 0')
+      [[ "$run" != 0 && "$run" != "$before" ]] && break; sleep 5
+    done
+    for _ in $(seq 1 60); do
+      [[ "$(gh run view "$run" --repo "$R" --json status --jq .status)" == completed ]] && break; sleep 5
+    done
+    job=$(gh run view "$run" --repo "$R" --json jobs --jq '[.jobs[] | .conclusion] | join(",")')
+    pending=$(gh api "repos/$R/actions/runs/$run/pending_deployments" --jq 'length' 2>/dev/null || echo "?")
+    [[ "$job" == skipped && "$pending" == 0 ]] \
+      && ok "5. Desde una rama: trabajo omitido (run $run), sin aprobación pendiente ni acceso a secretos" \
+      || bad "5. Desde una rama: trabajos «$job», aprobaciones pendientes «$pending» (run $run)"
+  else
+    bad "5. No se pudo lanzar distribute.yml (¿está en main?)"
+  fi
 fi
 echo "Resultado: $pass correctas, $fail fallidas"
 [[ $fail -eq 0 ]]
