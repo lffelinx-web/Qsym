@@ -12,11 +12,14 @@ QSym es la plataforma de comunicación de LF’AZ. Su primera implementación se
 
 | Componente | Versión |
 | --- | --- |
-| Xcode | 26.x (CI: 26.6) |
-| Swift | 6.2 o superior, modo de lenguaje Swift 6 |
+| Xcode | 26.x · **probado: 26.6 (17F113)** |
+| Swift: versión mínima declarada | **6.2** (`swift-tools-version: 6.2`, modo de lenguaje Swift 6) |
+| Swift: versión probada | **6.3.3** (la incluida en Xcode 26.6, en el ejecutor `macos-26` de la CI) |
 | iOS (mínimo) | 26.0 |
 | Gestor de dependencias | Swift Package Manager |
 | Bundle ID (provisional) | `com.lfaz.qsym` |
+
+> **Mínima declarada y probada.** El paquete exige Swift 6.2 como mínimo y la CI lo comprueba. El toolchain validado oficialmente es **Xcode 26.6 con Swift 6.3.3**: con esa combinación pasan la compilación y las pruebas. Las versiones entre 6.2 y 6.3.3 deberían funcionar, pero no se prueban en la CI.
 
 ## Estructura
 

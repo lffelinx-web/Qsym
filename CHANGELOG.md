@@ -15,3 +15,7 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). V
 
 ### Corregido
 - Erratas en la descripción del repositorio y en el README inicial.
+- La descripción del repositorio pasa a ser «Quantum Symmetry — Connected by Design».
+
+### Documentado
+- Se separa la versión mínima declarada de Swift (6.2) de la versión probada en la CI (6.3.3 con Xcode 26.6).
