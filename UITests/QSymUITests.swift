@@ -42,6 +42,21 @@ final class QSymUITests: XCTestCase {
         add(attachment)
     }
 
+    /// Escribe en un campo esperando a que tenga el foco del teclado. Evita el fallo intermitente
+    /// de XCUITest «Neither element nor any descendant has keyboard focus» (CI 47703104279).
+    @MainActor
+    private func typeReliably(_ field: XCUIElement, _ text: String) {
+        for _ in 0..<4 {
+            field.tap()
+            let focused = NSPredicate(format: "hasKeyboardFocus == true")
+            if XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: focused, object: field)], timeout: 3) == .completed {
+                field.typeText(text)
+                return
+            }
+        }
+        XCTFail("El campo \(field.identifier) no obtuvo el foco del teclado")
+    }
+
     @MainActor
     private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
         app.descendants(matching: .any)[id].firstMatch
@@ -125,11 +140,9 @@ final class QSymUITests: XCTestCase {
         shot("01-bienvenida")
 
         let displayField = element(app, "displayNameField")
-        displayField.tap()
-        displayField.typeText("Ada Prueba")
+        typeReliably(displayField, "Ada Prueba")
         let usernameField = element(app, "usernameField")
-        usernameField.tap()
-        usernameField.typeText(username)
+        typeReliably(usernameField, username)
         shot("02-creacion-identidad")
         element(app, "createIdentityButton").tap()
 
@@ -196,13 +209,11 @@ final class QSymUITests: XCTestCase {
         element(app, "openSearchButton").tap()
         let search = element(app, "searchField")
         XCTAssertTrue(search.waitForExistence(timeout: 10))
-        search.tap()
-        search.typeText("@\(username)")
+        typeReliably(search, "@\(username)")
         element(app, "searchSubmitButton").tap()
         XCTAssertTrue(element(app, "searchResult").waitForExistence(timeout: 30))
         shot("07-busqueda")
-        search.tap()
-        search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 40))
+        typeReliably(search, String(repeating: XCUIKeyboardKey.delete.rawValue, count: 40))
         search.typeText("@nadie_\(suffix)")
         element(app, "searchSubmitButton").tap()
         XCTAssertTrue(element(app, "searchNotFound").waitForExistence(timeout: 30))
