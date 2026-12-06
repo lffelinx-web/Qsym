@@ -65,7 +65,7 @@ public struct WelcomeView: View {
         case .notApplicable: "No aplica"
         case .checking: "Comprobando…"
         case .reachable: "Servidor accesible"
-        case .unreachable(let reason): "Sin conexión · (reason)"
+        case .unreachable(let reason): "Sin conexión · \(reason)"
         }
     }
 
