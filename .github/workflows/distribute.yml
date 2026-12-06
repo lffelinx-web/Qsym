@@ -1,0 +1,115 @@
+# Distribución interna de QSym 0.1.0 — Identity Preview (TestFlight).
+#
+# Separado de la CI pública (ci.yml):
+# - Solo se lanza a mano (workflow_dispatch). Nunca se ejecuta con push, pull_request
+#   ni con código de terceros. Solo pueden lanzarlo personas con permiso de escritura.
+# - Los secretos viven en el entorno protegido «testflight» (con revisores obligatorios
+#   y ramas permitidas configurados por LF’AZ). La CI pública no tiene acceso a ellos.
+# - El IPA y el archivo NO se publican como artefacto (contienen la configuración de
+#   Firebase). Solo se publica un informe de verificación sin secretos.
+# - La subida a TestFlight está DESACTIVADA: exige la entrada upload_to_testflight=true
+#   **y** la variable QSYM_TESTFLIGHT_UPLOAD_AUTHORIZED=true, que no existe hasta que
+#   LF’AZ autorice la subida.
+name: Distribución interna (TestFlight)
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_number:
+        description: "Número de compilación (CFBundleVersion). Vacío = número de ejecución."
+        required: false
+        default: ""
+      upload_to_testflight:
+        description: "Subir a TestFlight (requiere además QSYM_TESTFLIGHT_UPLOAD_AUTHORIZED=true)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: distribute-testflight
+  cancel-in-progress: false
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+
+jobs:
+  identity-preview:
+    name: QSym 0.1.0 — Identity Preview
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/sprint/')
+    runs-on: macos-26
+    timeout-minutes: 60
+    environment: testflight
+    env:
+      QSYM_APPLE_TEAM_ID: ${{ vars.QSYM_APPLE_TEAM_ID }}
+      QSYM_DIST_PROFILE_NAME: ${{ vars.QSYM_DIST_PROFILE_NAME }}
+    steps:
+      - name: Obtener el código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verificar Xcode y Swift
+        run: scripts/ci/verify-toolchain.sh
+
+      - name: Guardrails (credenciales, Firebase confinado, reglas)
+        run: scripts/ci/check-guardrails.sh
+
+      - name: Resolver dependencias (desde Package.resolved)
+        run: scripts/ci/xcodebuild.sh resolve
+
+      - name: Verificar dependencias autorizadas
+        run: scripts/ci/check-dependencies.sh
+
+      - name: Instalar firma de distribución (llavero temporal)
+        env:
+          QSYM_DIST_CERT_P12_BASE64: ${{ secrets.QSYM_DIST_CERT_P12_BASE64 }}
+          QSYM_DIST_CERT_PASSWORD: ${{ secrets.QSYM_DIST_CERT_PASSWORD }}
+          QSYM_DIST_PROFILE_BASE64: ${{ secrets.QSYM_DIST_PROFILE_BASE64 }}
+        run: scripts/dist/signing.sh install
+
+      - name: Configuración de Firebase (lfaz-qsym-dev)
+        env:
+          QSYM_GOOGLE_SERVICE_INFO_BASE64: ${{ secrets.QSYM_GOOGLE_SERVICE_INFO_BASE64 }}
+        run: scripts/dist/firebase-config.sh install
+
+      - name: Archivar, verificar y exportar (sin subir)
+        run: scripts/dist/archive.sh "${{ inputs.build_number || github.run_number }}"
+
+      - name: Subir a TestFlight (solo con autorización explícita)
+        if: inputs.upload_to_testflight && vars.QSYM_TESTFLIGHT_UPLOAD_AUTHORIZED == 'true'
+        env:
+          ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          umask 077
+          # altool busca la clave en ~/.appstoreconnect/private_keys; se borra al terminar.
+          dir="$HOME/.appstoreconnect/private_keys"; mkdir -p "$dir"
+          key="$dir/AuthKey_${ASC_API_KEY_ID}.p8"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$ASC_API_KEY_P8_BASE64" | base64 --decode >"$key"
+          xcrun altool --upload-app -f build/dist/export/QSym.ipa -t ios \
+            --apiKey "$ASC_API_KEY_ID" --apiIssuer "$ASC_API_ISSUER_ID"
+
+      - name: Subida a TestFlight omitida
+        if: ${{ !(inputs.upload_to_testflight && vars.QSYM_TESTFLIGHT_UPLOAD_AUTHORIZED == 'true') }}
+        run: echo "Subida NO realizada (pendiente de autorización de LF’AZ). El IPA se descarta al terminar."
+
+      - name: Retirar firma y configuración
+        if: always()
+        run: |
+          scripts/dist/firebase-config.sh cleanup
+          scripts/dist/signing.sh cleanup
+          rm -rf build/dist/export build/dist/QSym.xcarchive
+
+      - name: Informe de verificación (sin secretos)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qsym-identity-preview-report-${{ github.run_id }}
+          path: build/dist/report/
+          if-no-files-found: warn
+          retention-days: 30

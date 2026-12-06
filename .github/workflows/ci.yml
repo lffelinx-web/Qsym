@@ -62,6 +62,9 @@ jobs:
       - name: Verificar SDK enlazados
         run: scripts/ci/check-linked-sdks.sh
 
+      - name: Distribución interna (workflow y scripts, sin secretos)
+        run: scripts/ci/check-distribution.sh
+
       - name: Configuración distribuida (Release, backend remoto incrustado)
         run: scripts/ci/check-release-config.sh "${{ steps.sim.outputs.udid }}"
 

@@ -62,11 +62,11 @@ En Git Bash, desde la raíz del repositorio:
 bash scripts/remote/smoke-test.sh --self-test
 ```
 
-Debe terminar con `0 fallidas`. Se ejecutó en la estación Windows de LF’AZ: 10 correctas y ningún resto temporal.
+Debe terminar con `0 fallidas`. Se ejecutó en la estación Windows de LF’AZ: 13 correctas y ningún resto temporal. Las protecciones completas se comprueban con `bash scripts/remote/testing/test-smoke-guards.sh` (16 casos, sin red).
 
 ## 3. Despliegue
 
-Hay dos vías equivalentes. **Vía A (consola)** no necesita instalar nada y es la recomendada hoy para la estación Windows, que no tiene Node.js. **Vía B (CLI)** requiere Node.js LTS.
+**Decisión de LF’AZ: la publicación se hace manualmente desde la consola (vía A).** No se despliega por CLI ni se solicitan credenciales administrativas. La vía B se conserva solo como referencia, y la CI la ensaya contra el emulador.
 
 ### 3.A Consola de Firebase
 
@@ -82,7 +82,7 @@ Hay dos vías equivalentes. **Vía A (consola)** no necesita instalar nada y es 
    - El editor no marca ningún error.
 6. Pulsar **Publicar**. Anotar la hora UTC y la entrada nueva del historial de reglas, en el panel lateral de la pestaña.
 
-### 3.B CLI de Firebase (requiere Node.js LTS)
+### 3.B CLI de Firebase (referencia; no autorizada para este despliegue)
 
 ```powershell
 npx --yes firebase-tools@15.38.1 login
@@ -100,13 +100,22 @@ Ni la consola ni la CLI muestran la huella del ruleset publicado. La verificaci�
 - Antes de publicar, se comprueba la huella del archivo (§2.1). Con la vía B, el archivo se sube tal cual.
 - Después de publicar, se verifica el **comportamiento** con las pruebas de humo (§4).
 
-## 4. Pruebas de humo posteriores
+## 4. Pruebas de humo posteriores (solo con la confirmación de LF’AZ)
 
 Hay que esperar unos 2 minutos para que las reglas se propaguen. Después, en Git Bash:
 
 ```bash
-bash scripts/remote/smoke-test.sh "/c/ruta/privada/GoogleService-Info.plist" --expect identity
+bash scripts/remote/smoke-test.sh --remote "/c/ruta/privada/GoogleService-Info.plist" --expect identity
 ```
+
+**Protecciones contra solicitudes remotas involuntarias:**
+
+- Sin `--remote` el script no contacta Google.
+- Con `--remote` solo admite un plist de `lfaz-qsym-dev` y `com.lfaz.qsym`.
+- Cada petición se valida contra la lista de destinos del modo.
+- Se detiene en la primera petición sin respuesta.
+- Los ensayos simulados (`--mock`) usan un transporte simulado obligatorio y destinos `.invalid`, nunca el `curl` del sistema.
+- `scripts/remote/testing/test-smoke-guards.sh` lo comprueba sin red, en Windows y en cada ejecución de la CI.
 
 Cómo funciona el script:
 
@@ -148,7 +157,7 @@ En *Firestore Database* → **(default)** → *Reglas*: seleccionar todo, pegar 
 
 No conviene usar «restaurar» desde el historial: pegar el archivo garantiza el contenido exacto.
 
-### 5.B CLI
+### 5.B CLI (referencia; no autorizada para este despliegue)
 
 ```powershell
 npx --yes firebase-tools@15.38.1 deploy --only firestore:rules --project lfaz-qsym-dev --config firebase.deny-all.json
@@ -159,7 +168,7 @@ npx --yes firebase-tools@15.38.1 deploy --only firestore:rules --project lfaz-qs
 ### 5.C Verificación posterior a la reversión
 
 ```bash
-QSYM_SMOKE_KNOWN_USERNAME=smoke_xxxxxxxx bash scripts/remote/smoke-test.sh "/c/ruta/privada/GoogleService-Info.plist" --expect deny-all
+QSYM_SMOKE_KNOWN_USERNAME=smoke_xxxxxxxx bash scripts/remote/smoke-test.sh --remote "/c/ruta/privada/GoogleService-Info.plist" --expect deny-all
 ```
 
 `QSYM_SMOKE_KNOWN_USERNAME` es opcional: es el nombre de la identidad de humo creada en §4. Comprueba que los datos existentes también quedan inaccesibles.
