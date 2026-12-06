@@ -21,6 +21,22 @@ enum Integration {
         )
         return try FirebaseBootstrap.configure(env)
     }
+
+    /// Espera a que el cliente por defecto llegue al emulador (hasta 90 s, sondeando cada 2 s).
+    /// En CI, la primera conexión puede coincidir con el arranque en frío de otros paquetes
+    /// de pruebas contra el mismo emulador (informe 001-B3, error 5). Un sondeo aislado de 8 s
+    /// dejaba el cliente «sin conexión» y la siguiente lectura fallaba con `unavailable`.
+    static func awaitFirestoreReachable() async -> ConnectivityStatus {
+        guard let services = try? services() else { return .unreachable }
+        let probe = FirestoreConnectivityProbe(services: services, timeout: .seconds(8))
+        var status = await probe.check()
+        let deadline = ContinuousClock.now + .seconds(90)
+        while status != .reachable, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .seconds(2))
+            status = await probe.check()
+        }
+        return status
+    }
 }
 
 @Suite("Firebase Emulator (integración)", .serialized, .enabled(if: Integration.isEnabled))
@@ -51,8 +67,7 @@ struct EmulatorIntegrationTests {
 
     @Test("La sonda de conectividad obtiene respuesta real del emulador")
     func probeReachable() async throws {
-        let probe = FirestoreConnectivityProbe(services: try Integration.services())
-        #expect(await probe.check() == .reachable)
+        #expect(await Integration.awaitFirestoreReachable() == .reachable)
     }
 
     @Test("La sonda informa sin conexión ante un puerto sin servidor")
@@ -78,6 +93,7 @@ struct EmulatorIntegrationTests {
 
     @Test("Reglas: lectura sin autenticar denegada")
     func unauthenticatedReadDenied() async throws {
+        #expect(await Integration.awaitFirestoreReachable() == .reachable, "El emulador debe estar accesible antes de comprobar reglas")
         let services = try Integration.services()
         try FirebaseAnonymousAuthGateway(services: services).signOut()
         await expectPermissionDenied {
@@ -96,6 +112,7 @@ struct EmulatorIntegrationTests {
 
     @Test("Reglas: un usuario autenticado no puede escribir datos arbitrarios ni leer colecciones no autorizadas")
     func authenticatedWriteDenied() async throws {
+        #expect(await Integration.awaitFirestoreReachable() == .reachable, "El emulador debe estar accesible antes de comprobar reglas")
         let services = try Integration.services()
         let gateway = FirebaseAnonymousAuthGateway(services: services)
         let uid = try await gateway.signInAnonymously()
