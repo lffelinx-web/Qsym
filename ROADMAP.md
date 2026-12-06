@@ -6,8 +6,8 @@ Cada fase requiere aprobación explícita antes de comenzar.
 | --- | --- | --- |
 | **001-A · Fundación** | Proyecto Xcode, paquete modular, contratos, pantalla provisional, pruebas, CI y documentación | **Aprobado y fusionado** (PR #1) |
 | **001-B1 · Infraestructura** | Firebase (Core, Auth y Firestore) en Infrastructure, entornos local, emulador y remoto, Emulator Suite, reglas de denegación total y CI con dependencias fijadas | ✅ Aprobado técnicamente (`4dad052`) |
-| **001-B2 · Identidad** | Nombre visible, nombre de usuario único y normalizado, QSym ID seguro, asociación privada con el UID, sesión anónima persistente, código QR y búsqueda exacta | Implementado contra el emulador · en revisión (PR #2) |
-| 001-B3 · Seguridad | Reglas de Firestore con denegación por defecto y la batería de pruebas negativas, de concurrencia y de resiliencia. Incluye la validación formal de las reglas antes de su despliegue remoto | Bloqueado hasta aprobar 001-B2 |
+| **001-B2 · Identidad** | Nombre visible, nombre de usuario único y normalizado, QSym ID seguro, asociación privada con el UID, sesión anónima persistente, código QR y búsqueda exacta | ✅ Aprobado técnicamente (`b782aee`) |
+| **001-B3 · Seguridad** | Reglas de Firestore con denegación por defecto y la batería de pruebas negativas, de concurrencia y de resiliencia. Incluye la validación formal de las reglas antes de su despliegue remoto | Validado en el emulador · pendiente de aprobación del despliegue remoto |
 | 001-C | Por definir | Requiere aprobación |
 | Posteriores (propuesta) | Autenticación real, lista de conversaciones, envío y recepción en tiempo real, cifrado de extremo a extremo con primitivas auditadas, notificaciones push, distribución por TestFlight | No iniciadas |
 

@@ -4,7 +4,14 @@
 
 No abras una issue pública. Usa **Security → Report a vulnerability** (GitHub Private Vulnerability Reporting) en este repositorio, o contacta con LF’AZ por un canal privado.
 
-## Estado actual (Sprint 001-B2)
+## Estado actual (Sprint 001-B3)
+
+- Reglas auditadas en el emulador ([RULES-AUDIT-001-B3.md](docs/RULES-AUDIT-001-B3.md)), con política Unicode aplicada en el servidor ([UNICODE-POLICY.md](docs/UNICODE-POLICY.md)).
+- El despliegue remoto está **preparado, no ejecutado** ([DEPLOYMENT-RULES-PLAN.md](docs/DEPLOYMENT-RULES-PLAN.md)). Incluye la huella de las reglas propuestas, la reversión a denegación total y las pruebas de humo.
+- Los errores de red nunca cierran la sesión ni crean identidades. Un registro con resultado incierto bloquea la creación hasta confirmar el estado.
+- App Check se ha evaluado, pero no está activado.
+
+### Antecedentes (Sprint 001-B2)
 
 - La identidad es anónima: no hay correo, teléfono ni contraseña. El UID de Firebase solo aparece como ID de `accounts/{uid}`, que únicamente puede leer su propietario. El perfil público y el código QR contienen solo el QSym ID.
 - **Las reglas de identidad se han probado solo en el emulador.** No se despliegan en remoto hasta su validación formal en el 001-B3: el proyecto `lfaz-qsym-dev` sigue con denegación total.

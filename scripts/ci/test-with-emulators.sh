@@ -13,6 +13,8 @@ node --version
 # xcodebuild reenvía al proceso de pruebas las variables TEST_RUNNER_* sin el prefijo.
 export TEST_RUNNER_QSYM_INTEGRATION=1
 export TEST_RUNNER_QSYM_EMULATOR_HOST=127.0.0.1
+# Arranque en frío de varios clientes simultáneos contra el emulador (ver FirebaseIdentityRepository).
+export TEST_RUNNER_QSYM_OPERATION_TIMEOUT_SECONDS=60
 
 status=0
 npx --yes "firebase-tools@${FIREBASE_TOOLS_VERSION}" emulators:exec \

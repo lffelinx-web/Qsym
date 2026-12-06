@@ -4,6 +4,19 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). V
 
 ## [Unreleased]
 
+### Añadido — Sprint 001-B3 (seguridad, persistencia y resiliencia)
+- `RetryPolicy` (espera exponencial, jitter, cancelación) y `ResilientIdentityRepository` (reintentos y reconciliación de registros con resultado incierto, sin duplicados).
+- Taxonomía de errores: `offline`, `timedOut`, `temporarilyUnavailable`, `permissionDenied`, `outcomeUnknown` y `cancelled`. Tiempo máximo por operación (20 s).
+- Restauración sin conexión desde la caché persistente de Firestore (`.cachedIdentity`), con aviso en la interfaz.
+- Política Unicode del nombre visible aplicable en el servidor (`toUtf8().size()`, espacios, Cc y bidi).
+- Pruebas: XCUITest con relanzamientos reales y arranque sin conexión, proxy TCP con cortes reales, auditoría ampliada de reglas y capturas del simulador como artefacto de CI.
+- Preparados, **no ejecutados**: plan de despliegue y reversión de reglas, pruebas de humo, plan de validación física y propuesta de protección de `main`.
+
+### Cambiado
+- `deadlineExceeded` y `NSURLErrorNotConnectedToInternet` se clasifican ahora como `timedOut` y `offline`. Se actualizaron 2 aserciones del 001-B2.
+- La caché de Firestore del modo emulador pasa a ser persistente, como en producción.
+- La app QSym se firma en ad hoc en el simulador (con el entitlement de llavero); en dispositivo sigue con firma automática.
+
 ### Añadido — Sprint 001-B2 (QSym Identity, contra el emulador)
 - Dominio en `QSymIdentity`: `QSymID` (80 bits de `SecRandomCopyBytes` en Crockford Base32, independiente del UID), `Username` (normalizado, ASCII, único, con nombres reservados), `DisplayName`, `IdentityProfile` y `QSymContactCode` (QR solo con el QSym ID).
 - Contrato `IdentityRepository`, con implementaciones `InMemoryIdentityRepository` y `FirebaseIdentityRepository` (transacción atómica de reserva, perfil y asociación privada, y reintento ante colisión de ID).

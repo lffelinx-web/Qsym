@@ -25,7 +25,7 @@ public final class FirebaseIdentityRepository: IdentityRepository, @unchecked Se
     public convenience init(
         services: FirebaseServices,
         generator: QSymIDGenerator = QSymIDGenerator(),
-        operationTimeout: Duration = .seconds(20),
+        operationTimeout: Duration = FirebaseIdentityRepository.defaultOperationTimeout,
         network: any NetworkPathStatusProviding = NetworkPathStatus.shared
     ) {
         self.init(auth: services.auth, firestore: services.firestore, generator: generator, operationTimeout: operationTimeout, network: network)
@@ -37,6 +37,15 @@ public final class FirebaseIdentityRepository: IdentityRepository, @unchecked Se
         self.generator = generator
         self.operationTimeout = operationTimeout
         self.network = network
+    }
+
+    /// Tiempo máximo por operación de red: 20 s. Se puede ajustar con `QSYM_OPERATION_TIMEOUT_SECONDS`
+    /// (la CI usa 60 s porque arranca en frío varios clientes a la vez contra el emulador).
+    public static var defaultOperationTimeout: Duration {
+        if let raw = ProcessInfo.processInfo.environment["QSYM_OPERATION_TIMEOUT_SECONDS"], let seconds = Int(raw), (1...300).contains(seconds) {
+            return .seconds(seconds)
+        }
+        return .seconds(20)
     }
 
     // MARK: Restauración
