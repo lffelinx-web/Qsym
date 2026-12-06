@@ -1,43 +1,65 @@
 #!/usr/bin/env bash
-# Verificaciones de la distribución interna que la CI pública puede hacer SIN secretos:
-# - el workflow de distribución solo se lanza a mano, usa el entorno protegido y no sube por defecto;
-# - la CI pública no usa secretos;
-# - los scripts de distribución son sintácticamente válidos;
-# - la validación de GoogleService-Info.plist rechaza otros proyectos o apps (plists ficticios).
+# Verificaciones de la distribución interna que la CI pública puede hacer SIN secretos.
 set -euo pipefail
 fail=0
 ok()  { echo "✅ $1"; }
 bad() { echo "❌ $1"; fail=1; }
 wf=.github/workflows/distribute.yml
 
-# Disparadores: solo workflow_dispatch.
+# Disparadores, entorno y permisos.
 triggers=$(awk '/^on:/{f=1;next} f&&/^[^ ]/{f=0} f&&/^  [a-z_]+:/{gsub(/[ :]/,"");print}' "$wf")
 [[ "$triggers" == "workflow_dispatch" ]] && ok "distribute.yml solo se lanza a mano" || bad "distribute.yml tiene disparadores: $triggers"
 grep -q '^    environment: testflight$' "$wf" && ok "Secretos solo en el entorno protegido «testflight»" || bad "Falta environment: testflight"
-grep -q "upload_to_testflight && vars.QSYM_TESTFLIGHT_UPLOAD_AUTHORIZED == 'true'" "$wf" \
-  && ok "Subida a TestFlight con doble condición (entrada + variable de autorización)" || bad "Subida sin doble condición"
-grep -A4 'upload_to_testflight:' "$wf" | grep -q 'default: false' \
-  && ok "Subida desactivada por defecto" || bad "La subida no está desactivada por defecto"
-grep -qE 'path: build/dist/(export|QSym\.xcarchive)' "$wf" && bad "Se publica el IPA o el archivo" || ok "El IPA y el archivo no se publican como artefacto"
-grep -q 'secrets\.' .github/workflows/ci.yml && bad "ci.yml usa secretos" || ok "La CI pública no usa secretos"
-
 grep -q "if: github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/identity-preview/v')" "$wf" \
   && ok "Solo se ejecuta desde etiquetas identity-preview/v*" || bad "El workflow admite referencias que no son etiquetas autorizadas"
 grep -q 'run: scripts/dist/verify-ref.sh' "$wf" && ok "Comprueba etiqueta y CI en verde antes de firmar" || bad "Falta verify-ref.sh"
-grep -A4 '      variant:' "$wf" | grep -q 'default: diagnostics' && ok "Variante por defecto: diagnóstico (F0)" || bad "La variante por defecto no es diagnostics"
 perms=$(awk '/^permissions:/{f=1;next} f&&/^[^ ]/{f=0} f&&/^  [a-z-]+:/{print $1 $2}' "$wf" | tr '\n' ' ')
 [[ "$perms" == "contents:read actions:read " ]] && ok "Permisos mínimos: $perms" || bad "Permisos inesperados: $perms"
-# verify-ref.sh rechaza ramas y etiquetas no autorizadas antes de cualquier consulta.
+grep -A5 '      variant:' "$wf" | grep -q 'default: diagnostics' && ok "Variante por defecto: diagnóstico (F0)" || bad "La variante por defecto no es diagnostics"
+
+# Sin inyección: ninguna expresión ${{ … }} dentro de bloques «run:».
+inj=$(awk -f scripts/ci/find-run-interpolation.awk "$wf" | grep '${{' || true)
+[[ -z "$inj" ]] && ok "Ninguna entrada se interpola en órdenes de shell" || bad "Interpolación en run: $inj"
+
+# Secretos: exactamente los cuatro previstos.
+secrets=$(grep -oE 'secrets\.[A-Z0-9_]+' "$wf" | sort -u | sed 's/secrets\.//' | tr '\n' ' ')
+[[ "$secrets" == "ASC_ISSUER_ID ASC_KEY_ID ASC_KEY_P8_BASE64 QSYM_GOOGLE_SERVICE_INFO_BASE64 " ]] \
+  && ok "Cuatro secretos: $secrets" || bad "Secretos inesperados: $secrets"
+
+# Subida: doble condición (variable + frase de autorización) y nunca por defecto.
+grep -q "if: inputs.authorization == 'UPLOAD_INTERNAL_TESTFLIGHT' && vars.APPLE_UPLOAD_ENABLED == 'true'" "$wf" \
+  && ok "Subida con doble condición (APPLE_UPLOAD_ENABLED + UPLOAD_INTERNAL_TESTFLIGHT)" || bad "Subida sin doble condición"
+grep -A4 '      authorization:' "$wf" | grep -q 'default: ""' && ok "Sin autorización por defecto" || bad "La autorización tiene valor por defecto"
+grep -q 'path: build/dist/report/' "$wf" && ! grep -qE 'path: .*(\.ipa|xcarchive|qsym-ipa)' "$wf" \
+  && ok "Solo se publica el informe; nunca el IPA" || bad "Se publicaría el IPA o el archivo"
+grep -q 'secrets\.' .github/workflows/ci.yml && bad "ci.yml usa secretos" || ok "La CI pública no usa secretos"
+grep -q 'destination</key><string>export' scripts/dist/archive.sh && ! grep -q 'destination</key><string>upload' scripts/dist/archive.sh \
+  && ok "archive.sh solo exporta (nunca destination=upload)" || bad "archive.sh podría subir"
+
+# Validación de entradas en los scripts (sin red ni secretos).
+for s in scripts/dist/*.sh; do bash -n "$s" && ok "Sintaxis: $s" || bad "Sintaxis: $s"; done
 vr() { GITHUB_REF="$1" GITHUB_REF_TYPE="$2" GITHUB_SHA=0000000 GITHUB_REPOSITORY=x/y scripts/dist/verify-ref.sh >/dev/null 2>&1; }
 vr refs/heads/main branch && bad "verify-ref acepta una rama" || ok "verify-ref rechaza ramas"
 vr refs/tags/v1 tag && bad "verify-ref acepta una etiqueta ajena" || ok "verify-ref rechaza etiquetas no autorizadas"
 vr "refs/tags/identity-preview/v1;x" tag && bad "verify-ref acepta una etiqueta malformada" || ok "verify-ref rechaza etiquetas malformadas"
-
-for s in scripts/dist/*.sh; do bash -n "$s" && ok "Sintaxis: $s" || bad "Sintaxis: $s"; done
+for n in 0 10000 '1;id' '$(id)' '-1' '' '01'; do
+  BUILD_NUMBER="$n" VARIANT=diagnostics APPLE_TEAM_ID=DQ8GKWMTSV ASC_KEY_ID=ABCDEFGHIJ ASC_ISSUER_ID=00000000-0000-0000-0000-000000000000 \
+    ASC_KEY_P8_BASE64=x RUNNER_TEMP="$(mktemp -d)" scripts/dist/archive.sh >/dev/null 2>&1 \
+    && bad "archive.sh acepta el número de compilación «$n»" || true
+done
+ok "archive.sh rechaza números de compilación no válidos (0, 10000, inyección, vacío, ceros a la izquierda)"
+BUILD_NUMBER=1 VARIANT='diagnostics;id' APPLE_TEAM_ID=DQ8GKWMTSV RUNNER_TEMP="$(mktemp -d)" scripts/dist/archive.sh >/dev/null 2>&1 \
+  && bad "archive.sh acepta una variante no válida" || ok "archive.sh rechaza variantes no válidas"
+BUILD_NUMBER=1 VARIANT=diagnostics APPLE_TEAM_ID=OTRO000000 RUNNER_TEMP="$(mktemp -d)" scripts/dist/archive.sh >/dev/null 2>&1 \
+  && bad "archive.sh acepta otro equipo" || ok "archive.sh solo admite el equipo DQ8GKWMTSV"
+UPLOAD_ENABLED=true UPLOAD_AUTHORIZATION=si scripts/dist/upload.sh >/dev/null 2>&1 \
+  && bad "upload.sh sube sin la frase de autorización" || ok "upload.sh exige UPLOAD_INTERNAL_TESTFLIGHT"
+UPLOAD_ENABLED=false UPLOAD_AUTHORIZATION=UPLOAD_INTERNAL_TESTFLIGHT scripts/dist/upload.sh >/dev/null 2>&1 \
+  && bad "upload.sh sube con APPLE_UPLOAD_ENABLED distinto de true" || ok "upload.sh exige APPLE_UPLOAD_ENABLED=true"
 
 # Validación del plist de Firebase con valores ficticios.
 tmp=$(mktemp -d); trap 'rm -rf -- "$tmp"' EXIT
-mk() { # proyecto, bundle
+mk() {
   /usr/libexec/PlistBuddy -c "Add :GOOGLE_APP_ID string 1:111111111111:ios:aaaaaaaaaaaaaaaa" \
     -c "Add :GCM_SENDER_ID string 111111111111" -c "Add :API_KEY string ficticia" \
     -c "Add :PROJECT_ID string $1" -c "Add :BUNDLE_ID string $2" "$tmp/$1-$2.plist" >/dev/null
@@ -45,28 +67,6 @@ mk() { # proyecto, bundle
 }
 scripts/dist/firebase-config.sh verify "$(mk lfaz-qsym-dev com.lfaz.qsym)" >/dev/null && ok "Plist de lfaz-qsym-dev aceptado" || bad "Plist correcto rechazado"
 scripts/dist/firebase-config.sh verify "$(mk otro-proyecto com.lfaz.qsym)" >/dev/null 2>&1 && bad "Plist de otro proyecto aceptado" || ok "Plist de otro proyecto rechazado"
-scripts/dist/firebase-config.sh verify "$(mk lfaz-qsym-dev com.lfaz.isocaus)" >/dev/null 2>&1 && bad "Plist de otra app aceptado" || ok "Plist de otra app rechazado"
-# El .p12 que LF’AZ generará en Windows (OpenSSL 3, docs/INTERNAL-DISTRIBUTION-PLAN.md §4)
-# debe poder importarse en un llavero de macOS. Se ensaya con un certificado autofirmado
-# ficticio, los mismos parámetros y un llavero temporal.
-openssl3=""
-for c in /opt/homebrew/opt/openssl@3/bin/openssl /usr/local/opt/openssl@3/bin/openssl; do [[ -x "$c" ]] && openssl3="$c" && break; done
-if [[ -n "$openssl3" ]]; then
-  "$openssl3" req -x509 -newkey rsa:2048 -nodes -keyout "$tmp/k.key" -out "$tmp/c.pem" -days 1 -subj "/CN=QSym ficticio" 2>/dev/null
-  "$openssl3" pkcs12 -export -inkey "$tmp/k.key" -in "$tmp/c.pem" -out "$tmp/t.p12" -name "QSym ficticio" -passout pass:ficticia \
-    -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1
-  kc="$tmp/prueba.keychain-db"
-  security create-keychain -p ficticia "$kc"
-  if security import "$tmp/t.p12" -k "$kc" -P ficticia -T /usr/bin/codesign >/dev/null 2>&1 \
-     && security find-certificate -c "QSym ficticio" "$kc" >/dev/null 2>&1; then
-    ok "Un .p12 de OpenSSL $("$openssl3" version | cut -d' ' -f2) con los parámetros documentados se importa en macOS"
-  else
-    bad "El .p12 con los parámetros documentados no se importa en macOS"
-  fi
-  security delete-keychain "$kc" 2>/dev/null || true
-else
-  echo "⚠️ No hay OpenSSL 3 en el runner: no se ensaya la importación del .p12"
-fi
-
+scripts/dist/firebase-config.sh verify "$(mk lfaz-qsym-dev lfaz.isocaus.lab)" >/dev/null 2>&1 && bad "Plist de otra app aceptado" || ok "Plist de otra app rechazado"
 git check-ignore -q QSym/GoogleService-Info.plist && ok "QSym/GoogleService-Info.plist está en .gitignore" || bad "GoogleService-Info.plist no está ignorado"
 exit $fail

@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Comprobaciones de seguridad SIN secretos de la distribución interna (GITHUB-PROTECTION-SETUP.md §6).
+# Solo lectura (usa «gh api --jq»; no necesita jq). Con --dispatch, además lanza distribute.yml
+# desde una rama para comprobar que se omite (comprobación 5). Las comprobaciones 6 y 7 son manuales.
+# Uso: bash scripts/github/verify-protections.sh [--dispatch]
+#      QSYM_EXPECT_SECRETS=4 bash scripts/github/verify-protections.sh   (después de cargar los secretos)
+set -uo pipefail
+R=lffelinx-web/Qsym
+pass=0; fail=0
+ok()  { echo "✅ $1"; pass=$((pass+1)); }
+bad() { echo "❌ $1"; fail=$((fail+1)); }
+q() { gh api "$1" --jq "$2" 2>/dev/null; }   # ruta, filtro
+
+if gh api "repos/$R/environments/testflight" >/dev/null 2>&1; then
+  rules=$(q "repos/$R/environments/testflight" '[.protection_rules[].type] | join(",")')
+  [[ "$rules" == *required_reviewers* ]] && ok "1. testflight exige revisores ($rules)" || bad "1. testflight sin revisores ($rules)"
+  [[ "$(q "repos/$R/environments/testflight" '.can_admins_bypass')" == false ]] \
+    && ok "1b. Sin bypass de administradores" || bad "1b. Los administradores pueden saltarse la protección"
+  [[ "$(q "repos/$R/environments/testflight" '.deployment_branch_policy.custom_branch_policies')" == true ]] \
+    && ok "1c. Política de referencias personalizada" || bad "1c. El entorno admite cualquier rama"
+  pol=$(q "repos/$R/environments/testflight/deployment-branch-policies" '[.branch_policies[] | .type + ":" + .name] | join(" ")')
+  [[ "$pol" == "tag:identity-preview/v*" ]] && ok "2. Solo la etiqueta identity-preview/v*" || bad "2. Políticas del entorno: «$pol»"
+  nsec=$(q "repos/$R/environments/testflight/secrets" '.total_count')
+  expect="${QSYM_EXPECT_SECRETS:-0}"
+  [[ "$nsec" == "$expect" ]] && ok "3. Secretos en testflight: $nsec (esperado $expect)" || bad "3. Secretos en testflight: «$nsec» (esperado $expect)"
+  vars=$(q "repos/$R/environments/testflight/variables" '[.variables[] | .name + "=" + .value] | sort | join(" ")')
+  [[ "$vars" == "APPLE_SIGNING_ENABLED=true APPLE_TEAM_ID=DQ8GKWMTSV APPLE_UPLOAD_ENABLED=false" ]] \
+    && ok "3b. Variables: $vars" || bad "3b. Variables: «$vars»"
+else
+  bad "1. El entorno testflight no existe"
+fi
+
+check_ruleset() { # nombre, objetivo/estado/patrón esperado, reglas esperadas, bypass esperado
+  local id; id=$(q "repos/$R/rulesets" ".[] | select(.name == \"$1\") | .id")
+  [[ -n "$id" ]] || { bad "4. Falta el ruleset «$1»"; return; }
+  local got tgt byp
+  got=$(q "repos/$R/rulesets/$id" '[.rules[].type] | sort | join(",")')
+  tgt=$(q "repos/$R/rulesets/$id" '.target + "/" + .enforcement + "/" + (.conditions.ref_name.include | join(","))')
+  byp=$(q "repos/$R/rulesets/$id" '[.bypass_actors[]? | .actor_type + ":" + (.actor_id|tostring)] | join(",")')
+  if [[ "$got" == "$3" && "$tgt" == "$2" && "$byp" == "$4" ]]; then ok "4. «$1»: $got · bypass «$byp»"
+  else bad "4. «$1»: $got · $tgt · bypass «$byp» (esperado $3 · $2 · «$4»)"; fi
+}
+check_ruleset "identity-preview tags: inmutables" "tag/active/refs/tags/identity-preview/v*" "deletion,non_fast_forward,update" ""
+check_ruleset "identity-preview tags: creación" "tag/active/refs/tags/identity-preview/v*" "creation" "RepositoryRole:5"
+check_ruleset "Protección de main" "branch/active/refs/heads/main" "deletion,non_fast_forward,pull_request,required_status_checks" ""
+
+gh api "repos/$R/contents/.github/workflows/distribute.yml?ref=main" >/dev/null 2>&1 \
+  && ok "distribute.yml existe en main (se puede lanzar a mano)" || bad "distribute.yml no está en main (falta fusionar el PR mínimo)"
+
+if [[ "${1:-}" == "--dispatch" ]]; then
+  # 5. Desde una rama, el trabajo debe quedar omitido sin pedir aprobación ni tocar secretos.
+  gh workflow run distribute.yml --repo "$R" --ref sprint/001-b-identity -f variant=diagnostics -f build_number=1 \
+    && echo "ℹ️  Lanzado desde sprint/001-b-identity: comprobar en Actions que el trabajo aparece «skipped»."
+fi
+echo "Resultado: $pass correctas, $fail fallidas"
+[[ $fail -eq 0 ]]

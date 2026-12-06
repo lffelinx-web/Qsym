@@ -91,3 +91,34 @@ Con A, la búsqueda de perfiles privados sigue siendo imposible: la reserva no d
 - No cambia las reglas del producto, el código de la app ni el proyecto remoto.
 - No implementa el 001-B4: el prototipo es una prueba de capacidades, no el modelo final.
 - No activa Blaze ni App Check.
+
+## 6. Resolución de LF’AZ y alternativas (análisis; nada implementado)
+
+LF’AZ acepta el prototipo como experimental. **No aprueba** el almacenamiento temporal del secreto en Firestore como solución definitiva. Una interrupción de la red o del proceso entre el canje y el borrado dejaría el documento `redemptions` con el secreto original.
+
+### 6.1 Alternativas sin persistir el secreto original
+
+| # | Alternativa | Qué se almacena | Interrupción antes del borrado | Spark | Valoración |
+| --- | --- | --- | --- | --- | --- |
+| A | **Backend de confianza: Cloud Function invocable** `redeemLinkKey` | Nada del secreto. La función recibe el secreto por TLS, comprueba `HMAC(pepper, keyId‖secreto)` y escribe la solicitud con Admin SDK. Las reglas prohíben a los clientes escribir en `linkRequests` con `via:'key'` | Sin efecto: no hay nada que borrar | **No** (Blaze) | **Recomendada** para producción: cumple todos los requisitos y añade límite de frecuencia y App Check en el servidor |
+| B | Backend externo (Cloud Run fuera de Firebase, Cloudflare Workers…) con credencial de servicio | Igual que A | Igual que A | Parcial: Firestore en Spark, pero el backend aparte necesita una credencial administrativa fuera del repositorio | Viable, aunque añade una credencial de servicio que hay que custodiar. Peor que A en simplicidad y auditoría |
+| C | **Solo Spark: prueba derivada de un solo uso.** La clave guarda `v = SHA-256(SHA-256("qsym-link-v1:"‖keyId‖secreto))`. El canjeante envía `p = SHA-256("qsym-link-v1:"‖keyId‖secreto)` y la regla comprueba `SHA-256(p) == v` (C1). Todas las claves son de un solo uso, y el canje las consume en el mismo lote (C5, C7) | `p`: **no es el secreto original**. Queda en un documento ilegible, y cuando se escribe la clave ya está consumida, así que `p` no sirve para nada | El `p` que queda es una prueba gastada y no revela el secreto (resistencia a preimagen). Borrarlo es higiene, no seguridad | **Sí** | Opción **interina** viable. Límites: no admite claves de varios usos (requiere A o B), y el canje sigue sin límite por dispositivo |
+
+La opción C cumple literalmente «sin persistencia del secreto original» y elimina el riesgo de la interrupción, porque lo que pueda quedar ya no tiene valor. **No** cumple:
+
+- las claves de varios usos;
+- la protección frente a quien lea la base de datos con privilegios **antes** del canje. Esa persona ve `v`, del que no puede obtener `p` sin el secreto.
+
+**Propuesta para decidir en B4.3:** C para la vista previa interna en Spark (claves de un uso), y A cuando LF’AZ decida sobre Blaze y App Check, antes de cualquier distribución pública. Ninguna de las dos se implementa sin aprobación.
+
+### 6.2 Reserva de nombres: solo disponibilidad
+
+Requisito de LF’AZ: la reserva solo puede revelar si un nombre está disponible, nunca el QSym ID ni información del propietario privado.
+
+| Variante | Qué revela una lectura de `usernames/{nombre}` | Compatible con la transacción actual | Cumple |
+| --- | --- | --- | --- |
+| Actual (001-B2) | El documento contiene `qsymId` | Sí | **No**: revela el QSym ID |
+| «Solo existencia» (C9) | 200 sin campos (ocupado) o 404 (libre) | **Sí**, sin cambiar el código | **Sí** |
+| Ilegible + precondición (C9) | 403 siempre. Al crear, 409 si está ocupado | No: hay que cambiar la transacción | **Sí** |
+
+**Recomendación:** «solo existencia». El documento de reserva no tiene **ningún campo**, y una regla impone `request.resource.data.keys().size() == 0`. La correspondencia con el QSym ID pasa a `owners` y a `lookup` (`lookup` solo existe para perfiles públicos o no listados). Se implementaría en B4.1 junto con la migración, que sí cambia las reglas del producto y requiere aprobación.

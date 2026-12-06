@@ -1,99 +1,145 @@
-# Configuración manual de las protecciones de GitHub para la distribución interna
+# Instrucciones para LF’AZ: protecciones de GitHub y secretos
 
-> **Estado: PROCEDIMIENTO, NO APLICADO.** Code no ha modificado permisos, entornos, *rulesets* ni protecciones. Cada paso lo ejecuta LF’AZ en la web de GitHub, o lo autoriza de forma específica. **No se carga ningún secreto hasta superar el §6.**
+> **Estado: PREPARADO, NO APLICADO.** Code no ha modificado entornos, rulesets, protecciones ni secretos. Cada paso lo ejecuta LF’AZ con la cuenta propietaria `lffelinx-web`. Los secretos se cargan **solo** después de superar el §3.
 
-## 0. Estado actual (lectura del 6 de diciembre de 2026)
+Requisitos en la estación Windows:
 
-| Elemento | Estado |
-| --- | --- |
-| Repositorio | `lffelinx-web/Qsym`, **público**, cuenta personal |
-| Entornos | **Ninguno**. Lanzar `distribute.yml` crearía `testflight` sin protección (hoy sin secretos, así que no expondría nada) |
-| *Rulesets* | Ninguno |
-| Protección de `main` | Ninguna (propuesta en [BRANCH-PROTECTION-PROPOSAL.md](BRANCH-PROTECTION-PROPOSAL.md), pendiente) |
-| `distribute.yml` en `main` | **No está**: solo existe en `sprint/001-b-identity` |
+- **Git for Windows:** ya instalado.
+- **GitHub CLI** (`gh`) autenticado como `lffelinx-web`: `gh auth status`.
+- **PowerShell:** Windows PowerShell 5.1 o PowerShell 7.
 
-## 1. Barreras de la distribución
+## 0. Estado de partida (6 de diciembre de 2026)
 
-1. **Código:** `distribute.yml` solo se ejecuta si `github.ref_type == 'tag'` y la referencia empieza por `refs/tags/identity-preview/v`.
-   - Su primer paso, `scripts/dist/verify-ref.sh`, rechaza ramas, etiquetas ajenas y malformadas, y commits sin CI en verde.
-   - La CI pública lo comprueba en cada ejecución (`check-distribution.sh`).
-2. **Entorno `testflight`:**
-   - solo admite etiquetas `identity-preview/v*`;
-   - exige aprobación de la dirección de LF’AZ;
-   - guarda los secretos, que la CI pública no ve.
-3. **Ruleset de etiquetas:** solo la persona administradora puede crear, mover o borrar `identity-preview/v*`. Así nadie puede apuntar una etiqueta autorizada a otro commit.
-4. **Protección de `main`:** lo que se etiqueta procede de PR revisados con la CI en verde.
+`bash scripts/github/verify-protections.sh` devuelve hoy **0 correctas, 5 fallidas**:
 
-## 2. `workflow_dispatch` y la rama predeterminada
+- no existe el entorno `testflight`;
+- no hay ningún ruleset;
+- `distribute.yml` no está en `main`.
 
-GitHub solo permite lanzar a mano un workflow cuyo archivo **exista en la rama predeterminada** (`main`). Cuando se lanza sobre una referencia, por ejemplo la etiqueta `identity-preview/v1`, usa la versión del workflow **y del código** de esa referencia.
+Si alguien lanzara el workflow ahora, GitHub crearía `testflight` **sin protección**. Por eso las protecciones van primero.
 
-Opciones (cada una requiere **autorización específica**):
+## 1. Llevar `distribute.yml` a `main`
 
-| Opción | Qué entra en `main` | Ventajas | Inconvenientes |
-| --- | --- | --- | --- |
-| **A. PR mínimo** (recomendada para F0) | Solo `.github/workflows/distribute.yml` | Habilita el botón sin fusionar el PR #2. La etiqueta apunta a un commit verificado de `sprint/001-b-identity` | `main` tiene un workflow cuyos scripts aún no están en `main`. No afecta: siempre se usa la versión de la etiqueta |
-| B. Fusionar el PR #2 | Todo el 001-B | Estado coherente | Requiere aprobar la fusión del PR #2 |
+GitHub solo permite lanzar a mano un workflow que exista en `main`. Al lanzarlo sobre una etiqueta, usa el workflow **y el código de esa etiqueta**.
 
-Con la opción A, la etiqueta se crea sobre el commit aprobado:
+Code ha preparado un PR mínimo con **solo** `.github/workflows/distribute.yml`, en borrador.
+
+**Para fusionarlo:**
+
+1. Revisar el diff: un único archivo.
+2. Esperar la CI en verde.
+3. Marcarlo como listo y fusionarlo.
+
+Si la protección de `main` (§2.D) ya está activa, GitHub exigirá la CI en verde y la rama actualizada.
+
+**Orden recomendado:** aplicar §2 primero, con `-SkipMainProtection` si se prefiere fusionar antes el PR mínimo. Fusionar el PR y aplicar después la protección de `main`.
+
+## 2. Protecciones
+
+### Opción rápida: script (recomendada)
 
 ```powershell
-git tag -a identity-preview/v1 <SHA aprobado> -m "QSym 0.1.0 — Identity Preview (F0)"
-git push origin identity-preview/v1
+cd <carpeta del repositorio Qsym>
+git fetch origin; git checkout sprint/001-b-identity; git pull
+powershell -ExecutionPolicy Bypass -File scripts\github\Set-QSymProtections.ps1
 ```
 
-## 3. Entorno `testflight`
+El script hace exactamente lo descrito en A–D, no carga secretos y es idempotente: no duplica nada si se repite. Revisa su contenido antes de ejecutarlo.
 
-*Settings → Environments → New environment* → nombre `testflight`:
+### Opción manual (equivalente)
+
+**A. Entorno `testflight`:** *Settings → Environments → New environment* → `testflight`.
 
 1. **Required reviewers:** `lffelinx-web`.
-2. **Prevent self-review:** desactivado. En una cuenta personal, el propietario es el único revisor posible; si se activa, nadie podría aprobar.
+2. **Prevent self-review:** desactivado. Eres el único revisor posible; si lo activas, nadie podría aprobar.
 3. **Allow administrators to bypass configured protection rules:** **desactivado**.
-4. **Deployment branches and tags → Selected branches and tags → Add deployment branch or tag rule:**
+4. **Deployment branches and tags → Selected branches and tags → Add rule:**
    - tipo **Tag**, patrón `identity-preview/v*`;
-   - **ninguna rama**.
-5. **No añadir secretos todavía.**
+   - ninguna rama.
+5. **Environment variables:**
+   - `APPLE_TEAM_ID` = `DQ8GKWMTSV`
+   - `APPLE_SIGNING_ENABLED` = `true`
+   - `APPLE_UPLOAD_ENABLED` = `false`
+6. **No añadir secretos todavía.**
 
-## 4. Ruleset de etiquetas
+**B. Ruleset «identity-preview tags: inmutables»:** *Settings → Rules → Rulesets → New tag ruleset*.
 
-*Settings → Rules → Rulesets → New ruleset → New tag ruleset*:
+- **Enforcement:** Active.
+- **Target:** *Include by pattern* `identity-preview/v*`.
+- **Bypass list:** vacía. Nadie, ni la administración, puede mover ni borrar estas etiquetas sin desactivar antes el ruleset, que es una acción deliberada.
+- **Rules:** ✅ Restrict updates · ✅ Restrict deletions · ✅ Block force pushes.
 
-| Campo | Valor |
-| --- | --- |
-| Nombre | `identity-preview tags` |
-| Enforcement status | **Active** |
-| Target tags | *Include by pattern*: `identity-preview/v*` |
-| Bypass list | Solo el rol **Repository admin** |
-| Rules | ✅ Restrict creations · ✅ Restrict updates · ✅ Restrict deletions · ✅ Block force pushes |
+**C. Ruleset «identity-preview tags: creación»:** *New tag ruleset*.
 
-## 5. Protección de `main`
+- **Enforcement:** Active.
+- **Target:** `identity-preview/v*`.
+- **Bypass list:** rol **Repository admin**, modo *Always*.
+- **Rules:** ✅ Restrict creations. Solo la administración puede crear etiquetas autorizadas.
 
-Aplicar [BRANCH-PROTECTION-PROPOSAL.md](BRANCH-PROTECTION-PROPOSAL.md):
+**D. Ruleset «Protección de main»:** *New branch ruleset*.
 
-- PR obligatorio y CI obligatoria;
-- rama actualizada antes de fusionar;
-- sin *force push* ni borrado;
-- conversaciones resueltas.
+- **Enforcement:** Active.
+- **Target:** `main`.
+- **Bypass list:** vacía.
+- **Rules:**
+  - ✅ Restrict deletions;
+  - ✅ Block force pushes;
+  - ✅ Require a pull request before merging, con 0 aprobaciones, *Dismiss stale approvals* y *Require conversation resolution*;
+  - ✅ Require status checks to pass, con *Require branches to be up to date* y el check `Build & Test (iOS Simulator)`.
 
-Si la opción A se hace **después**, el PR mínimo también tendrá que pasar la CI.
+## 3. Verificación sin secretos (las siete comprobaciones)
 
-## 6. Verificación efectiva, sin secretos
+```powershell
+bash scripts/github/verify-protections.sh --dispatch
+```
 
-Todo esto se hace **antes** de cargar secretos. Las órdenes son de solo lectura, salvo los lanzamientos indicados.
-
-| # | Comprobación | Orden o acción | Resultado esperado |
+| # | Comprobación | Cómo | Esperado |
 | --- | --- | --- | --- |
-| 1 | El entorno existe y está protegido | `gh api repos/lffelinx-web/Qsym/environments/testflight --jq '.protection_rules[].type, .deployment_branch_policy'` | `required_reviewers` y `custom_branch_policies: true` |
-| 2 | Solo admite la etiqueta | `gh api repos/lffelinx-web/Qsym/environments/testflight/deployment-branch-policies --jq '.branch_policies[] \| [.type,.name]'` | Únicamente `["tag","identity-preview/v*"]` |
-| 3 | Sin secretos | `gh api repos/lffelinx-web/Qsym/environments/testflight/secrets --jq .total_count` | `0` |
-| 4 | Ruleset activo | `gh api repos/lffelinx-web/Qsym/rulesets --jq '.[] \| [.name,.target,.enforcement]'` | `["identity-preview tags","tag","active"]` |
-| 5 | Una rama no puede distribuir | `gh workflow run distribute.yml --repo lffelinx-web/Qsym --ref sprint/001-b-identity -f variant=diagnostics` | El trabajo queda **omitido** (*skipped*) por la condición de etiqueta. No pide aprobación ni toca secretos |
-| 6 | La etiqueta autorizada espera aprobación | `gh workflow run distribute.yml --repo lffelinx-web/Qsym --ref identity-preview/v1 -f variant=diagnostics` | *Waiting for review*. Al aprobar, pasa «Verificar referencia» y **falla en «Instalar firma»** con «Falta QSYM_DIST_CERT_P12_BASE64», lo que demuestra que no hay secretos y que la cadena funciona |
-| 7 | Captura de *Settings → Environments → testflight* y del ruleset | Manual | Para el informe |
+| 1 | Entorno protegido | Script | Revisores obligatorios, sin bypass de administradores, política personalizada |
+| 2 | Solo etiquetas autorizadas | Script | Únicamente `tag:identity-preview/v*` |
+| 3 | Sin secretos; variables correctas | Script | 0 secretos; `APPLE_SIGNING_ENABLED=true`, `APPLE_TEAM_ID=DQ8GKWMTSV`, `APPLE_UPLOAD_ENABLED=false` |
+| 4 | Rulesets activos | Script | Inmutables (update, deletion, non_fast_forward; sin bypass), creación (solo Admin) y protección de `main` |
+| 5 | Una rama no puede distribuir | `--dispatch` lanza el workflow desde `sprint/001-b-identity` | En *Actions*, el trabajo aparece **skipped**, sin pedir aprobación |
+| 6 | Etiqueta autorizada: espera aprobación y no hay secretos | Crear `identity-preview/v1` (§4 de INTERNAL-DISTRIBUTION-PLAN.md) y lanzar con `build_number=1` | *Waiting for review*. Al aprobar, pasa «Verificar referencia» (etiqueta y CI en verde) y **falla en «Configuración de Firebase»** con «Falta QSYM_GOOGLE_SERVICE_INFO_BASE64». Eso demuestra que no hay secretos |
+| 7 | Etiquetas inmutables | `git push --delete origin identity-preview/v1`, o `git tag -f` y `git push -f` | **Rechazado** por el ruleset, también para la propietaria |
 
-**Límites de la verificación:**
+El script de la comprobación 1–5 debe terminar con **0 fallidas**. Code puede ejecutar las comprobaciones 1–5 cuando LF’AZ avise de que las protecciones están aplicadas, y comprobar la 6 en el registro de *Actions*.
 
-- No es posible comprobar desde la cuenta propietaria que una cuenta **sin** permisos no puede crear o mover etiquetas, porque la propietaria puede saltarse el ruleset. Se verifica por la configuración (punto 4). Si en el futuro hay colaboradores, se repite con su cuenta.
-- La política del entorno (punto 2) es una segunda barrera detrás de la condición del workflow. No se puede ejercitar por separado sin debilitar la primera, así que se verifica por la API.
+**Límite de la verificación:** la creación de etiquetas por una cuenta **sin** permisos de administración no se puede probar desde la cuenta propietaria, que tiene bypass. Se verifica por la configuración (comprobación 4).
 
-Solo con las siete comprobaciones correctas se cargan los secretos ([INTERNAL-DISTRIBUTION-PLAN.md](INTERNAL-DISTRIBUTION-PLAN.md) §5), y la subida a TestFlight sigue necesitando su autorización propia.
+## 4. Secretos (solo con las siete comprobaciones en verde)
+
+Se cargan los mismos tres secretos que en Nexum, más el plist de Firebase. Los valores viajan por stdin: nunca aparecen en pantalla, en el historial ni en la línea de órdenes.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\github\Set-QSymSecrets.ps1 `
+  -P8Path C:\privado\AuthKey_XXXXXXXXXX.p8 `
+  -KeyId XXXXXXXXXX `
+  -IssuerId xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx `
+  -GoogleServiceInfoPath C:\privado\GoogleService-Info.plist
+```
+
+El script se niega a cargar nada en estos casos:
+
+- el entorno no existe;
+- el entorno no exige revisores o no está restringido a etiquetas;
+- el plist no es de `lfaz-qsym-dev` y `com.lfaz.qsym`;
+- la `.p8` tiene un tamaño anómalo.
+
+Después:
+
+```powershell
+gh secret list --env testflight --repo lffelinx-web/Qsym
+$env:QSYM_EXPECT_SECRETS = "4"; bash scripts/github/verify-protections.sh; Remove-Item Env:QSYM_EXPECT_SECRETS
+```
+
+Deben aparecer exactamente `ASC_ISSUER_ID`, `ASC_KEY_ID`, `ASC_KEY_P8_BASE64` y `QSYM_GOOGLE_SERVICE_INFO_BASE64`.
+
+## 5. Reversión
+
+| Elemento | Cómo deshacerlo |
+| --- | --- |
+| Secretos | `gh secret delete <NOMBRE> --env testflight --repo lffelinx-web/Qsym` |
+| Entorno | *Settings → Environments → testflight → Delete* (borra también sus secretos) |
+| Rulesets | *Settings → Rules → Rulesets* → desactivar o borrar |
+| Clave de API comprometida | Revocarla en App Store Connect (afecta también a las apps que la usen) |

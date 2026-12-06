@@ -1,78 +1,114 @@
 #!/usr/bin/env bash
-# Archiva, verifica y exporta QSym 0.1.0 — Identity Preview para App Store Connect.
-# Uso: scripts/dist/archive.sh <número de compilación> <diagnostics|identity>
-#   diagnostics: variante interna F0 (QSymDiagnostics=YES: abre la pantalla de diagnóstico).
-#   identity:    flujo de identidad (QSymDiagnostics=NO).
-# Requiere: signing.sh install y firebase-config.sh install ya ejecutados.
-# Resultado: build/dist/export/QSym.ipa (NO se sube; la subida es un paso aparte y autorizado)
-# y build/dist/report/ (informe sin secretos, apto para artefacto).
+# Archiva, firma (firma en la nube de Apple) y exporta QSym 0.1.0 — Identity Preview.
+# Mismo procedimiento que Nexum (LF’AZ): archivo SIN firmar y exportación con
+# -allowProvisioningUpdates y la clave de API de App Store Connect. Apple aplica el
+# certificado Apple Distribution gestionado en la nube del equipo y genera el perfil
+# App Store de com.lfaz.qsym. No hay .p12 ni perfiles en el runner ni en el repositorio.
+#
+# Entradas por ENTORNO (nunca interpoladas en la línea de órdenes del workflow):
+#   BUILD_NUMBER (1–9999), VARIANT (diagnostics|identity), APPLE_TEAM_ID,
+#   ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8_BASE64 (secretos), y el plist ya instalado
+#   por firebase-config.sh.
+# Resultado: build/dist/report/ (sin secretos). El IPA queda en $RUNNER_TEMP y NO se sube.
 set -euo pipefail
-build_number="${1:?número de compilación requerido}"
-[[ "$build_number" =~ ^[0-9]+$ ]] || { echo "::error::Número de compilación no válido: $build_number"; exit 1; }
-variant="${2:?variante requerida: diagnostics|identity}"
-case "$variant" in diagnostics) diag=YES ;; identity) diag=NO ;; *) echo "::error::Variante no válida: $variant"; exit 1 ;; esac
-: "${QSYM_APPLE_TEAM_ID:?}" "${QSYM_DIST_PROFILE_NAME:?}" "${QSYM_KEYCHAIN:?}"
+set +x
+umask 077
 
-dist="build/dist"; archive="$dist/QSym.xcarchive"; report="$dist/report"
-rm -rf "$dist"; mkdir -p "$report"
+[[ "$(uname -s)" == Darwin ]] || { echo "::error::Requiere macOS."; exit 1; }
+[[ "${BUILD_NUMBER:-}" =~ ^[1-9][0-9]{0,3}$ ]] || { echo "::error::Número de compilación no válido (1–9999)."; exit 1; }
+case "${VARIANT:-}" in diagnostics) diag=YES ;; identity) diag=NO ;; *) echo "::error::Variante no válida."; exit 1 ;; esac
+[[ "${APPLE_TEAM_ID:-}" == DQ8GKWMTSV ]] || { echo "::error::Equipo de Apple inesperado."; exit 1; }
+[[ "${ASC_KEY_ID:-}" =~ ^[A-Z0-9]{10}$ ]] || { echo "::error::ASC_KEY_ID con formato no válido."; exit 1; }
+[[ "${ASC_ISSUER_ID:-}" =~ ^[0-9a-fA-F-]{36}$ ]] || { echo "::error::ASC_ISSUER_ID con formato no válido."; exit 1; }
+: "${ASC_KEY_P8_BASE64:?Falta ASC_KEY_P8_BASE64}"
+: "${RUNNER_TEMP:?}"
+BUNDLE_ID=com.lfaz.qsym
+
+report="build/dist/report"; rm -rf build/dist; mkdir -p "$report"
+SESSION="$(mktemp -d "$RUNNER_TEMP/qsym-sign.XXXXXXXX")"
+echo "QSYM_SIGN_SESSION=$SESSION" >>"${GITHUB_ENV:-/dev/null}"
+cleanup() { local rc=$?; case "$SESSION" in "$RUNNER_TEMP"/qsym-sign.*) rm -rf -- "$SESSION";; esac; exit "$rc"; }
+trap cleanup EXIT
+
+printf '%s' "$ASC_KEY_P8_BASE64" | base64 --decode >"$SESSION/AuthKey.p8"
+openssl pkey -in "$SESSION/AuthKey.p8" -check -noout >/dev/null 2>&1 \
+  || { echo "::error::La clave .p8 no es válida (no se muestra su contenido)."; exit 1; }
+AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$SESSION/AuthKey.p8"
+      -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
 strict=(-disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile)
 
+{ xcodebuild -version; xcrun swift --version; } >"$report/toolchain.txt" 2>&1
+
+# 1. Archivo SIN firmar (como Nexum): ningún certificado en el runner.
 xcodebuild archive -project QSym.xcodeproj -scheme QSym -configuration Release \
-  -destination "generic/platform=iOS" -archivePath "$archive" -derivedDataPath build/DistDerivedData \
-  "${strict[@]}" \
-  DEVELOPMENT_TEAM="$QSYM_APPLE_TEAM_ID" \
-  QSYM_DISTRIBUTION_PROFILE="$QSYM_DIST_PROFILE_NAME" \
-  CURRENT_PROJECT_VERSION="$build_number" \
-  QSYM_DIAGNOSTICS="$diag" \
-  OTHER_CODE_SIGN_FLAGS="--keychain $QSYM_KEYCHAIN" \
-  2>&1 | tee "$report/archive.log" | grep -E "error:|warning: .*QSym|ARCHIVE (SUCCEEDED|FAILED)" || true
-grep -q "ARCHIVE SUCCEEDED" "$report/archive.log" || { echo "::error::El archivado falló (ver archive.log)."; exit 1; }
+  -destination "generic/platform=iOS" -archivePath "$SESSION/QSym.xcarchive" \
+  -derivedDataPath build/DistDerivedData "${strict[@]}" \
+  DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic CODE_SIGNING_ALLOWED=NO \
+  CURRENT_PROJECT_VERSION="$BUILD_NUMBER" QSYM_DIAGNOSTICS="$diag" \
+  >"$report/archive.log" 2>&1 || { tail -40 "$report/archive.log"; echo "::error::El archivado falló."; exit 1; }
 
-# --- Verificación del archivo (antes de exportar) ---------------------------------------
-app="$archive/Products/Applications/QSym.app"
-info="$app/Info.plist"
-pb() { /usr/libexec/PlistBuddy -c "Print :$1" "$2" 2>/dev/null || echo "<ausente>"; }
-fail=0
-expect() { local got; got=$(pb "$1" "$3"); if [[ "$got" == "$2" ]]; then echo "✅ $1 = $got"; else echo "❌ $1 = $got (esperado $2)"; fail=1; fi; }
-{
-  echo "QSym 0.1.0 — Identity Preview · variante ${variant} · compilación $build_number · commit ${GITHUB_SHA:-local}"
-  expect CFBundleIdentifier com.lfaz.qsym "$info"
-  expect CFBundleShortVersionString 0.1.0 "$info"
-  expect CFBundleVersion "$build_number" "$info"
-  expect CFBundleDisplayName QSym "$info"
-  expect QSymBackend remote "$info"
-  expect QSymBackendOverridable NO "$info"
-  expect QSymExpectedFirebaseProject lfaz-qsym-dev "$info"
-  expect QSymDiagnostics "$diag" "$info"
-  expect PROJECT_ID lfaz-qsym-dev "$app/GoogleService-Info.plist"
-  expect BUNDLE_ID com.lfaz.qsym "$app/GoogleService-Info.plist"
-  codesign --verify --deep --strict "$app" && echo "✅ Firma válida" || { echo "❌ Firma no válida"; fail=1; }
-  authority=$(codesign -dv --verbose=2 "$app" 2>&1 | sed -n 's/^Authority=//p' | head -1)
-  [[ "$authority" == "Apple Distribution: "* ]] && echo "✅ Firmado con $authority" || { echo "❌ Autoridad: $authority"; fail=1; }
-  codesign -d --entitlements :- "$app" 2>/dev/null >"$report/entitlements.plist" || true
-  [[ "$(pb get-task-allow "$report/entitlements.plist")" != "true" ]] && echo "✅ Sin get-task-allow" || { echo "❌ get-task-allow activo"; fail=1; }
-  [[ -f "$app/Assets.car" ]] && echo "✅ Catálogo de recursos (icono V2) incluido" || { echo "❌ Falta Assets.car"; fail=1; }
-} | tee "$report/verification.txt"
-grep -q "❌" "$report/verification.txt" && { echo "::error::La verificación del archivo falló."; exit 1; }
-
-# --- Exportación para App Store Connect (sin subir) ------------------------------------
-cat >"$dist/ExportOptions.plist" <<PLIST
+# 2. Exportación para App Store Connect con firma en la nube. Nunca destination=upload.
+cat >"$SESSION/ExportOptions.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>method</key><string>app-store-connect</string>
   <key>destination</key><string>export</string>
-  <key>signingStyle</key><string>manual</string>
-  <key>teamID</key><string>$QSYM_APPLE_TEAM_ID</string>
-  <key>signingCertificate</key><string>Apple Distribution</string>
-  <key>provisioningProfiles</key><dict><key>com.lfaz.qsym</key><string>$QSYM_DIST_PROFILE_NAME</string></dict>
-  <key>uploadSymbols</key><true/>
+  <key>teamID</key><string>$APPLE_TEAM_ID</string>
+  <key>signingStyle</key><string>automatic</string>
   <key>manageAppVersionAndBuildNumber</key><false/>
   <key>testFlightInternalTestingOnly</key><true/>
+  <key>uploadSymbols</key><true/>
 </dict></plist>
 PLIST
-xcodebuild -exportArchive -archivePath "$archive" -exportPath "$dist/export" \
-  -exportOptionsPlist "$dist/ExportOptions.plist" 2>&1 | tee "$report/export.log" | grep -E "error:|EXPORT (SUCCEEDED|FAILED)" || true
-[[ -f "$dist/export/QSym.ipa" ]] || { echo "::error::No se generó el IPA."; exit 1; }
-shasum -a 256 "$dist/export/QSym.ipa" | tee "$report/ipa.sha256"
-echo "IPA listo en $dist/export/QSym.ipa (no se ha subido a App Store Connect)."
+xcodebuild -exportArchive -archivePath "$SESSION/QSym.xcarchive" -exportPath "$SESSION/export" \
+  -exportOptionsPlist "$SESSION/ExportOptions.plist" "${AUTH[@]}" \
+  >"$report/export.log" 2>&1 || { tail -40 "$report/export.log"; echo "::error::La exportación falló."; exit 1; }
+IPA="$SESSION/export/QSym.ipa"
+[[ -f "$IPA" ]] || { echo "::error::No se generó el IPA."; exit 1; }
+
+# 3. Verificación del IPA firmado (lo que llegará a TestFlight).
+unzip -q "$IPA" -d "$SESSION/ipa"
+app="$SESSION/ipa/Payload/QSym.app"
+pb() { /usr/libexec/PlistBuddy -c "Print :$1" "$2" 2>/dev/null || echo "<ausente>"; }
+codesign -d --entitlements :- "$app" >"$SESSION/entitlements.plist" 2>/dev/null || true
+security cms -D -i "$app/embedded.mobileprovision" >"$SESSION/profile.plist" 2>/dev/null || true
+fail=0
+expect() { local got; got=$(pb "$1" "$3"); if [[ "$got" == "$2" ]]; then echo "✅ $1 = $got"; else echo "❌ $1 = $got (esperado $2)"; fail=1; fi; }
+{
+  echo "QSym 0.1.0 — Identity Preview · variante $VARIANT · compilación $BUILD_NUMBER · commit ${GITHUB_SHA:-local}"
+  expect CFBundleIdentifier "$BUNDLE_ID" "$app/Info.plist"
+  expect CFBundleShortVersionString 0.1.0 "$app/Info.plist"
+  expect CFBundleVersion "$BUILD_NUMBER" "$app/Info.plist"
+  expect MinimumOSVersion 26.0 "$app/Info.plist"
+  expect QSymBackend remote "$app/Info.plist"
+  expect QSymBackendOverridable NO "$app/Info.plist"
+  expect QSymExpectedFirebaseProject lfaz-qsym-dev "$app/Info.plist"
+  expect QSymDiagnostics "$diag" "$app/Info.plist"
+  expect PROJECT_ID lfaz-qsym-dev "$app/GoogleService-Info.plist"
+  expect BUNDLE_ID "$BUNDLE_ID" "$app/GoogleService-Info.plist"
+  expect application-identifier "$APPLE_TEAM_ID.$BUNDLE_ID" "$SESSION/entitlements.plist"
+  expect com.apple.developer.team-identifier "$APPLE_TEAM_ID" "$SESSION/entitlements.plist"
+  [[ "$(pb get-task-allow "$SESSION/entitlements.plist")" != true ]] && echo "✅ Sin get-task-allow" || { echo "❌ get-task-allow activo"; fail=1; }
+  groups=$(pb keychain-access-groups:0 "$SESSION/entitlements.plist")
+  [[ "$groups" == "<ausente>" || "$groups" == "$APPLE_TEAM_ID.$BUNDLE_ID" ]] \
+    && echo "✅ Grupo de llavero propio de la app" || { echo "❌ Grupo de llavero inesperado: $groups"; fail=1; }
+  codesign --verify --deep --strict "$app" && echo "✅ Firma válida" || { echo "❌ Firma no válida"; fail=1; }
+  authority=$(codesign -dv --verbose=2 "$app" 2>&1 | sed -n 's/^Authority=//p' | head -1)
+  [[ "$authority" == "Apple Distribution"* ]] && echo "✅ Firmado con $authority" || { echo "❌ Autoridad: $authority"; fail=1; }
+  expect Entitlements:application-identifier "$APPLE_TEAM_ID.$BUNDLE_ID" "$SESSION/profile.plist"
+  [[ "$(pb ProvisionedDevices "$SESSION/profile.plist")" == "<ausente>" ]] && echo "✅ Perfil de App Store (sin dispositivos)" || { echo "❌ El perfil incluye dispositivos"; fail=1; }
+  echo "Perfil: $(pb Name "$SESSION/profile.plist") · caduca $(pb ExpirationDate "$SESSION/profile.plist")"
+  [[ -f "$app/Assets.car" ]] && echo "✅ Catálogo de recursos (icono V2) incluido" || { echo "❌ Falta Assets.car"; fail=1; }
+} | tee "$report/verification.txt"
+grep -q "❌" "$report/verification.txt" && { echo "::error::La verificación del IPA falló."; exit 1; }
+
+# 4. Huella y manifiesto (sin secretos). El IPA se conserva solo durante el trabajo.
+sha=$(shasum -a 256 "$IPA" | cut -d' ' -f1)
+cat >"$report/manifest.json" <<JSON
+{"source_sha":"${GITHUB_SHA:-local}","ref":"${GITHUB_REF:-local}","team_id":"$APPLE_TEAM_ID","bundle_id":"$BUNDLE_ID",
+ "version":"0.1.0","build":"$BUILD_NUMBER","variant":"$VARIANT","ipa_sha256":"$sha","run_id":"${GITHUB_RUN_ID:-local}",
+ "signing":"Apple cloud signing (Apple Distribution, cloud-managed)","internal_only_requested":true,"uploaded":false}
+JSON
+mkdir -p "$RUNNER_TEMP/qsym-ipa"; cp "$IPA" "$RUNNER_TEMP/qsym-ipa/QSym.ipa"
+echo "IPA verificado (SHA-256 $sha). No se ha subido a App Store Connect."
