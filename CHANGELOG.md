@@ -4,6 +4,22 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). V
 
 ## [Unreleased]
 
+### Añadido — Sprint 001-B2 (QSym Identity, contra el emulador)
+- Dominio en `QSymIdentity`: `QSymID` (80 bits de `SecRandomCopyBytes` en Crockford Base32, independiente del UID), `Username` (normalizado, ASCII, único, con nombres reservados), `DisplayName`, `IdentityProfile` y `QSymContactCode` (QR solo con el QSym ID).
+- Contrato `IdentityRepository`, con implementaciones `InMemoryIdentityRepository` y `FirebaseIdentityRepository` (transacción atómica de reserva, perfil y asociación privada, y reintento ante colisión de ID).
+- Pantallas: creación de identidad, perfil propio con QR y búsqueda exacta. Estados bloqueantes ante restauración no resuelta o registro incompleto. Sin cierre de sesión.
+- Reglas de Firestore de identidad **propuestas**, probadas solo en el emulador, con huella aprobada (`firestore.rules.sha256`).
+- Pruebas: dominio, repositorio, ViewModels, QR, coherencia cliente-reglas, integración (dos identidades, persistencia, colisiones y concurrencia) y pruebas negativas de reglas.
+- CI: guardrails de huella de reglas, denegación final, ausencia de `list` y `delete`, y compilación de reglas en el emulador.
+- AppIcon V2 oficial y recurso `QSymMark`.
+
+### Documentado
+- Swift 6.2.3 como mínimo efectivo (Firebase 13.2.0), distinto del mínimo declarado (6.2) y de la versión probada (6.3.3).
+- Estado y validación preliminar del proyecto remoto `lfaz-qsym-dev`.
+
+### Corregido
+- Las reglas no compilaban por un escape `\s` en la expresión regular del nombre visible. El emulador lo detectó y ahora la CI lo comprueba antes de las pruebas.
+
 ### Añadido — Sprint 001-B1 (integración de infraestructura)
 - `firebase-ios-sdk` 13.2.0 (exacto): FirebaseCore, FirebaseAuth y FirebaseFirestore, solo en `QSymInfrastructure`.
 - `Package.resolved` versionado. La CI resuelve solo desde él (`allow_package_update` para actualizarlo de forma deliberada).

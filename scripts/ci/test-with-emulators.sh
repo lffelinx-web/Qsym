@@ -17,7 +17,7 @@ export TEST_RUNNER_QSYM_EMULATOR_HOST=127.0.0.1
 status=0
 npx --yes "firebase-tools@${FIREBASE_TOOLS_VERSION}" emulators:exec \
   --only auth,firestore --project demo-qsym \
-  "scripts/ci/xcodebuild.sh test $udid" 2>&1 | tee build/ci/emulators.log || status=$?
+  "scripts/ci/check-rules-compile.sh && scripts/ci/xcodebuild.sh test $udid" 2>&1 | tee build/ci/emulators.log || status=$?
 
 mv -f firestore-debug.log build/ci/ 2>/dev/null || true
 exit $status
