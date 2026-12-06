@@ -1,5 +1,5 @@
 import Network
-import Synchronization
+import os
 
 /// Estado de la ruta de red del dispositivo (NWPathMonitor). Permite distinguir
 /// «sin conexión» (no hay ruta) de «servidor no disponible» (hay ruta, pero el servicio falla).
@@ -11,7 +11,7 @@ public final class NetworkPathStatus: NetworkPathStatusProviding, @unchecked Sen
     public static let shared = NetworkPathStatus()
 
     private let monitor = NWPathMonitor()
-    private let satisfied = Mutex(true)
+    private let satisfied = OSAllocatedUnfairLock(initialState: true)
 
     private init() {
         monitor.pathUpdateHandler = { [satisfied] path in
