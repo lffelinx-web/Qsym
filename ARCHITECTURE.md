@@ -5,18 +5,18 @@
 1. **MVVM modular.** Las vistas SwiftUI solo leen estado de ViewModels `@Observable`. Los ViewModels solo hablan con protocolos.
 2. **Backend sustituible.** El dominio, los contratos y la interfaz no conocen Firebase ni ningún otro SDK. Las implementaciones concretas viven en `QSymInfrastructure` y se inyectan desde la raíz de composición (`QSym/QSymApp.swift`).
 3. **Swift 6 estricto.** Mínimo declarado: Swift 6.2 (`swift-tools-version: 6.2`). Probado en CI: Swift 6.3.3 con Xcode 26.6. Modo de lenguaje Swift 6 con comprobación completa de concurrencia: los modelos son `Sendable`, los contratos son `Sendable` y `async`, y el estado mutable compartido vive en `actor`s. Los ViewModels son `@MainActor`.
-4. **Sin dependencias externas** en el Sprint 001-A.
+4. **Dependencias externas mínimas:** solo `firebase-ios-sdk` 13.2.0 (FirebaseCore, FirebaseAuth y FirebaseFirestore), y solo en `QSymInfrastructure`, desde el Sprint 001-B1.
 
 ## Módulos
 
 | Módulo (target SPM) | Responsabilidad | Depende de |
 | --- | --- | --- |
-| `QSymCore` | Modelos de dominio (`UserProfile`, `Conversation`, `Message`, IDs tipados), `QSymError`, marca | — |
+| `QSymCore` | Modelos de dominio (`UserProfile`, `Conversation`, `Message`, IDs tipados), `QSymError`, marca y contrato `ConnectivityChecking` | — |
 | `QSymIdentity` | Contrato `IdentityProviding`, `AuthenticationState`, `IdentitySession` | Core |
 | `QSymMessaging` | Contratos `ConversationRepository` y `MessageRepository`, validación `MessageDraft` | Core |
-| `QSymInfrastructure` | Implementaciones: `LocalIdentityProvider`, `InMemoryMessageStore`, `QSymEnvironment`, `BackendKind` | Core, Identity, Messaging |
+| `QSymInfrastructure` | Implementaciones: locales (`LocalIdentityProvider`, `InMemoryMessageStore`) y Firebase (`FirebaseBootstrap`, `FirestoreConnectivityProbe`, `FirebaseAnonymousAuthGateway`), más la configuración de entornos (`BackendConfigurationResolver`) y `QSymEnvironment` | Core, Identity, Messaging, **Firebase 13.2.0** |
 | `QSymDesignSystem` | `QSymPalette`, contraste WCAG, espaciado, tipografía, `ProvisionalMark`, `QSymPrimaryButtonStyle`, `StatusBadge` | — (SwiftUI) |
-| `QSymFeatures` | Pantallas y ViewModels (`WelcomeView`, `WelcomeViewModel`) | Core, Identity, Messaging, DesignSystem |
+| `QSymFeatures` | Pantallas y ViewModels (`WelcomeView`, `WelcomeViewModel`, `ConfigurationErrorView`) | Core, Identity, Messaging, DesignSystem |
 | App `QSym` | Raíz de composición | Features, Infrastructure |
 
 Los módulos llevan el prefijo `QSym` para evitar choques de nombres con SDK de terceros (por ejemplo, un futuro `FirebaseCore`).
@@ -61,14 +61,34 @@ public protocol MessageRepository: Sendable {
 
 Son deliberadamente mínimos. Se ampliarán en sprints posteriores (inicio de sesión, flujos en tiempo real con `AsyncSequence`, paginación), siempre sin exponer tipos de un SDK.
 
-## Cómo se integrará Firebase
+## Firebase (Sprint 001-B1)
 
-1. Añadir `firebase-ios-sdk` como dependencia **solo** del target `QSymInfrastructure`, o de un target nuevo `QSymFirebase`.
-2. Implementar `FirebaseIdentityProvider: IdentityProviding` y `FirestoreMessageStore: ConversationRepository, MessageRepository`, traduciendo los tipos de Firebase a modelos de `QSymCore`.
-3. Añadir `QSymEnvironment.firebase()` y activar `BackendKind.firebase`.
-4. Inyectar la configuración (`GoogleService-Info.plist`) fuera del repositorio.
+- **Versión:** `firebase-ios-sdk` **13.2.0**, fijada con `exact:`. Es la última estable a 2026-12-06 y exige Swift 6.2.3 o posterior (Xcode 26.2+). Es compatible con el toolchain validado.
+- **Productos:** solo `FirebaseCore`, `FirebaseAuth` y `FirebaseFirestore`. La CI lo verifica con `swift package dump-package` (`check-dependencies.sh`) e inspeccionando el binario enlazado (`check-linked-sdks.sh`).
+- **Resolución reproducible:** `QSym.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved` está versionado. La CI resuelve con `-onlyUsePackageVersionsFromResolvedFile` y `-disableAutomaticPackageResolution`. Para actualizar dependencias de forma deliberada, ejecuta el workflow con `allow_package_update=true` y versiona el `Package.resolved` del artefacto.
+- **Grafo de paquetes:** `Package.resolved` incluye todos los paquetes que declara `firebase-ios-sdk`, incluidos algunos que no se enlazan (por ejemplo, GoogleAppMeasurement). SwiftPM los descarga, pero no forman parte de la app.
+- **Encapsulación:** los tipos de Firebase (`Auth`, `Firestore`, el UID) no salen de `QSymInfrastructure`. Features recibe protocolos (`IdentityProviding`, `ConnectivityChecking`).
+- **Swift 6:** Firebase se importa con `@preconcurrency`. `FirebaseServices` y los adaptadores son `@unchecked Sendable`, porque son inmutables y envuelven objetos que Firebase documenta como seguros entre hilos.
 
-Ni `QSymFeatures`, ni `QSymCore`, ni los contratos necesitan cambios.
+### Entornos
+
+```
+QSYM_BACKEND ──► BackendConfigurationResolver ──► BackendEnvironment
+                                                   ├─ .local    → QSymEnvironment.local()
+                                                   ├─ .emulator → FirebaseBootstrap (demo-*, sin SSL, caché en memoria)
+                                                   └─ .remote   → FirebaseBootstrap (GoogleService-Info.plist validado)
+                     error ─────────────────────────► ConfigurationErrorView (sin conexión simulada)
+```
+
+En los entornos Firebase del Sprint 001-B1:
+
+- La identidad es `PendingIdentityProvider`: sin sesión QSym, y el cierre de sesión no está disponible.
+- La mensajería es `UnavailableMessageStore`: falla de forma explícita.
+- La conectividad es `FirestoreConnectivityProbe`: lee del servidor, y la respuesta «permiso denegado» de las reglas cuenta como servidor alcanzable.
+
+La identidad QSym (QSym ID, perfil, nombre de usuario) llega en el 001-B2.
+
+Guía de configuración: [docs/FIREBASE-SETUP.md](docs/FIREBASE-SETUP.md).
 
 ## Proyecto Xcode
 

@@ -23,6 +23,12 @@ if grep -nE 'allow[^;]*:\s*if\s+true\s*;|allow\s+[a-z, ]+;\s*$' firebase/firesto
   echo "::error::firebase/firestore.rules contiene una regla permisiva."; fail=1
 fi
 
+# Solo autenticación anónima: el código no puede usar correo, teléfono ni otros proveedores.
+providers=$(grep -RInE 'EmailAuthProvider|PhoneAuthProvider|OAuthProvider|GoogleAuthProvider|createUser\(withEmail|signIn\(withEmail|verifyPhoneNumber|sendSignInLink|signIn\(with(Custom)?Token' QSym Packages/QSymKit/Sources || true)
+if [[ -n "$providers" ]]; then
+  echo "::error::Proveedor de autenticación no autorizado:"; echo "$providers"; fail=1
+fi
+
 # Ninguna clave de API real de Google en el repositorio.
 if git grep -nE 'AIza[0-9A-Za-z_-]{35}' -- . ':!*.md' >/dev/null; then
   echo "::error::Posible clave de API de Google versionada."; git grep -nE 'AIza[0-9A-Za-z_-]{35}' -- . ':!*.md'; fail=1

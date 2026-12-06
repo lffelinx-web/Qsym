@@ -19,7 +19,8 @@ fail=0
 for required in FIRApp FIRAuth FIRFirestore; do
   grep -qx "$required" "$out/linked-objc-classes.txt" || { echo "::error::Falta $required en el binario."; fail=1; }
 done
-forbidden='^(FIRAnalytics|FIRMessaging|FIRCrashlytics|FIRStorage|FIRDatabase|FIRRemoteConfig|FIRFunctions|FIRPerformance|FIRInstallations|FIRAppCheck$|FIRDynamicLinks|FIRInAppMessaging|APM|GAI)'
+# Clases de SDK no autorizados. FIRAnalyticsConfiguration es de FirebaseCore (no de Analytics).
+forbidden='^(FIRAnalytics$|FIRAnalyticsConfiguration_|FIRMessaging|FIRCrashlytics|FIRStorage|FIRDatabase|FIRRemoteConfig|FIRFunctions|FIRPerformance|FIRInstallations|FIRAppCheck$|FIRDynamicLinks|FIRInAppMessaging|APM|GAI|GADM)'
 leaked=$(grep -E "$forbidden" "$out/linked-objc-classes.txt" || true)
 if [[ -n "$leaked" ]]; then
   echo "::error::SDK no autorizados enlazados:"; echo "$leaked"; fail=1
