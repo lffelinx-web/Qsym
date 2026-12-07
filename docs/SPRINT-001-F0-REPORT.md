@@ -307,3 +307,33 @@ LF’AZ aprobó la opción 1 con estas condiciones:
 
 Inventario definitivo, evidencia sanitizada y borrado: [PRIVACY-INCIDENT-001](PRIVACY-INCIDENT-001.md).
 **Cerrada el 2026-12-07:** LF’AZ autorizó el borrado de los tres recursos; se ejecutó y la verificación posterior dio 404 en los tres.
+
+## 14. Build 3 firmada localmente y validada por Apple (7 de diciembre de 2026)
+
+**Resultado:** [ejecución 47912526492](https://github.com/lffelinx-web/Qsym/actions/runs/47912526492)
+desde `identity-preview/v7` (`daf2413`), 0.1.0 (3), variante `diagnostics`, firma `local`.
+**Apple valida el IPA** (`altool --validate-app`). **No se ha subido** a App Store Connect
+(`APPLE_UPLOAD_ENABLED=false`).
+
+| Comprobación | Resultado |
+|---|---|
+| Identidad del `.p12` | Apple Distribution `KU44C648PA`, equipo correcto, WWDR, vigente hasta 2027-10-31, clave correspondiente (SHA-1 `96AA164F…0F7`) |
+| App Store Connect | certificado registrado en el equipo; `com.lfaz.qsym` (`6F94XKAV4C`) |
+| Perfil | **creado** «QSym App Store CI KU44C648PA 20261207», UUID `73c283f3-37a0-44a1-9f08-4d8fe9c58e4b`, vence 2027-10-31; contenido verificado e idéntico al incrustado |
+| Llavero temporal | exactamente una identidad; eliminado al terminar junto con el perfil y el material de firma |
+| Binarios (6) | CN del certificado y del requisito designado **ambos en NFC**: 0 de 6 con discrepancia (causa del ITMS-90035 resuelta) |
+| Entitlements | todos permitidos por el perfil; sin `get-task-allow` |
+| IPA validado | SHA-256 `1629d2f00522dda459e50920040d8eec213236ed8de432913a71653f3aed006b` |
+| Informe público | sin el nombre del titular (sustituciones `[oculto]`); el registro no contiene ninguna identidad de firma |
+
+**Incidencias resueltas por el camino** (ninguna llegó a compilar ni a contactar con Apple de forma
+incorrecta):
+
+1. Ejecuciones `47845834177` (4 intentos) y CI: GitHub no asignó runner `macos-26` por capacidad.
+2. `47885667564`: BOM UTF-8 en los secretos cargados desde Windows → corregido en `a787ebe`
+   (secretos del `.p12` regenerados; los otros cinco intactos).
+3. `47889766579`: `curl` tomaba `filter[...]` como rangos → `-g` en `50a4bda` (`identity-preview/v6`).
+4. `47901172268`: la relación de certificados de un perfil gestionado devolvía 404 → reutilización
+   decidida por el contenido del perfil en `daf2413` (`identity-preview/v7`).
+
+Siguiente paso (requiere autorización explícita de LF’AZ): subir **exactamente** este IPA a TestFlight.
