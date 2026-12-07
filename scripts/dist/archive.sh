@@ -75,8 +75,15 @@ build_ipa() {
   xcodebuild -exportArchive -archivePath "$dir/QSym.xcarchive" -exportPath "$dir/export" \
     -exportOptionsPlist "$SESSION/ExportOptions.plist" "${AUTH[@]}" \
     >"$report/export-$name.log" 2>&1 || { tail -40 "$report/export-$name.log" | "$REDACT"; echo "::error::Exportación «$name» fallida."; return 1; }
+  # Registros detallados de distribución de Xcode (firma en la nube), redactados al final.
+  local logs; logs=$(sed -nE 's/.*Created bundle at path "([^"]+\.xcdistributionlogs)".*/\1/p' "$report/export-$name.log" | head -1)
+  if [[ -n "$logs" && -d "$logs" ]]; then
+    mkdir -p "$report/distribution-logs-$name"
+    find "$logs" -type f \( -name '*.log' -o -name '*.txt' -o -name '*.plist' \) -size -5M -exec cp {} "$report/distribution-logs-$name/" \; 2>/dev/null || true
+  fi
   [[ -f "$dir/export/QSym.ipa" ]] || { echo "::error::No se generó el IPA «$name»."; return 1; }
-  unzip -q "$dir/export/QSym.ipa" -d "$dir/ipa"
+  # Extracción con ditto (herramienta de Apple, conserva el formato del paquete).
+  ditto -x -k "$dir/export/QSym.ipa" "$dir/ipa"
 }
 
 # validate_ipa <ipa> <informe> → 0 si Apple valida el IPA (sin crear ninguna compilación)
@@ -100,6 +107,24 @@ if [[ "$experiment" == true ]]; then
   else
     echo "Control: no se pudo generar" | tee "$report/control-result.txt"
   fi
+  # Variante: mismo candidato (ad hoc) con Xcode 26.3, la versión con la que Nexum firma en la nube.
+  if [[ -d /Applications/Xcode_26.3.app ]]; then
+    echo "== Variante: candidato con Xcode 26.3"
+    if ( export DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer
+         { xcodebuild -version; } >"$report/toolchain-xcode263.txt" 2>&1
+         build_ipa xcode263 CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- AD_HOC_CODE_SIGNING_ALLOWED=YES \
+           CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES PROVISIONING_PROFILE_SPECIFIER= ); then
+      "$INSPECT" "$SESSION/xcode263/ipa/Payload/QSym.app" report 2>&1 | "$REDACT" | tee "$report/xcode263-signatures.txt"
+      validate_ipa "$SESSION/xcode263/export/QSym.ipa" "$report/xcode263-validation.log" \
+        && echo "Xcode 26.3: Apple VALIDA el IPA" | tee "$report/xcode263-result.txt" \
+        || echo "Xcode 26.3: Apple RECHAZA el IPA" | tee "$report/xcode263-result.txt"
+    else
+      echo "Xcode 26.3: no se pudo generar" | tee "$report/xcode263-result.txt"
+    fi
+  else
+    echo "Xcode 26.3 no está instalado en el runner: variante omitida" | tee "$report/xcode263-result.txt"
+  fi
+  ls -d /Applications/Xcode*.app 2>/dev/null | sed 's#/Applications/##' >"$report/xcode-installed.txt"
 fi
 
 # --- Candidato: archivo con firma ad hoc + firma en la nube (bloqueante) ----------------------

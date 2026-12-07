@@ -74,6 +74,9 @@ out=$(printf '%s\n' "$sample" | scripts/dist/redact.sh)
 if grep -qE 'Ana|Núñez|O.Brien|X Y|Zoë' <<<"$out" || [[ $(grep -c '\[titular oculto\]' <<<"$out") -ne 3 ]] || ! grep -q 'Provisioning Profile: com.lfaz.qsym' <<<"$out"; then
   bad "redact.sh no oculta todos los titulares (sed de este sistema)"; echo "$out"
 else ok "redact.sh oculta los titulares con el sed de macOS (nombres con «n», tildes y apóstrofos)"; fi
+mail=$(printf '%s\n' 'cuenta ana.nunez+qa@ejemplo.com.mx y designated => certificate leaf[subject.CN] = "Apple Distribution: Ana Núñez (DQ8GKWMTSV)"' | scripts/dist/redact.sh)
+grep -qE '@|Ana' <<<"$mail" && bad "redact.sh no oculta correos o el titular dentro del requisito designado" \
+  || ok "redact.sh oculta correos y el titular dentro del requisito designado (DR)"
 rd=$(mktemp -d); printf '%s\n' "$sample" >"$rd/verification.txt"; printf 'binario\0Apple Distribution: Ana (DQ8GKWMTSV)' >"$rd/x.bin"
 scripts/dist/redact.sh --files "$rd"
 grep -q 'Ana' "$rd/verification.txt" && bad "redact.sh --files no reescribe los informes" || ok "redact.sh --files reescribe los informes de texto"

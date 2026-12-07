@@ -63,9 +63,18 @@ for f in "${machos[@]}"; do
     esac
   fi
   chain="$leaf"; [[ ${#auth[@]} -ge 2 ]] && chain="$chain → ${auth[1]}"; [[ ${#auth[@]} -ge 3 ]] && chain="$chain → ${auth[2]}"
-  strict=$(codesign --verify --strict --verbose=1 "$t" >/dev/null 2>&1 && echo "válida" || echo "NO válida")
+  vout=$(codesign --verify --strict --verbose=4 "$t" 2>&1); vrc=$?
+  strict=$([[ $vrc -eq 0 ]] && echo "válida" || echo "NO válida")
+  # Requisito designado (DR) y datos del directorio de código: diagnóstico del ITMS-90035.
+  dr=$(codesign -d -r- "$t" 2>&1 | sed -n 's/^designated => //p' | head -1)
+  cdinfo=$(grep -E '^(CodeDirectory|Hash type|Timestamp|Signed Time|Runtime Version)' <<<"$info" | tr '\n' ';' | sed 's/;$//')
   echo " $n. $rel"
   echo "    firma: $kind · equipo: ${teamid:-ninguno} · cadena: $chain · verificación estricta: $strict"
+  echo "    requisito designado (DR): ${dr:-ninguno}"
+  echo "    directorio de código: ${cdinfo:-—}"
+  if [[ $vrc -ne 0 ]]; then
+    echo "    motivo de la verificación estricta: $(grep -vE '^$' <<<"$vout" | tail -3 | tr '\n' ' ')"
+  fi
   case "$mode" in
     distribution)
       [[ "$strict" == "válida" ]] || bad "verificación estricta fallida"
