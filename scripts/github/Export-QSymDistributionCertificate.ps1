@@ -246,7 +246,15 @@ try {
         $start.FileName = $gh; $start.UseShellExecute = $false; $start.CreateNoWindow = $true
         $start.RedirectStandardInput = $true; $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
         $start.Arguments = "secret set $Name --env $Environment --repo $Repo"
-        $p = [Diagnostics.Process]::Start($start)
+        if ($Value -notmatch '^[A-Za-z0-9+/=]+$') { throw "Valor inesperado para $Name (no se muestra)." }
+        # Con la consola en UTF-8, .NET Framework crea StandardInput con la codificación de la consola y
+        # escribe su BOM (EF BB BF) al arrancar el proceso: el secreto dejaba de ser Base64 válido
+        # (ejecución 47885667564). Se arranca gh con una codificación de entrada SIN BOM.
+        $savedEncoding = [Console]::InputEncoding
+        try {
+            [Console]::InputEncoding = New-Object Text.UTF8Encoding($false)
+            $p = [Diagnostics.Process]::Start($start)
+        } finally { [Console]::InputEncoding = $savedEncoding }
         $p.StandardInput.Write($Value); $p.StandardInput.Close()
         $null = $p.StandardOutput.ReadToEnd(); $null = $p.StandardError.ReadToEnd()
         $p.WaitForExit()
