@@ -199,3 +199,69 @@ Hay además un aviso informativo: desde abril de 2027, App Store Connect exigir�
 | D | **Validación previa con Apple:** `xcrun altool --validate-app`, que hace las mismas comprobaciones del servidor **sin crear una compilación**. Envía el IPA a Apple, así que necesita autorización | Ejecución sin subida |
 
 Después: nueva etiqueta protegida (`identity-preview/v3`), ejecución **sin subida** con A + C + D, y solo con todo en verde, una nueva subida autorizada. Un envío rechazado no consume el número de build. Se intentaría la build 2 y, si App Store Connect la rechaza por duplicada, la 3.
+
+## 12. Causa raíz del ITMS-90035: confirmada (discrepancia de normalización Unicode NFC/NFD)
+
+### 12.1 Evidencia
+
+**Ejecuciones:**
+
+- [47739823143](https://github.com/lffelinx-web/Qsym/actions/runs/47739823143) (v3).
+- [47746088822](https://github.com/lffelinx-web/Qsym/actions/runs/47746088822) (v4, `identity-preview/v4` → `5395312`).
+
+Las dos son sin subida y con `APPLE_UPLOAD_ENABLED=false`. Las comparaciones se hicieron en el entorno protegido y solo se publicaron indicadores (no el nombre, sus bytes, su hexadecimal ni hashes).
+
+| IPA | Binarios | Firma | Verificación estricta | CN del certificado | CN del requisito designado (DR) | Apple |
+| --- | --- | --- | --- | --- | --- | --- |
+| Control: archivo sin firmar, Xcode 26.6 | 6 | Apple Distribution `DQ8GKWMTSV`, cadena WWDR → Apple Root CA | ❌ «does not satisfy its designated Requirement» | NFC · 1 car. no ASCII · 0 marcas combinantes | **NFD** · 1 marca combinante | ❌ ITMS-90035, los 6 binarios |
+| Candidato: archivo ad hoc, Xcode 26.6 | 6 | Ídem | ❌ Ídem | NFC | **NFD** | No enviado (bloqueado por la verificación local) |
+| Variante: archivo ad hoc, **Xcode 26.3** | 6 | Ídem | ❌ Ídem | NFC | **NFD** | ❌ ITMS-90035, los 6 binarios |
+
+**Veredicto en los 18 binarios:** CN del certificado y del DR **equivalentes tras normalizar, pero con bytes distintos**. El certificado está en NFC y el DR en NFD.
+
+**Por qué explica el rechazo simultáneo de los seis binarios:**
+
+- La firma en la nube escribe en cada binario un DR que compara `certificate leaf[subject.CN]` byte a byte.
+- Ese DR lleva el nombre del titular en NFD. Su único carácter no ASCII queda descompuesto en letra más marca combinante, mientras que el certificado lo guarda en NFC.
+- Ningún binario satisface su propio DR. Apple lo comprueba en cada binario y rechaza los seis con «Code failed to satisfy specified code requirement(s)».
+- Coincide con el hilo del foro de Apple [855975](https://developer.apple.com/forums/thread/855975) (caso «İ» turca, certificado gestionado en la nube, FB24633162).
+
+**Qué hipótesis quedan descartadas:**
+
+- **La firma de proveedor de los frameworks:** el archivo ad hoc no cambia nada.
+- **La versión de Xcode:** 26.3 y 26.6 fallan igual.
+- **`unzip`:** con `ditto` el resultado es el mismo.
+
+**Contraste (solo lectura, sin modificar otras apps):** Galería subió con éxito a TestFlight el 28-11-2026 ([ejecución 46198480821](https://github.com/lffelinx-web/Galer-a-FV-Nas/actions/runs/46198480821): «Successfully uploaded the new binary to App Store Connect»).
+
+- Usa el mismo método de credenciales y un IPA con frameworks embebidos, pero firma con un **certificado Apple Distribution local** (fastlane match), no con la firma en la nube.
+- Es una fuerte indicación de que el defecto está en la **firma en la nube**. No se ha verificado que el Team ID sea el mismo, porque está en los secretos de Galería, ni el DR de sus binarios.
+
+### 12.2 Incidencia de privacidad (corregida en `0c1f242`)
+
+- **Qué pasó:** el informe de v4 (artefacto `16029785835`, ejecución 47746088822) incluyó los registros detallados de distribución de Xcode. Contienen el nombre del titular en formas que el filtro por patrón no cubría (p. ej., como nombre de equipo).
+- **Lo que no se filtró:** el **registro** de la ejecución no contiene el nombre. Los de v2 y v3 tampoco.
+- **Corrección:**
+  - esos registros ya **no se publican**;
+  - el nombre se obtiene del certificado durante el trabajo, en un archivo privado que se borra al terminar, y se elimina **literalmente, en NFC y en NFD**, de todo el informe;
+  - un archivo que lo siga conteniendo se elimina del informe.
+
+**Elementos públicos con el nombre (propuesta de borrado; no ejecutado):**
+
+| Elemento | Orden propuesta |
+| --- | --- |
+| Artefacto `16029785835` (v4) | `gh api -X DELETE repos/lffelinx-web/Qsym/actions/artifacts/16029785835` |
+| Artefacto `16018587250` (build 1) | `gh api -X DELETE repos/lffelinx-web/Qsym/actions/artifacts/16018587250` |
+| Registro de la ejecución 47722991435 (build 1) | `gh api -X DELETE repos/lffelinx-web/Qsym/actions/runs/47722991435/logs` |
+
+### 12.3 Opciones de corrección (requieren autorización de LF’AZ)
+
+| # | Opción | Qué implica | Autorización necesaria |
+| --- | --- | --- | --- |
+| **1** | **Firma con un certificado Apple Distribution local** en un llavero temporal (como Galería), en lugar de la firma en la nube | 2 secretos más en `testflight` (`.p12` en Base64 y su contraseña) y un perfil App Store de `com.lfaz.qsym` asociado a ese certificado. Origen del certificado: (a) LF’AZ exporta por su vía habitual un certificado vigente del equipo, o (b) se genera uno nuevo para QSym, con CSR desde Windows y un cupo limitado por equipo. Antes de subir nada se exigen la verificación por binario (incluida la comparación NFC/NFD) y la validación de Apple | Usar o generar el certificado, crear el perfil y cargar los secretos |
+| 2 | Transliteración ASCII del nombre de la cuenta (la vía que indica DTS en el foro) | Gestión con Developer Support: corrige la firma en la nube para todas las apps. Plazo incierto | Modificar datos de la cuenta |
+| 3 | Notificar a Apple (Feedback) con FB24633162 y el foro 855975 | Informativa; no desbloquea por sí sola | LF’AZ como titular |
+
+**Recomendación técnica:** la opción 1 para desbloquear QSym, combinable con la 2 y la 3 a medio plazo. La firma en la nube seguirá fallando mientras el nombre lleve ese carácter. La verificación local detecta ahora ese fallo antes de cualquier envío.
+
+**CI de la corrección de privacidad:** [47749808882](https://github.com/lffelinx-web/Qsym/actions/runs/47749808882) sobre `0c1f242`, en verde en el segundo intento. El primero falló por «Timed out while evaluating UI query» en `test01`, un fallo intermitente del simulador sin relación con el cambio, que solo toca scripts de distribución.
