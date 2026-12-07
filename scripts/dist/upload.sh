@@ -11,6 +11,9 @@ umask 077
 : "${ASC_KEY_P8:?}" "${RUNNER_TEMP:?}"
 ipa="$RUNNER_TEMP/qsym-ipa/QSym.ipa"
 expected=$(sed -nE 's/.*"ipa_sha256":"([0-9a-f]{64})".*/\1/p' build/dist/report/manifest.json)
+# Solo se sube el IPA que Apple acaba de validar en este mismo trabajo (misma huella).
+grep -q '"apple_validation":true' build/dist/report/manifest.json \
+  || { echo "::error::El IPA no tiene la validación previa de Apple."; exit 1; }
 [[ -f "$ipa" && -n "$expected" && "$(shasum -a 256 "$ipa" | cut -d' ' -f1)" == "$expected" ]] \
   || { echo "::error::El IPA no coincide con el manifiesto verificado."; exit 1; }
 SESSION="$(mktemp -d "$RUNNER_TEMP/qsym-upload.XXXXXXXX")"

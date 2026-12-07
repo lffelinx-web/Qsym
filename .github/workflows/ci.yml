@@ -65,6 +65,9 @@ jobs:
       - name: Distribución interna (workflow y scripts, sin secretos)
         run: scripts/ci/check-distribution.sh
 
+      - name: Diagnóstico de firma de binarios (archivo de dispositivo, sin secretos)
+        run: scripts/ci/check-device-archive.sh
+
       - name: Configuración distribuida (Release, backend remoto incrustado)
         run: scripts/ci/check-release-config.sh "${{ steps.sim.outputs.udid }}"
 
