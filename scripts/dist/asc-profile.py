@@ -12,7 +12,7 @@ Entorno: ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH (.p8), APPLE_TEAM_ID, [OPENSSL]
    en 7 días; si no hay ninguno, crea «QSym App Store CI <ID del certificado>» (autorizado por LF'AZ).
    Nunca borra, revoca ni modifica certificados, perfiles ni identificadores existentes.
 
-PRIVACIDAD: nunca imprime el nombre del certificado (name/displayName contienen el del titular).
+PRIVACIDAD: nunca lee ni imprime los atributos de nombre del certificado (contienen el del titular).
 Escribe <estado>/profile.mobileprovision y <estado>/profile.env (sin secretos).
 """
 import base64
