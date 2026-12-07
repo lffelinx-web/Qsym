@@ -129,6 +129,7 @@ PY
   fi
 fi
 
-if [[ $fail -eq 0 ]]; then echo "Resultado: $n binarios conformes ($mode)"; else echo "Resultado: FALLOS en la verificación ($mode)"; fi
+if [[ "$mode" == report ]]; then echo "Resultado: $n binarios inspeccionados (solo informe, sin exigencias)"
+elif [[ $fail -eq 0 ]]; then echo "Resultado: $n binarios conformes ($mode)"; else echo "Resultado: FALLOS en la verificación ($mode)"; fi
 [[ "$mode" == report ]] && exit 0
 exit $fail
