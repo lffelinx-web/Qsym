@@ -118,3 +118,42 @@ Detalle en GITHUB-PROTECTION-SETUP.md §2.
   - la única coincidencia con «AuthKey» son nombres de archivos fuente del SDK de Firebase.
 
 **Observación de privacidad:** `verification.txt` (artefacto público) y el registro muestran la autoridad del certificado, que incluye el **nombre de la persona titular** de la cuenta de desarrollador. No es un secreto, porque figura en cualquier IPA firmado, pero es un dato personal en un repositorio público. Para la próxima etiqueta se propone mostrar solo «Apple Distribution (DQ8GKWMTSV)». `v1` es inmutable y no se modifica.
+
+## 10. Preparación de la distribución interna (build 2)
+
+### 10.1 Titular del certificado oculto
+
+- **`archive.sh`:** valida que la autoridad sea «Apple Distribution: … (DQ8GKWMTSV)» **sin imprimirla**. El informe dice «Firmado con Apple Distribution (equipo DQ8GKWMTSV)».
+- **`scripts/dist/redact.sh`:** sustituye el nombre por «[titular oculto]» en cualquier identidad de Apple (Distribution, Development, Developer ID). Se aplica a:
+  - la verificación;
+  - las colas de los registros cuando algo falla;
+  - `upload.log`;
+  - todo el informe, en el paso de limpieza que se ejecuta **siempre**, incluso si la compilación falla.
+- **[CI 47725143141](https://github.com/lffelinx-web/Qsym/actions/runs/47725143141)** sobre `674482fcfd958294edca4b7f0dacf75648749718`, sin ❌:
+  - el filtro funciona con el `sed` de macOS, con nombres con «n», tildes y apóstrofos;
+  - `archive.sh` no imprime la autoridad;
+  - el informe y `upload.log` se redactan.
+
+**Etiqueta protegida `identity-preview/v2`** (objeto `→ 674482f`): un intento de borrado fue rechazado por el ruleset.
+
+### 10.2 Propuesta de limpieza (no ejecutada)
+
+Revisión por la API, contando coincidencias sin mostrar el nombre. **Solo una ejecución** contiene el nombre de la persona titular.
+
+| Elemento | Contenido con el nombre | Propuesta |
+| --- | --- | --- |
+| Registro de la ejecución [47722991435](https://github.com/lffelinx-web/Qsym/actions/runs/47722991435) | 1 línea («Firmado con …») | Borrar **solo los registros**: `gh api -X DELETE repos/lffelinx-web/Qsym/actions/runs/47722991435/logs`. La ejecución, su estado y sus pasos se conservan como evidencia |
+| Artefacto `16018587250` (`qsym-identity-preview-report-47722991435`) | `verification.txt` (1 línea) | Borrar: `gh api -X DELETE repos/lffelinx-web/Qsym/actions/artifacts/16018587250` |
+| Ejecuciones 47719948093, 47717645101 y 47717563514 | Ninguno | Conservar |
+
+La evidencia necesaria (verificación línea a línea y SHA-256 del IPA) ya está en el §9 de este informe, sin datos personales. Una copia local del informe descargado se eliminó.
+
+### 10.3 Parámetros de la distribución autorizada
+
+| Parámetro | Valor |
+| --- | --- |
+| Referencia | `identity-preview/v2` (`674482f`) |
+| Versión y build | `0.1.0` (`2`) |
+| Variante | `diagnostics` (F0) |
+| Destino | **Solo TestFlight interno**: `testFlightInternalTestingOnly=true` en la exportación |
+| Subida | `authorization=UPLOAD_INTERNAL_TESTFLIGHT` **y** `APPLE_UPLOAD_ENABLED=true` (lo activa LF’AZ justo antes y se desactiva después) |
