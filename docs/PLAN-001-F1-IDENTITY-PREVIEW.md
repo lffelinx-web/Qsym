@@ -1,8 +1,14 @@
 # Plan F1: identidades reales en `lfaz-qsym-dev` (QSym 0.1.0 — Identity Preview)
 
-> **Estado: PREPARADO, PENDIENTE DE AUTORIZACIÓN.** Nada de este plan se ha ejecutado. Cada paso
-> (P1 a P4) requiere una autorización explícita de LF’AZ. Hoy: Firestore con denegación total,
-> `APPLE_UPLOAD_ENABLED=false`, PR #2 en borrador y QSYK y QSYK Vault solo en fase conceptual.
+> **Estado: P1 y P2 COMPLETADOS (2026-12-07, ver [REMOTE-SMOKE-RESULTS-F1.md](REMOTE-SMOKE-RESULTS-F1.md)); P3 y P4 pendientes de autorización.**
+>
+> Cada paso requiere una autorización explícita de LF’AZ.
+>
+> Estado al cerrar P2:
+> - reglas de identidad publicadas el 2026-12-07 a las 23:08 UTC;
+> - `APPLE_UPLOAD_ENABLED=false`;
+> - PR #2 en borrador;
+> - QSYK y QSYK Vault solo en fase conceptual.
 
 **Objetivo:** que QSym registre identidades reales en `lfaz-qsym-dev` (nombre visible, `@usuario`
 único, QSym ID y QR, con una sesión y una identidad por cuenta) y validarlo en remoto y en el
