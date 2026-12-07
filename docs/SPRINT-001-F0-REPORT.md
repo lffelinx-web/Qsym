@@ -90,3 +90,31 @@ Detalle en GITHUB-PROTECTION-SETUP.md §2.
 5. Lanzar la variante `diagnostics` y revisar el informe de verificación.
 6. Autorizar la subida a TestFlight e instalar en el iPhone 15 Pro y el iPhone 11.
 7. Fase F0 del plan físico. Con la denegación total, la pantalla debe mostrar «Servidor accesible · denegado por reglas».
+
+## 9. Primera compilación firmada (7 de diciembre de 2026)
+
+[Ejecución 47722991435](https://github.com/lffelinx-web/Qsym/actions/runs/47722991435) desde `identity-preview/v1` (`7fa68addc99d6bf388b7f533ff31f3e542294195`).
+
+- **Entradas:** variante `diagnostics`, compilación `1`, sin autorización de subida.
+- **Aprobación del entorno:** la dio LF’AZ.
+- **Secretos:** los cuatro de Apple los cargó LF’AZ. Code cargó **solo** `QSYM_GOOGLE_SERVICE_INFO_BASE64`, por stdin, tras verificar que el plist es de `lfaz-qsym-dev` y `com.lfaz.qsym`.
+- **Protecciones:** comprobadas antes del lanzamiento (13 de 13, con 5 secretos).
+
+| Verificación del IPA firmado | Resultado |
+| --- | --- |
+| `com.lfaz.qsym` · `0.1.0 (1)` · `MinimumOSVersion 26.0` | ✅ |
+| `QSymBackend=remote`, `QSymBackendOverridable=NO`, `QSymExpectedFirebaseProject=lfaz-qsym-dev`, **`QSymDiagnostics=YES`** | ✅ |
+| Plist incrustado: `lfaz-qsym-dev` / `com.lfaz.qsym` | ✅ |
+| `application-identifier` `DQ8GKWMTSV.com.lfaz.qsym`, equipo `DQ8GKWMTSV`, sin `get-task-allow`, grupo de llavero propio | ✅ |
+| Firma válida, **Apple Distribution** (firma en la nube) | ✅ |
+| Perfil «iOS Team Store Provisioning Profile: com.lfaz.qsym», de App Store, sin dispositivos. Caduca el 31-10-2027 | ✅ |
+| Catálogo de recursos (icono V2) | ✅ |
+| Subida a TestFlight | **Omitida** (`uploaded: false`) |
+
+- **SHA-256 del IPA:** `af8e3721c1902933a7302bd5a480a811e6841c2ce0b7c6a6c722eb697fdae81a`.
+- **El IPA no se publicó:** se eliminó al terminar el trabajo. Para subirlo habrá que recompilarlo con autorización, y saldrá con otra huella.
+- **Revisión del informe público y de los registros:**
+  - sin la clave privada `.p8` ni la clave de API de Firebase;
+  - la única coincidencia con «AuthKey» son nombres de archivos fuente del SDK de Firebase.
+
+**Observación de privacidad:** `verification.txt` (artefacto público) y el registro muestran la autoridad del certificado, que incluye el **nombre de la persona titular** de la cuenta de desarrollador. No es un secreto, porque figura en cualquier IPA firmado, pero es un dato personal en un repositorio público. Para la próxima etiqueta se propone mostrar solo «Apple Distribution (DQ8GKWMTSV)». `v1` es inmutable y no se modifica.
