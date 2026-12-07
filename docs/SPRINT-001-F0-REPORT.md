@@ -337,3 +337,23 @@ incorrecta):
    decidida por el contenido del perfil en `daf2413` (`identity-preview/v7`).
 
 Siguiente paso (requiere autorización explícita de LF’AZ): una ejecución con subida, que valida y sube **el mismo IPA** dentro del mismo trabajo (este IPA se eliminó del runner al terminar, como exige la limpieza).
+
+## 15. Primera distribución interna a TestFlight (7 de diciembre de 2026)
+
+Autorizada por LF’AZ (`UPLOAD_INTERNAL_TESTFLIGHT`, aprobación manual del entorno).
+[Ejecución 47918295361](https://github.com/lffelinx-web/Qsym/actions/runs/47918295361) desde
+`identity-preview/v7` (`daf2413`), 0.1.0 (3), `diagnostics`, firma `local`: **subida correcta**.
+
+| Comprobación | Resultado |
+|---|---|
+| Procedimiento de firma | idéntico al validado: mismo `.p12`, perfil **reutilizado** `73c283f3-37a0-44a1-9f08-4d8fe9c58e4b` |
+| Binarios | 6 de 6 con CN y requisito designado coincidentes (NFC) |
+| Mismo IPA | validado por Apple y subido en el mismo trabajo, SHA-256 `46525e415fb0700b6bed3d0adba5c94dd9fb70560cb97472f704f07d8a2a66bd` (comprobado contra el manifiesto antes de subir) |
+| Subida | `UPLOAD SUCCEEDED with no errors`; Delivery UUID `7e7f44a0-2523-49be-8496-8ff908033323` |
+| Aviso de Apple (90725) | SDK iOS 26.5: desde abril de 2027 se exigirá compilar con el SDK de iOS 27 (Xcode 27) |
+| Sanitización | nombre real del certificado aplicado en el entorno protegido (NFC y NFD) a los 9 archivos del informe y al registro de subida; 0 archivos retirados por contenerlo |
+| Limpieza | llavero, perfil instalado, material de firma, nombre privado e IPA eliminados del runner |
+| `APPLE_UPLOAD_ENABLED` | restablecida a `false` al terminar (21:27 UTC) |
+
+Pendiente de comprobar en App Store Connect: procesamiento de la build y su disponibilidad para el
+grupo de pruebas **interno**. No se ha configurado ningún grupo externo.
