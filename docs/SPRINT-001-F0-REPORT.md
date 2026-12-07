@@ -157,3 +157,45 @@ La evidencia necesaria (verificación línea a línea y SHA-256 del IPA) ya est�
 | Variante | `diagnostics` (F0) |
 | Destino | **Solo TestFlight interno**: `testFlightInternalTestingOnly=true` en la exportación |
 | Subida | `authorization=UPLOAD_INTERNAL_TESTFLIGHT` **y** `APPLE_UPLOAD_ENABLED=true` (lo activa LF’AZ justo antes y se desactiva después) |
+
+## 11. Intento de subida de la build 2: rechazado por Apple (7 de diciembre de 2026)
+
+[Ejecución 47728192652](https://github.com/lffelinx-web/Qsym/actions/runs/47728192652), desde `identity-preview/v2` (`674482f`): variante `diagnostics`, build `2`, autorización `UPLOAD_INTERNAL_TESTFLIGHT`. LF’AZ activó `APPLE_UPLOAD_ENABLED=true` y aprobó el entorno.
+
+| Paso | Resultado |
+| --- | --- |
+| Referencia, toolchain, guardrails, dependencias y Firebase | ✅ |
+| Archivo, firma en la nube y verificación local del IPA | ✅ Todas las comprobaciones. SHA-256 `f319b8c258a4972785a58a7f6c49fe270f6d4499994a5fbb0e53c9b6ffee1c62` |
+| **Subida (`altool`)** | ❌ **UPLOAD FAILED with 6 errors**: ITMS-90035 «Invalid Signature. Code failed to satisfy specified code requirement(s)» |
+| `APPLE_UPLOAD_ENABLED` | Restablecida a `false` y verificada justo al terminar |
+| Datos personales en el registro y el informe públicos | Ninguno (titular, clave privada y clave de Firebase: 0 coincidencias) |
+
+**Binarios rechazados:**
+
+- `QSym.app/QSym`;
+- `Frameworks/FirebaseFirestoreInternal.framework`;
+- `absl.framework`, `grpc.framework`, `grpcpp.framework` y `openssl_grpc.framework`.
+
+Apple **no aceptó ninguna compilación**: no hay build en App Store Connect.
+
+Hay además un aviso informativo: desde abril de 2027, App Store Connect exigirá el SDK de iOS 27 (Xcode 27).
+
+### 11.1 Análisis
+
+1. **Hueco en la verificación (corresponde a Code):** `codesign --verify --deep --strict` y la autoridad del ejecutable principal no garantizan lo que Apple exige a **cada** binario anidado. El IPA pasó la verificación local y Apple lo rechazó.
+2. **Causa probable:**
+   - El archivo se genera **sin firmar** (`CODE_SIGNING_ALLOWED=NO`, como en Nexum). Así no se ejecuta la firma al copiar los frameworks binarios de Firebase y gRPC, distribuidos como XCFrameworks firmados por su proveedor.
+   - Nexum no incrusta frameworks binarios. En QSym, la firma en la nube de la exportación no dejó esos binarios, ni el ejecutable principal, conformes con el requisito de Apple.
+
+   Es una hipótesis **por confirmar**: el IPA no se conserva y no se puede inspeccionar a posteriori.
+
+### 11.2 Plan de corrección (pendiente de aprobación)
+
+| # | Cambio | Comprobación |
+| --- | --- | --- |
+| A | **Verificación por binario:** para cada Mach-O del IPA (app y cada framework), firma estricta, `TeamIdentifier = DQ8GKWMTSV`, autoridad Apple Distribution (validada, nunca impresa) y requisito de Apple. Si falla uno, no hay subida | CI, con un IPA ficticio mal firmado |
+| B | **Diagnóstico sin secretos en la CI pública:** archivo Release de dispositivo e informe de la firma de cada framework embebido | CI |
+| C | **Archivo firmado en lugar de sin firmar:** firma automática con la clave de API (`-allowProvisioningUpdates`), para que Xcode firme cada framework al copiarlo, y exportación con la firma en la nube como ahora. Alternativa: archivo con firma ad hoc. Puede requerir al menos un dispositivo registrado en el equipo | Ejecución sin subida |
+| D | **Validación previa con Apple:** `xcrun altool --validate-app`, que hace las mismas comprobaciones del servidor **sin crear una compilación**. Envía el IPA a Apple, así que necesita autorización | Ejecución sin subida |
+
+Después: nueva etiqueta protegida (`identity-preview/v3`), ejecución **sin subida** con A + C + D, y solo con todo en verde, una nueva subida autorizada. Un envío rechazado no consume el número de build. Se intentaría la build 2 y, si App Store Connect la rechaza por duplicada, la 3.
