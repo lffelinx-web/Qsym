@@ -1,20 +1,25 @@
 #!/usr/bin/env bash
-# Archiva, firma (firma en la nube de Apple), verifica y valida con Apple QSym 0.1.0 — Identity Preview.
+# Archiva, firma, verifica y valida con Apple QSym 0.1.0 — Identity Preview.
 #
-# Candidato (corrección del ITMS-90035, build 2 rechazada):
-#   archivo con firma AD HOC (CODE_SIGN_IDENTITY=-), para que Xcode firme cada framework embebido
-#   al copiarlo en lugar de conservar la firma de su proveedor, y exportación con la firma en la
-#   nube (-allowProvisioningUpdates + clave de API). Sin certificados ni perfiles en el runner.
-# Control (solo con ROOT_CAUSE_EXPERIMENT=true): el método de la build 2 (archivo sin firmar),
-#   inspeccionado y validado con Apple para confirmar la causa. Su resultado se informa, no bloquea.
+# Firma (SIGNING_MODE):
+#   local (por defecto, aprobada por LF'AZ tras el informe F0 §12): certificado Apple Distribution
+#     del equipo (.p12 de los secretos del entorno «testflight») en un llavero TEMPORAL y perfil App
+#     Store de com.lfaz.qsym preparado con la API (scripts/dist/signing.sh). Exportación MANUAL: sin
+#     -allowProvisioningUpdates, de modo que Apple nunca firma en la nube.
+#   cloud: firma en la nube de Apple (builds 2–v4). Su requisito designado escribe el CN en NFD
+#     frente al NFC del certificado (ITMS-90035, foro 855975 / FB24633162); solo para comprobar si
+#     Apple lo ha corregido. La verificación por binario la bloquea mientras persista.
+# El archivo se compila con firma AD HOC (cada framework embebido se firma al copiarlo) y la
+# exportación lo vuelve a firmar entero con la identidad de distribución.
 #
-# Bloqueante para el candidato: cualquier fallo en la verificación de Info.plist, en la de CADA
-# binario Mach-O (inspect-signatures.sh distribution), en la correspondencia con el perfil o en la
-# validación remota de Apple (altool --validate-app, que NO crea ninguna compilación).
+# Bloqueante: cualquier fallo en la verificación de Info.plist, en la de CADA binario Mach-O
+# (inspect-signatures.sh distribution, que incluye la comparación NFC/NFD del CN del certificado con
+# el del requisito designado), en la correspondencia con el perfil o en la validación remota de
+# Apple (altool --validate-app, que NO crea ninguna compilación).
 #
 # Entradas por ENTORNO (nunca interpoladas en la línea de órdenes del workflow):
-#   BUILD_NUMBER (1–9999), VARIANT (diagnostics|identity), APPLE_TEAM_ID, ASC_KEY_ID,
-#   ASC_ISSUER_ID, ASC_KEY_P8 (secretos), ROOT_CAUSE_EXPERIMENT (true|false).
+#   BUILD_NUMBER (1–9999), VARIANT (diagnostics|identity), SIGNING_MODE (local|cloud), APPLE_TEAM_ID,
+#   ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8, APPLE_DIST_CERT_P12_BASE64, APPLE_DIST_CERT_P12_PASSWORD.
 # Resultado: build/dist/report/ (redactado, sin secretos) y el IPA validado en $RUNNER_TEMP/qsym-ipa.
 set -euo pipefail
 set +x
@@ -23,20 +28,25 @@ umask 077
 [[ "$(uname -s)" == Darwin ]] || { echo "::error::Requiere macOS."; exit 1; }
 [[ "${BUILD_NUMBER:-}" =~ ^[1-9][0-9]{0,3}$ ]] || { echo "::error::Número de compilación no válido (1–9999)."; exit 1; }
 case "${VARIANT:-}" in diagnostics) diag=YES ;; identity) diag=NO ;; *) echo "::error::Variante no válida."; exit 1 ;; esac
+mode="${SIGNING_MODE:-local}"; [[ "$mode" =~ ^(local|cloud)$ ]] || { echo "::error::SIGNING_MODE no válido."; exit 1; }
 [[ "${APPLE_TEAM_ID:-}" == DQ8GKWMTSV ]] || { echo "::error::Equipo de Apple inesperado."; exit 1; }
 [[ "${ASC_KEY_ID:-}" =~ ^[A-Z0-9]{10}$ ]] || { echo "::error::ASC_KEY_ID con formato no válido."; exit 1; }
 [[ "${ASC_ISSUER_ID:-}" =~ ^[0-9a-fA-F-]{36}$ ]] || { echo "::error::ASC_ISSUER_ID con formato no válido."; exit 1; }
 : "${ASC_KEY_P8:?Falta ASC_KEY_P8}"
 : "${RUNNER_TEMP:?}"
-experiment="${ROOT_CAUSE_EXPERIMENT:-false}"; [[ "$experiment" =~ ^(true|false)$ ]] || { echo "::error::ROOT_CAUSE_EXPERIMENT no válido."; exit 1; }
 BUNDLE_ID=com.lfaz.qsym
-HERE="$(cd "$(dirname "$0")" && pwd)"; REDACT="$HERE/redact.sh"; INSPECT="$HERE/inspect-signatures.sh"
+HERE="$(cd "$(dirname "$0")" && pwd)"; REDACT="$HERE/redact.sh"; INSPECT="$HERE/inspect-signatures.sh"; SIGNING="$HERE/signing.sh"
 # Archivo PRIVADO del trabajo con el nombre del titular (NFC/NFD) para eliminarlo de los informes.
 export QSYM_PRIVATE_NAMES="$RUNNER_TEMP/qsym-private-names.txt"
 
 report="build/dist/report"; rm -rf build/dist; mkdir -p "$report"
 SESSION="$(mktemp -d "$RUNNER_TEMP/qsym-sign.XXXXXXXX")"
-cleanup() { local rc=$?; case "$SESSION" in "$RUNNER_TEMP"/qsym-sign.*) rm -rf -- "$SESSION";; esac; exit "$rc"; }
+cleanup() {
+  local rc=$?
+  [[ "$mode" == local ]] && { "$SIGNING" cleanup 2>&1 | "$REDACT" | tee -a "$report/signing.txt" || true; }
+  case "$SESSION" in "$RUNNER_TEMP"/qsym-sign.*) rm -rf -- "$SESSION";; esac
+  exit "$rc"
+}
 trap cleanup EXIT
 
 # Clave de API (PEM en texto, como en Galería y Horizonte), solo en el directorio temporal.
@@ -44,10 +54,31 @@ mkdir -p "$SESSION/keys"
 printf '%s\n' "$ASC_KEY_P8" >"$SESSION/keys/AuthKey_${ASC_KEY_ID}.p8"
 openssl pkey -in "$SESSION/keys/AuthKey_${ASC_KEY_ID}.p8" -check -noout >/dev/null 2>&1 \
   || { echo "::error::La clave .p8 no es válida (no se muestra su contenido)."; exit 1; }
-AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$SESSION/keys/AuthKey_${ASC_KEY_ID}.p8"
-      -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
 strict=(-disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile)
 { xcodebuild -version; xcrun swift --version; } >"$report/toolchain.txt" 2>&1
+
+if [[ "$mode" == local ]]; then
+  # Identidad en llavero temporal + perfil App Store (bloqueante; el .p12 no se escribe en el informe).
+  set +e
+  ASC_KEY_PATH="$SESSION/keys/AuthKey_${ASC_KEY_ID}.p8" "$SIGNING" install 2>&1 | "$REDACT" | tee "$report/signing.txt"
+  sign_rc=${PIPESTATUS[0]}
+  set -e
+  [[ $sign_rc -eq 0 ]] || { "$REDACT" --files "$report"; echo "::error::No se pudo preparar la firma local: no se compila."; exit 1; }
+  # shellcheck disable=SC1091
+  source "$RUNNER_TEMP/qsym-signing/signing.env"
+  [[ "$QSYM_SIGNING_SHA1" =~ ^[0-9A-F]{40}$ && "$QSYM_PROFILE_UUID" =~ ^[0-9A-Fa-f-]{36}$ ]] \
+    || { echo "::error::Datos de firma local no válidos."; exit 1; }
+  EXPORT_AUTH=()   # sin -allowProvisioningUpdates: Apple no puede firmar en la nube
+  signing_plist="  <key>signingStyle</key><string>manual</string>
+  <key>signingCertificate</key><string>$QSYM_SIGNING_SHA1</string>
+  <key>provisioningProfiles</key><dict><key>$BUNDLE_ID</key><string>$QSYM_PROFILE_UUID</string></dict>"
+  signing_desc="ad hoc archive + local Apple Distribution certificate $QSYM_CERT_ID (temporary keychain) + App Store profile $QSYM_PROFILE_UUID"
+else
+  EXPORT_AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$SESSION/keys/AuthKey_${ASC_KEY_ID}.p8"
+               -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+  signing_plist="  <key>signingStyle</key><string>automatic</string>"
+  signing_desc="ad hoc archive + Apple cloud signing (Apple Distribution, cloud-managed)"
+fi
 
 cat >"$SESSION/ExportOptions.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -56,12 +87,13 @@ cat >"$SESSION/ExportOptions.plist" <<PLIST
   <key>method</key><string>app-store-connect</string>
   <key>destination</key><string>export</string>
   <key>teamID</key><string>$APPLE_TEAM_ID</string>
-  <key>signingStyle</key><string>automatic</string>
+$signing_plist
   <key>manageAppVersionAndBuildNumber</key><false/>
   <key>testFlightInternalTestingOnly</key><true/>
   <key>uploadSymbols</key><true/>
 </dict></plist>
 PLIST
+plutil -lint "$SESSION/ExportOptions.plist" >/dev/null || { echo "::error::ExportOptions.plist no válido."; exit 1; }
 
 # build_ipa <nombre> <ajustes de firma del archivo…> → $SESSION/<nombre>/export/QSym.ipa
 build_ipa() {
@@ -72,10 +104,10 @@ build_ipa() {
     -derivedDataPath "build/DistDerivedData-$name" "${strict[@]}" \
     DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" QSYM_DIAGNOSTICS="$diag" "$@" \
     >"$report/archive-$name.log" 2>&1 || { tail -40 "$report/archive-$name.log" | "$REDACT"; echo "::error::Archivado «$name» fallido."; return 1; }
-  # Firma de los binarios EN EL ARCHIVO (antes de exportar): diagnóstico de la causa.
+  # Firma de los binarios EN EL ARCHIVO (antes de exportar): solo informe.
   "$INSPECT" "$dir/QSym.xcarchive/Products/Applications/QSym.app" report 2>&1 | "$REDACT" >"$report/archive-signatures-$name.txt"
   xcodebuild -exportArchive -archivePath "$dir/QSym.xcarchive" -exportPath "$dir/export" \
-    -exportOptionsPlist "$SESSION/ExportOptions.plist" "${AUTH[@]}" \
+    -exportOptionsPlist "$SESSION/ExportOptions.plist" ${EXPORT_AUTH[@]+"${EXPORT_AUTH[@]}"} \
     >"$report/export-$name.log" 2>&1 || { tail -40 "$report/export-$name.log" | "$REDACT"; echo "::error::Exportación «$name» fallida."; return 1; }
   # Los registros detallados de distribución de Xcode (.xcdistributionlogs) NO se publican nunca:
   # contienen el nombre del titular en formas que ningún filtro genérico garantiza (p. ej., como
@@ -95,39 +127,8 @@ validate_ipa() {
   [[ $rc -eq 0 ]] && ! grep -qE "VALIDATION FAILED|ITMS-9[0-9]{4}|code = 9[0-9]{4}|ERROR:" "$2"
 }
 
-# --- Control experimental: método de la build 2 (no bloquea) ---------------------------------
-if [[ "$experiment" == true ]]; then
-  echo "== Control: archivo sin firmar (método de la build 2)"
-  if build_ipa control CODE_SIGN_STYLE=Automatic CODE_SIGNING_ALLOWED=NO; then
-    "$INSPECT" "$SESSION/control/ipa/Payload/QSym.app" report 2>&1 | "$REDACT" | tee "$report/control-signatures.txt"
-    validate_ipa "$SESSION/control/export/QSym.ipa" "$report/control-validation.log" \
-      && echo "Control: Apple VALIDA el IPA" | tee "$report/control-result.txt" \
-      || echo "Control: Apple RECHAZA el IPA (esperado si la causa es la firma de los binarios)" | tee "$report/control-result.txt"
-  else
-    echo "Control: no se pudo generar" | tee "$report/control-result.txt"
-  fi
-  # Variante: mismo candidato (ad hoc) con Xcode 26.3, la versión con la que Nexum firma en la nube.
-  if [[ -d /Applications/Xcode_26.3.app ]]; then
-    echo "== Variante: candidato con Xcode 26.3"
-    if ( export DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer
-         { xcodebuild -version; } >"$report/toolchain-xcode263.txt" 2>&1
-         build_ipa xcode263 CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- AD_HOC_CODE_SIGNING_ALLOWED=YES \
-           CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES PROVISIONING_PROFILE_SPECIFIER= ); then
-      "$INSPECT" "$SESSION/xcode263/ipa/Payload/QSym.app" report 2>&1 | "$REDACT" | tee "$report/xcode263-signatures.txt"
-      validate_ipa "$SESSION/xcode263/export/QSym.ipa" "$report/xcode263-validation.log" \
-        && echo "Xcode 26.3: Apple VALIDA el IPA" | tee "$report/xcode263-result.txt" \
-        || echo "Xcode 26.3: Apple RECHAZA el IPA" | tee "$report/xcode263-result.txt"
-    else
-      echo "Xcode 26.3: no se pudo generar" | tee "$report/xcode263-result.txt"
-    fi
-  else
-    echo "Xcode 26.3 no está instalado en el runner: variante omitida" | tee "$report/xcode263-result.txt"
-  fi
-  ls -d /Applications/Xcode*.app 2>/dev/null | sed 's#/Applications/##' >"$report/xcode-installed.txt"
-fi
-
-# --- Candidato: archivo con firma ad hoc + firma en la nube (bloqueante) ----------------------
-echo "== Candidato: archivo con firma ad hoc + exportación con firma en la nube"
+# --- Candidato: archivo con firma ad hoc + exportación firmada (bloqueante) --------------------
+echo "== Candidato: archivo con firma ad hoc + exportación con firma $mode"
 build_ipa candidate CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- AD_HOC_CODE_SIGNING_ALLOWED=YES \
   CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES PROVISIONING_PROFILE_SPECIFIER= \
   || { "$REDACT" --files "$report"; exit 1; }
@@ -138,7 +139,7 @@ fail=0
 expect() { local got; got=$(pb "$1" "$3"); if [[ "$got" == "$2" ]]; then echo "✅ $1 = $got"; else echo "❌ $1 = $got (esperado $2)"; fail=1; fi; }
 set +e
 {
-  echo "QSym 0.1.0 — Identity Preview · variante $VARIANT · compilación $BUILD_NUMBER · commit ${GITHUB_SHA:-local}"
+  echo "QSym 0.1.0 — Identity Preview · variante $VARIANT · compilación $BUILD_NUMBER · firma $mode · commit ${GITHUB_SHA:-local}"
   expect CFBundleIdentifier "$BUNDLE_ID" "$app/Info.plist"
   expect CFBundleShortVersionString 0.1.0 "$app/Info.plist"
   expect CFBundleVersion "$BUILD_NUMBER" "$app/Info.plist"
@@ -150,7 +151,12 @@ set +e
   expect PROJECT_ID lfaz-qsym-dev "$app/GoogleService-Info.plist"
   expect BUNDLE_ID "$BUNDLE_ID" "$app/GoogleService-Info.plist"
   [[ -f "$app/Assets.car" ]] && echo "✅ Catálogo de recursos (icono V2) incluido" || { echo "❌ Falta Assets.car"; fail=1; }
-  echo "--- Firma de cada binario Mach-O, cadena de confianza, entitlements y perfil"
+  if [[ "$mode" == local ]]; then
+    prof_uuid=$(security cms -D -i "$app/embedded.mobileprovision" 2>/dev/null | plutil -extract UUID raw -o - - 2>/dev/null)
+    [[ -n "$prof_uuid" && "$(tr 'A-F' 'a-f' <<<"$prof_uuid")" == "$(tr 'A-F' 'a-f' <<<"$QSYM_PROFILE_UUID")" ]] \
+      && echo "✅ Perfil incrustado = perfil preparado ($QSYM_PROFILE_UUID)" || { echo "❌ El perfil incrustado no es el preparado"; fail=1; }
+  fi
+  echo "--- Firma de cada binario Mach-O, NFC/NFD del CN, cadena de confianza, entitlements y perfil"
   "$INSPECT" "$app" distribution "$APPLE_TEAM_ID" || fail=1
   exit $fail
 } 2>&1 | "$REDACT" | tee "$report/verification.txt"
@@ -167,7 +173,7 @@ else validated=false; fi
 cat >"$report/manifest.json" <<JSON
 {"source_sha":"${GITHUB_SHA:-local}","ref":"${GITHUB_REF:-local}","team_id":"$APPLE_TEAM_ID","bundle_id":"$BUNDLE_ID",
  "version":"0.1.0","build":"$BUILD_NUMBER","variant":"$VARIANT","ipa_sha256":"$sha","run_id":"${GITHUB_RUN_ID:-local}",
- "signing":"ad hoc archive + Apple cloud signing (Apple Distribution, cloud-managed)","apple_validation":$validated,
+ "signing_mode":"$mode","signing":"$signing_desc","apple_validation":$validated,
  "internal_only_requested":true,"uploaded":false}
 JSON
 "$REDACT" --files "$report"

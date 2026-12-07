@@ -207,6 +207,31 @@ Después, borrar la carpeta temporal `C:\Proyectos\Qsym-secretos`. No contiene s
 | Hay que retirarlos | `gh secret delete <NOMBRE> --env testflight --repo lffelinx-web/Qsym` |
 | Sospecha de filtración de la `.p8` | Revocar la clave en App Store Connect (afecta a las demás apps que la usen) y crear otra |
 
+### 4.4 Secretos 6 y 7: identidad de distribución para la firma local (informe F0 §13)
+
+| Secreto | Contenido |
+| --- | --- |
+| `APPLE_DIST_CERT_P12_BASE64` | `.p12` (certificado Apple Distribution `KU44C648PA` del equipo + su clave privada) en Base64 |
+| `APPLE_DIST_CERT_P12_PASSWORD` | contraseña aleatoria de 256 bits de ese `.p12`, generada por el script |
+
+Se obtienen del almacén de fastlane match que ya usan Galería y Horizonte (rama `certificados`,
+cifrado AES-256-GCM con SHA-256 de la `.p8`). El script solo lee ese almacén.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\github\Export-QSymDistributionCertificate.ps1 -P8Path C:\privado\AuthKey_XXXXXXXXXX.p8
+```
+
+Requisitos y pasos:
+
+1. Usa Git para Windows (incluye OpenSSL) y `gh` autenticado.
+2. El script descifra el almacén en una carpeta temporal accesible solo para tu usuario.
+3. Comprueba el certificado (distribución, equipo `DQ8GKWMTSV`, emisor WWDR, vigencia ≥ 30 días y clave correspondiente).
+4. Genera un `.p12` nuevo con una contraseña aleatoria.
+5. Carga los dos secretos por stdin en `testflight` y borra todo el material intermedio.
+
+No muestra el sujeto del certificado ni valores, y se niega a sobrescribir los secretos salvo con `-Replace`.
+Después: `QSYM_EXPECT_SECRETS=7 bash scripts/github/verify-protections.sh`.
+
 ## 5. Primera compilación firmada de F0 (sin subida)
 
 Cuando LF’AZ confirme que los cinco secretos están cargados:

@@ -1,0 +1,26 @@
+Binarios Mach-O en QSym.app: 6 · modo report
+ 1. QSym
+    firma: ad hoc · equipo: not set · cadena: — · verificación estricta: válida
+    requisito designado (DR): ninguno
+    directorio de código: CodeDirectory v=20400 size=28582 flags=0x2(adhoc) hashes=887+3 location=embedded;Hash type=sha256 size=32
+ 2. Frameworks/grpcpp.framework/grpcpp
+    firma: ad hoc · equipo: not set · cadena: — · verificación estricta: válida
+    requisito designado (DR): ninguno
+    directorio de código: CodeDirectory v=20400 size=269 flags=0x2(adhoc) hashes=2+3 location=embedded;Hash type=sha256 size=32
+ 3. Frameworks/FirebaseFirestoreInternal.framework/FirebaseFirestoreInternal
+    firma: ad hoc · equipo: not set · cadena: — · verificación estricta: válida
+    requisito designado (DR): ninguno
+    directorio de código: CodeDirectory v=20400 size=294 flags=0x2(adhoc) hashes=2+3 location=embedded;Hash type=sha256 size=32
+ 4. Frameworks/grpc.framework/grpc
+    firma: ad hoc · equipo: not set · cadena: — · verificación estricta: válida
+    requisito designado (DR): ninguno
+    directorio de código: CodeDirectory v=20400 size=267 flags=0x2(adhoc) hashes=2+3 location=embedded;Hash type=sha256 size=32
+ 5. Frameworks/openssl_grpc.framework/openssl_grpc
+    firma: ad hoc · equipo: not set · cadena: — · verificación estricta: válida
+    requisito designado (DR): ninguno
+    directorio de código: CodeDirectory v=20400 size=275 flags=0x2(adhoc) hashes=2+3 location=embedded;Hash type=sha256 size=32
+ 6. Frameworks/absl.framework/absl
+    firma: ad hoc · equipo: not set · cadena: — · verificación estricta: válida
+    requisito designado (DR): ninguno
+    directorio de código: CodeDirectory v=20400 size=267 flags=0x2(adhoc) hashes=2+3 location=embedded;Hash type=sha256 size=32
+Resultado: 6 binarios inspeccionados (solo informe, sin exigencias)

@@ -1,0 +1,93 @@
+QSym 0.1.0 — Identity Preview · variante diagnostics · compilación 2 · commit 53953127aa405df131f0bdb811fefd33d7eab6cf
+✅ CFBundleIdentifier = com.lfaz.qsym
+✅ CFBundleShortVersionString = 0.1.0
+✅ CFBundleVersion = 2
+✅ MinimumOSVersion = 26.0
+✅ QSymBackend = remote
+✅ QSymBackendOverridable = NO
+✅ QSymExpectedFirebaseProject = lfaz-qsym-dev
+✅ QSymDiagnostics = YES
+✅ PROJECT_ID = lfaz-qsym-dev
+✅ BUNDLE_ID = com.lfaz.qsym
+✅ Catálogo de recursos (icono V2) incluido
+--- Firma de cada binario Mach-O, cadena de confianza, entitlements y perfil
+Binarios Mach-O en QSym.app: 6 · modo distribution
+ 1. QSym
+    firma: certificado · equipo: DQ8GKWMTSV · cadena: Apple Distribution → Apple Worldwide Developer Relations Certification Authority → Apple Root CA · verificación estricta: NO válida
+    requisito designado (DR): anchor apple generic and identifier "com.lfaz.qsym" and certificate leaf[subject.CN] = 0x[oculto] and certificate 1[field.1.2.840.113635.100.6.2.1] /* exists */
+    directorio de código: CodeDirectory v=20400 size=28721 flags=0x0(none) hashes=887+7 location=embedded;Hash type=sha256 size=32;Signed Time=Dec 7, 2026 at 4:26:48 AM
+    motivo de la verificación estricta: /Users/runner/work/_temp/qsym-sign.tbMI53kR/candidate/ipa/Payload/QSym.app: valid on disk /Users/runner/work/_temp/qsym-sign.tbMI53kR/candidate/ipa/Payload/QSym.app: does not satisfy its designated Requirement 
+    CN certificado vs CN del DR: bytes idénticos: no · equivalentes tras normalizar: sí
+      certificado: NFC sí / NFD no · 1 car. no ASCII · 0 marcas combinantes
+      DR:          NFC no / NFD sí · 1 car. no ASCII · 1 marcas combinantes
+   ❌ el CN del requisito designado no coincide con el del certificado (nfc-cert-nfd-dr)
+   ❌ verificación estricta fallida
+    requisito de distribución de Apple: cumple
+ 2. Frameworks/grpcpp.framework/grpcpp
+    firma: certificado · equipo: DQ8GKWMTSV · cadena: Apple Distribution → Apple Worldwide Developer Relations Certification Authority → Apple Root CA · verificación estricta: NO válida
+    requisito designado (DR): anchor apple generic and identifier "org.cocoapods.grpcpp" and certificate leaf[subject.CN] = 0x[oculto] and certificate 1[field.1.2.840.113635.100.6.2.1] /* exists */
+    directorio de código: CodeDirectory v=20400 size=280 flags=0x0(none) hashes=2+3 location=embedded;Hash type=sha256 size=32;Signed Time=Dec 7, 2026 at 4:26:45 AM
+    motivo de la verificación estricta: /Users/runner/work/_temp/qsym-sign.tbMI53kR/candidate/ipa/Payload/QSym.app/Frameworks/grpcpp.framework: valid on disk /Users/runner/work/_temp/qsym-sign.tbMI53kR/candidate/ipa/Payload/QSym.app/Frameworks/grpcpp.framework: does not satisfy its designated Requirement 
+    CN certificado vs CN del DR: bytes idénticos: no · equivalentes tras normalizar: sí
+      certificado: NFC sí / NFD no · 1 car. no ASCII · 0 marcas combinantes
+      DR:          NFC no / NFD sí · 1 car. no ASCII · 1 marcas combinantes
+   ❌ el CN del requisito designado no coincide con el del certificado (nfc-cert-nfd-dr)
+   ❌ verificación estricta fallida
+    requisito de distribución de Apple: cumple
+ 3. Frameworks/FirebaseFirestoreInternal.framework/FirebaseFirestoreInternal
+    firma: certificado · equipo: DQ8GKWMTSV · cadena: Apple Distribution → Apple Worldwide Developer Relations Certification Authority → Apple Root CA · verificación estricta: NO válida
+    requisito designado (DR): anchor apple generic and identifier "com.google.firebase.FirebaseFirestoreInternal" and certificate leaf[subject.CN] = 0x[oculto] and certificate 1[field.1.2.840.113635.100.6.2.1] /* exists */
+    directorio de código: CodeDirectory v=20400 size=305 flags=0x0(none) hashes=2+3 location=embedded;Hash type=sha256 size=32;Signed Time=Dec 7, 2026 at 4:26:41 AM
+    motivo de la verificación estricta: /Users/runner/work/_temp/qsym-sign.tbMI53kR/candidate/ipa/Payload/QSym.app/Frameworks/FirebaseFirestoreInternal.framework: valid on disk /Users/runner/work/_temp/qsym-sign.tbMI53kR/candidate/ipa/Payload/QSym.app/Frameworks/FirebaseFirestoreInternal.framework: does not satisfy its designated Requirement 
+    CN certificado vs CN del DR: bytes idénticos: no · equivalentes tras normalizar: sí
+      certificado: NFC sí / NFD no · 1 car. no ASCII · 0 marcas combinantes
+      DR:          NFC no / NFD sí · 1 car. no ASCII · 1 marcas combinantes
+   ❌ el CN del requisito designado no coincide con el del certificado (nfc-cert-nfd-dr)
+   ❌ verificación estricta fallida
+    requisito de distribución de Apple: cumple
+ 4. Frameworks/grpc.framework/grpc
+    firma: certificado · equipo: DQ8GKWMTSV · cadena: Apple Distribution → Apple Worldwide Developer Relations Certification Authority → Apple Root CA · verificación estricta: NO válida
+    requisito designado (DR): anchor apple generic and identifier "org.cocoapods.grpc" and certificate leaf[subject.CN] = 0x[oculto] and certificate 1[field.1.2.840.113635.100.6.2.1] /* exists */
+    directorio de código: CodeDirectory v=20400 size=278 flags=0x0(none) hashes=2+3 location=embedded;Hash type=sha256 size=32;Signed Time=Dec 7, 2026 at 4:26:43 AM
+    motivo de la verificación estricta: /Users/runner/work/_temp/qsym-sign.tbMI53kR/candidate/ipa/Payload/QSym.app/Frameworks/grpc.framework: valid on disk /Users/runner/work/_temp/qsym-sign.tbMI53kR/candidate/ipa/Payload/QSym.app/Frameworks/grpc.framework: does not satisfy its designated Requirement 
+    CN certificado vs CN del DR: bytes idénticos: no · equivalentes tras normalizar: sí
+      certificado: NFC sí / NFD no · 1 car. no ASCII · 0 marcas combinantes
+      DR:          NFC no / NFD sí · 1 car. no ASCII · 1 marcas combinantes
+   ❌ el CN del requisito designado no coincide con el del certificado (nfc-cert-nfd-dr)
+   ❌ verificación estricta fallida
+    requisito de distribución de Apple: cumple
+ 5. Frameworks/openssl_grpc.framework/openssl_grpc
+    firma: certificado · equipo: DQ8GKWMTSV · cadena: Apple Distribution → Apple Worldwide Developer Relations Certification Authority → Apple Root CA · verificación estricta: NO válida
+    requisito designado (DR): anchor apple generic and identifier "org.cocoapods.openssl-grpc" and certificate leaf[subject.CN] = 0x[oculto] and certificate 1[field.1.2.840.113635.100.6.2.1] /* exists */
+    directorio de código: CodeDirectory v=20400 size=286 flags=0x0(none) hashes=2+3 location=embedded;Hash type=sha256 size=32;Signed Time=Dec 7, 2026 at 4:26:46 AM
+    motivo de la verificación estricta: /Users/runner/work/_temp/qsym-sign.tbMI53kR/candidate/ipa/Payload/QSym.app/Frameworks/openssl_grpc.framework: valid on disk /Users/runner/work/_temp/qsym-sign.tbMI53kR/candidate/ipa/Payload/QSym.app/Frameworks/openssl_grpc.framework: does not satisfy its designated Requirement 
+    CN certificado vs CN del DR: bytes idénticos: no · equivalentes tras normalizar: sí
+      certificado: NFC sí / NFD no · 1 car. no ASCII · 0 marcas combinantes
+      DR:          NFC no / NFD sí · 1 car. no ASCII · 1 marcas combinantes
+   ❌ el CN del requisito designado no coincide con el del certificado (nfc-cert-nfd-dr)
+   ❌ verificación estricta fallida
+    requisito de distribución de Apple: cumple
+ 6. Frameworks/absl.framework/absl
+    firma: certificado · equipo: DQ8GKWMTSV · cadena: Apple Distribution → Apple Worldwide Developer Relations Certification Authority → Apple Root CA · verificación estricta: NO válida
+    requisito designado (DR): anchor apple generic and identifier "org.cocoapods.absl" and certificate leaf[subject.CN] = 0x[oculto] and certificate 1[field.1.2.840.113635.100.6.2.1] /* exists */
+    directorio de código: CodeDirectory v=20400 size=278 flags=0x0(none) hashes=2+3 location=embedded;Hash type=sha256 size=32;Signed Time=Dec 7, 2026 at 4:26:42 AM
+    motivo de la verificación estricta: /Users/runner/work/_temp/qsym-sign.tbMI53kR/candidate/ipa/Payload/QSym.app/Frameworks/absl.framework: valid on disk /Users/runner/work/_temp/qsym-sign.tbMI53kR/candidate/ipa/Payload/QSym.app/Frameworks/absl.framework: does not satisfy its designated Requirement 
+    CN certificado vs CN del DR: bytes idénticos: no · equivalentes tras normalizar: sí
+      certificado: NFC sí / NFD no · 1 car. no ASCII · 0 marcas combinantes
+      DR:          NFC no / NFD sí · 1 car. no ASCII · 1 marcas combinantes
+   ❌ el CN del requisito designado no coincide con el del certificado (nfc-cert-nfd-dr)
+   ❌ verificación estricta fallida
+    requisito de distribución de Apple: cumple
+Normalización CN/DR: 6 de 6 binarios con CN del certificado en NFC y DR en NFD · veredictos: 6×nfc-cert-nfd-dr 
+⇒ Discrepancia NFC/NFD presente en TODOS los binarios firmados (hipótesis del foro 855975 / FB24633162).
+Correspondencia con el perfil de aprovisionamiento:
+   ✅ perfil del equipo DQ8GKWMTSV
+   ✅ perfil de App Store (sin dispositivos)
+   ✅ perfil vigente
+   ✅ application-identifier coincide con el perfil
+   ✅ team-identifier coincide
+   ✅ sin get-task-allow (app y perfil)
+   ✅ grupos de llavero permitidos por el perfil
+   ✅ todos los entitlements están en el perfil
+   ✅ el certificado de firma está incluido en el perfil
+Resultado: FALLOS en la verificación (distribution)

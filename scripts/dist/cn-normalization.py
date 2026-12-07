@@ -5,6 +5,7 @@ y FB24633162 (CN del certificado en NFC; DR escrito en NFD → «does not satisf
 Requirement» → ITMS-90035 en todos los binarios).
 
 Uso: cn-normalization.py <certificado hoja DER> <archivo con la salida de «codesign -d -r-»>
+     cn-normalization.py --register <certificado hoja DER>   (solo guarda el nombre en $QSYM_PRIVATE_NAMES)
 
 PRIVACIDAD: nunca imprime el nombre, sus bytes ni su hexadecimal, ni hashes (un hash de un
 nombre es atacable por diccionario). Solo indicadores booleanos y recuentos.
@@ -69,7 +70,29 @@ def yn(b):
     return "sí" if b else "no"
 
 
+def register_names(cert):
+    """Guarda el nombre del titular (de «Tipo: Nombre (TEAMID)»), en NFC y NFD, SOLO en el archivo
+    privado del trabajo ($QSYM_PRIVATE_NAMES); redact.sh lo elimina de todo informe."""
+    names_file = os.environ.get("QSYM_PRIVATE_NAMES")
+    m = re.match(r"^[^:]+:\s*(.+?)\s*\([A-Z0-9]{10}\)\s*$", cert or "")
+    if not (names_file and m):
+        return False
+    holder = m.group(1)
+    variants = {unicodedata.normalize(f, holder) for f in ("NFC", "NFD")}
+    old = set()
+    if os.path.exists(names_file):
+        old = set(open(names_file, encoding="utf-8").read().splitlines())
+    with open(names_file, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(sorted((old | variants) - {""})) + "\n")
+    os.chmod(names_file, 0o600)
+    return True
+
+
 def main():
+    if sys.argv[1] == "--register":
+        # Solo registra el nombre del certificado DER (firma local, antes de compilar). No imprime nada de él.
+        _, cert = leaf_cn(open(sys.argv[2], "rb").read())
+        sys.exit(0 if register_names(cert) else 1)
     der = open(sys.argv[1], "rb").read()
     dr = open(sys.argv[2], encoding="utf-8", errors="replace").read()
     cert_raw, cert = leaf_cn(der)
@@ -81,19 +104,7 @@ def main():
         uses_cn = "subject.CN" in dr
         print(f"    CN/DR: el DR no compara el CN del certificado (usa CN: {yn(uses_cn)})\nVEREDICTO=dr-sin-cn")
         return
-    # Segunda barrera de privacidad: el nombre del titular (de «Tipo: Nombre (TEAMID)») se guarda,
-    # en NFC y NFD, SOLO en un archivo privado del trabajo; redact.sh lo elimina de todo informe.
-    names_file = os.environ.get("QSYM_PRIVATE_NAMES")
-    m = re.match(r"^[^:]+:\s*(.+?)\s*\([A-Z0-9]{10}\)\s*$", cert)
-    if names_file and m:
-        holder = m.group(1)
-        variants = {unicodedata.normalize(f, holder) for f in ("NFC", "NFD")}
-        old = set()
-        if os.path.exists(names_file):
-            old = set(open(names_file, encoding="utf-8").read().splitlines())
-        with open(names_file, "w", encoding="utf-8") as fh:
-            fh.write("\n".join(sorted((old | variants) - {""})) + "\n")
-        os.chmod(names_file, 0o600)
+    register_names(cert)
     c_na, c_comb, c_nfc, c_nfd = describe(cert)
     d_na, d_comb, d_nfc, d_nfd = describe(drs)
     same_bytes = cert_raw == dr_raw

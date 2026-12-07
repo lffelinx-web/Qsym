@@ -21,10 +21,10 @@ grep -A5 '      variant:' "$wf" | grep -q 'default: diagnostics' && ok "Variante
 inj=$(awk -f scripts/ci/find-run-interpolation.awk "$wf" | grep '${{' || true)
 [[ -z "$inj" ]] && ok "Ninguna entrada se interpola en órdenes de shell" || bad "Interpolación en run: $inj"
 
-# Secretos: los cuatro de LF’AZ (Galería/Horizonte) + el plist de Firebase.
+# Secretos: los cuatro de LF’AZ (Galería/Horizonte) + el plist de Firebase + la identidad de distribución (.p12).
 secrets=$(grep -oE 'secrets\.[A-Z0-9_]+' "$wf" | sort -u | sed 's/secrets\.//' | tr '\n' ' ')
-[[ "$secrets" == "APPLE_TEAM_ID ASC_ISSUER_ID ASC_KEY_ID ASC_KEY_P8 QSYM_GOOGLE_SERVICE_INFO_BASE64 " ]] \
-  && ok "Los cuatro secretos de LF’AZ + Firebase: $secrets" || bad "Secretos inesperados: $secrets"
+[[ "$secrets" == "APPLE_DIST_CERT_P12_BASE64 APPLE_DIST_CERT_P12_PASSWORD APPLE_TEAM_ID ASC_ISSUER_ID ASC_KEY_ID ASC_KEY_P8 QSYM_GOOGLE_SERVICE_INFO_BASE64 " ]] \
+  && ok "Siete secretos (cuatro de LF’AZ + Firebase + .p12 y su contraseña): $secrets" || bad "Secretos inesperados: $secrets"
 
 # Subida: doble condición (variable + frase de autorización) y nunca por defecto.
 grep -q "if: inputs.authorization == 'UPLOAD_INTERNAL_TESTFLIGHT' && vars.APPLE_UPLOAD_ENABLED == 'true'" "$wf" \
@@ -62,6 +62,61 @@ grep -qF '"$INSPECT" "$app" distribution "$APPLE_TEAM_ID"' scripts/dist/archive.
 grep -q 'altool --validate-app' scripts/dist/archive.sh && ok "archive.sh valida siempre el IPA con Apple antes de una posible subida" || bad "Falta la validación de Apple"
 grep -q 'apple_validation":true' scripts/dist/upload.sh && ok "upload.sh solo sube un IPA validado por Apple con la misma huella" || bad "upload.sh no exige la validación de Apple"
 grep -q 'CODE_SIGN_IDENTITY=- AD_HOC_CODE_SIGNING_ALLOWED=YES' scripts/dist/archive.sh && ok "El candidato se archiva con firma ad hoc" || bad "El candidato no se archiva con firma ad hoc"
+
+# Firma local (informe F0 §12): llavero temporal, perfil App Store, sin firma en la nube y limpieza siempre.
+grep -A5 '      signing_mode:' "$wf" | grep -q 'default: local' && ok "Firma local por defecto (signing_mode=local)" || bad "La firma por defecto no es local"
+grep -q 'EXPORT_AUTH=()   # sin -allowProvisioningUpdates' scripts/dist/archive.sh && grep -q 'signingStyle</key><string>manual' scripts/dist/archive.sh \
+  && ok "Exportación local manual, sin -allowProvisioningUpdates (Apple no firma en la nube)" || bad "La exportación local podría usar la firma en la nube"
+grep -q '"\$SIGNING" cleanup' scripts/dist/archive.sh && grep -q 'scripts/dist/signing.sh cleanup || fallo=1' "$wf" \
+  && ok "El llavero temporal y el material de firma se eliminan siempre (archive.sh y paso always())" || bad "Falta la limpieza del material de firma"
+grep -nE 'echo[^#]*\$(subj|text|ids)' scripts/dist/signing.sh >/dev/null && bad "signing.sh imprime el sujeto del certificado" \
+  || ok "signing.sh nunca imprime el sujeto del certificado ni las identidades del llavero"
+grep -qE 'displayName|cert\["attributes"\]\.get\("name"' scripts/dist/asc-profile.py && bad "asc-profile.py podría imprimir el nombre del certificado" \
+  || ok "asc-profile.py no lee el nombre del certificado de App Store Connect"
+grep -qE '"(DELETE|PATCH)"' scripts/dist/asc-profile.py && bad "asc-profile.py modifica o borra recursos de Apple" \
+  || ok "asc-profile.py solo consulta y, si falta, crea el perfil (nunca modifica ni borra)"
+if python3 - <<'PY'
+import importlib.util as u
+s = u.spec_from_file_location("asc", "scripts/dist/asc-profile.py"); m = u.module_from_spec(s); s.loader.exec_module(m)
+r = bytes([0x00, 0x80] + [1] * 31); s_ = bytes([2] * 31)
+der = bytes([0x30, 4 + len(r) + len(s_), 0x02, len(r)]) + r + bytes([0x02, len(s_)]) + s_
+raw = m.der_to_raw(der)
+assert len(raw) == 64 and raw[:32] == r[1:] and raw[32:] == b"\x00" + s_, raw.hex()
+PY
+then ok "asc-profile.py convierte la firma ECDSA DER a ES256 (r||s de 32 bytes)"; else bad "Conversión DER→ES256 incorrecta"; fi
+sx=$(mktemp -d)
+RUNNER_TEMP="$sx" scripts/dist/signing.sh cleanup >/dev/null && ok "signing.sh cleanup es idempotente sin material de firma" || bad "signing.sh cleanup falla sin estado"
+: >"$sx/k.p8"
+for p12 in '' '@@no-base64@@'; do
+  RUNNER_TEMP="$sx" APPLE_TEAM_ID=DQ8GKWMTSV ASC_KEY_ID=ABCDEFGHIJ ASC_ISSUER_ID=00000000-0000-0000-0000-000000000000 ASC_KEY_PATH="$sx/k.p8" \
+    APPLE_DIST_CERT_P12_BASE64="$p12" APPLE_DIST_CERT_P12_PASSWORD=x scripts/dist/signing.sh install >/dev/null 2>&1 \
+    && bad "signing.sh acepta un .p12 vacío o no Base64" || true
+done
+[[ ! -e "$sx/qsym-signing" ]] && ok "signing.sh rechaza un .p12 ausente o no Base64 antes de tocar el llavero" || bad "signing.sh creó estado con entradas no válidas"
+RUNNER_TEMP="$sx" APPLE_TEAM_ID=OTRO000000 scripts/dist/signing.sh install >/dev/null 2>&1 && bad "signing.sh acepta otro equipo" || ok "signing.sh solo admite el equipo DQ8GKWMTSV"
+# .p12 FICTICIO (emisor y extensión imitados, nombre con tildes): comprobaciones locales y privacidad.
+o3s=""; for c in /opt/homebrew/opt/openssl@3/bin/openssl /usr/local/opt/openssl@3/bin/openssl; do [[ -x "$c" ]] && o3s="$c" && break; done
+if [[ -n "$o3s" ]]; then
+  fx="$sx/fx"; mkdir -p "$fx"
+  "$o3s" req -x509 -newkey rsa:2048 -nodes -keyout "$fx/ca.key" -out "$fx/ca.pem" -days 2 \
+    -subj "/CN=Apple Worldwide Developer Relations Certification Authority/OU=G3/O=Apple Inc./C=US" 2>/dev/null
+  "$o3s" req -new -newkey rsa:2048 -nodes -keyout "$fx/leaf.key" -out "$fx/leaf.csr" -utf8 \
+    -subj "/UID=ABCDEFGHIJ/CN=Apple Distribution: Zoë Ñúñez Ficticio (ABCDEFGHIJ)/OU=ABCDEFGHIJ/O=Zoë Ñúñez Ficticio/C=MX" 2>/dev/null
+  printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=codeSigning\n1.2.840.113635.100.6.1.7=critical,DER:0500\n' >"$fx/ext.cnf"
+  "$o3s" x509 -req -in "$fx/leaf.csr" -CA "$fx/ca.pem" -CAkey "$fx/ca.key" -CAcreateserial -days 30 -extfile "$fx/ext.cnf" -out "$fx/leaf.pem" 2>/dev/null
+  P12PW=ficticia "$o3s" pkcs12 -export -inkey "$fx/leaf.key" -in "$fx/leaf.pem" -name QSym -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES \
+    -macalg sha1 -passout env:P12PW -out "$fx/id.p12"
+  sp() { APPLE_DIST_CERT_P12_PASSWORD="$1" APPLE_TEAM_ID="$2" QSYM_PRIVATE_NAMES="$fx/names" scripts/dist/signing.sh inspect-p12 "$fx/id.p12" "$fx/o-$2-$1" 2>&1; }
+  o1=$(sp ficticia ABCDEFGHIJ) && ok "signing.sh acepta un .p12 de distribución coherente (equipo, emisor, extensión, vigencia, clave)" || { bad "signing.sh rechaza un .p12 coherente"; echo "$o1"; }
+  o2=$(sp ficticia DQ8GKWMTSV) && bad "signing.sh acepta un certificado de otro equipo" || ok "signing.sh rechaza un certificado de otro equipo"
+  o3o=$(sp otra ABCDEFGHIJ) && bad "signing.sh acepta una contraseña errónea" || ok "signing.sh rechaza una contraseña errónea"
+  grep -qE 'Zo|ez Fic|Ficticio' <<<"$o1$o2$o3o" && bad "signing.sh publica el nombre del titular" || ok "signing.sh no publica el nombre del titular"
+  grep -q 'Ficticio' "$fx/names" 2>/dev/null && ok "signing.sh registra el nombre (NFC/NFD) solo en el archivo privado para redact.sh" \
+    || bad "signing.sh no registra el nombre privado"
+else
+  echo "⚠️ Sin OpenSSL 3: no se prueba signing.sh con un .p12 ficticio"
+fi
+rm -rf -- "$sx"
 grep -q 'destination</key><string>upload' scripts/dist/archive.sh && bad "archive.sh podría subir" || true
 
 # Nombre de la persona titular del certificado: oculto en informes y registros públicos.

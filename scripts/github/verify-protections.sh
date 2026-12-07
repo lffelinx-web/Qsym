@@ -3,7 +3,7 @@
 # Solo lectura (usa «gh api --jq»; no necesita jq). Con --dispatch, además lanza distribute.yml
 # desde una rama para comprobar que se omite (comprobación 5). Las comprobaciones 6 y 7 son manuales.
 # Uso: bash scripts/github/verify-protections.sh [--dispatch]
-#      QSYM_EXPECT_SECRETS=5 bash scripts/github/verify-protections.sh   (después de cargar los secretos)
+#      QSYM_EXPECT_SECRETS=7 bash scripts/github/verify-protections.sh   (con los siete secretos de la firma local)
 set -uo pipefail
 R=lffelinx-web/Qsym
 pass=0; fail=0
@@ -25,6 +25,11 @@ if gh api "repos/$R/environments/testflight" >/dev/null 2>&1; then
   nsec=$(q "repos/$R/environments/testflight/secrets" '.total_count')
   expect="${QSYM_EXPECT_SECRETS:-0}"
   [[ "$nsec" == "$expect" ]] && ok "3. Secretos en testflight: $nsec (esperado $expect)" || bad "3. Secretos en testflight: «$nsec» (esperado $expect)"
+  if [[ "$expect" == 7 ]]; then   # solo nombres; el contenido de un secreto no se puede leer
+    names=$(q "repos/$R/environments/testflight/secrets" '[.secrets[].name] | sort | join(" ")')
+    [[ "$names" == "APPLE_DIST_CERT_P12_BASE64 APPLE_DIST_CERT_P12_PASSWORD APPLE_TEAM_ID ASC_ISSUER_ID ASC_KEY_ID ASC_KEY_P8 QSYM_GOOGLE_SERVICE_INFO_BASE64" ]] \
+      && ok "3a. Nombres de los siete secretos (incluido el .p12 de distribución)" || bad "3a. Nombres de secretos inesperados: «$names»"
+  fi
   vars=$(q "repos/$R/environments/testflight/variables" '[.variables[] | .name + "=" + .value] | sort | join(" ")')
   [[ "$vars" == "APPLE_SIGNING_ENABLED=true APPLE_UPLOAD_ENABLED=false" ]] \
     && ok "3b. Variables: $vars" || bad "3b. Variables: «$vars»"

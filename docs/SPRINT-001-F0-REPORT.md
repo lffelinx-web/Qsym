@@ -265,3 +265,44 @@ Las dos son sin subida y con `APPLE_UPLOAD_ENABLED=false`. Las comparaciones se 
 **Recomendación técnica:** la opción 1 para desbloquear QSym, combinable con la 2 y la 3 a medio plazo. La firma en la nube seguirá fallando mientras el nombre lleve ese carácter. La verificación local detecta ahora ese fallo antes de cualquier envío.
 
 **CI de la corrección de privacidad:** [47749808882](https://github.com/lffelinx-web/Qsym/actions/runs/47749808882) sobre `0c1f242`, en verde en el segundo intento. El primero falló por «Timed out while evaluating UI query» en `test01`, un fallo intermitente del simulador sin relación con el cambio, que solo toca scripts de distribución.
+
+## 13. Firma local aprobada (opción 1): implementación para `identity-preview/v5`
+
+LF’AZ aprobó la opción 1 con estas condiciones:
+- reutilizar un certificado vigente del mismo equipo cuya clave privada esté legítimamente disponible;
+- no generar ni revocar certificados;
+- no tocar otras apps ni el nombre de la cuenta;
+- usar solo secretos del entorno `testflight`;
+- borrar el llavero y el material de firma al terminar.
+
+### 13.1 Certificado elegido
+
+- **Certificado:** Galería y Horizonte (solo lectura) firman con el mismo certificado Apple Distribution, ID `KU44C648PA`.
+- **Almacén:** fastlane match, rama `certificados` de sus repositorios. Formato v2, AES-256-GCM, con contraseña igual a SHA-256 de la `.p8` de App Store Connect.
+- **Clave privada:** la tiene LF’AZ, titular de ese almacén. No hace falta un certificado nuevo, así que el cupo del equipo queda intacto.
+- **Comprobación de equipo, doble y bloqueante en cada ejecución:**
+  1. Localmente: OU del certificado = `DQ8GKWMTSV`.
+  2. En App Store Connect: el certificado tiene que figurar, con el mismo DER, entre los de distribución vigentes del equipo de la clave de API. Esto descarta un certificado revocado o de otro equipo.
+- **Observación de seguridad, sin acción** (no se modifican otras apps): ese almacén cifrado está en repositorios públicos. Su seguridad depende por completo de que la `.p8` siga siendo secreta.
+
+### 13.2 Funcionamiento (`scripts/dist/signing.sh`, `asc-profile.py`)
+
+1. **Validación del `.p12`:** se decodifica el secreto y se verifica que contiene exactamente un certificado y una clave. El certificado tiene que ser de distribución, del equipo `DQ8GKWMTSV`, emitido por WWDR, con la extensión de Apple, vigente y con una clave privada que le corresponda. Nunca se imprime el sujeto.
+2. **Registro del nombre:** el nombre del titular se guarda en el archivo privado de `redact.sh` antes de compilar.
+3. **Comprobación en App Store Connect:** API con la clave del equipo, solo lectura salvo la creación del perfil. Se confirma el certificado y que `com.lfaz.qsym` ya existe. Se reutiliza un perfil `IOS_APP_STORE` activo que incluya el certificado o, si no hay ninguno, se crea «QSym App Store CI KU44C648PA AAAAMMDD». Nunca se borra ni se modifica nada.
+4. **Comprobación del perfil:** UUID, equipo, `application-identifier`, sin dispositivos, sin `get-task-allow`, vigente y con el certificado incluido.
+5. **Llavero temporal:** se crea con contraseña aleatoria, se importa el `.p12` (el archivo se borra en el acto) y se autoriza `codesign`. Se valida la cadena de confianza y se exige exactamente una identidad.
+6. **Exportación:** manual (`signingStyle=manual`, certificado por SHA-1, perfil por UUID) y **sin `-allowProvisioningUpdates`**, de modo que Apple no puede volver a firmar en la nube.
+7. **Verificaciones sin cambios:** perfil incrustado = perfil preparado, inspección de cada binario (que ahora exige que el CN del DR coincida byte a byte con el del certificado) y validación de Apple con `altool --validate-app`. Sin subida.
+8. **Limpieza:** se ejecuta siempre, en `archive.sh` y en el paso `always()`. Elimina el llavero, restaura la lista de llaveros, borra los perfiles instalados y el estado, y comprueba que no queda nada.
+
+`signing_mode=cloud` se conserva solo para comprobar si Apple corrige el defecto; la verificación por binario lo bloquea mientras persista. Se retira el experimento de control de v4.
+
+### 13.3 Pruebas sin secretos (CI pública)
+
+- **macOS (`check-distribution.sh`):** siete secretos exactos; firma local por defecto; exportación sin firma en la nube; limpieza siempre; conversión de firma ECDSA a ES256; rechazo de entradas no válidas antes de tocar el llavero; `.p12` ficticio con tildes (acepta uno coherente; rechaza otro equipo y una contraseña errónea; no publica el nombre).
+- **Windows (`windows-signing-tools`):** Ruby cifra un almacén match v2 ficticio con el algoritmo literal de fastlane. Windows PowerShell 5.1 lo descifra con `Export-QSymDistributionCertificate.ps1`: clave PEM y PKCS#12; rechaza otra `.p8` y otro equipo; no publica el nombre y borra el material intermedio.
+
+### 13.4 Privacidad
+
+Inventario definitivo, evidencia sanitizada y borrado propuesto: [PRIVACY-INCIDENT-001](PRIVACY-INCIDENT-001.md).

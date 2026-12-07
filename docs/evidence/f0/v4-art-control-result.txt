@@ -1,0 +1,1 @@
+Control: Apple RECHAZA el IPA (esperado si la causa es la firma de los binarios)

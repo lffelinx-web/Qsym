@@ -24,6 +24,20 @@ defaults:
     shell: bash
 
 jobs:
+  windows-signing-tools:
+    name: Herramienta de Windows del certificado de distribución (sin secretos)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Descifrado de match v2 y .p12 con un almacén FICTICIO (Windows PowerShell 5.1)
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ci/check-windows-signing-tools.ps1; exit $LASTEXITCODE
+
   ios:
     name: Build & Test (iOS Simulator)
     runs-on: macos-26
