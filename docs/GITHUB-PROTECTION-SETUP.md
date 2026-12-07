@@ -1,6 +1,6 @@
 # Instrucciones para LF’AZ: protecciones de GitHub y secretos
 
-> **Estado: PREPARADO, NO APLICADO.** Code no ha modificado entornos, rulesets, protecciones ni secretos. Cada paso lo ejecuta LF’AZ con la cuenta propietaria `lffelinx-web`. Los secretos se cargan **solo** después de superar el §3.
+> **Estado: PROTECCIONES APLICADAS Y VERIFICADAS (7 de diciembre de 2026).** LF’AZ configuró a mano el entorno, los tres rulesets y la protección de `main`. Code verificó la configuración por la API, fusionó el PR #3 con autorización y completó las siete comprobaciones sin secretos (§3.1). **Secretos: pendientes de carga por LF’AZ (§4).**
 
 Requisitos en la estación Windows:
 
@@ -8,7 +8,7 @@ Requisitos en la estación Windows:
 - **GitHub CLI** (`gh`) autenticado como `lffelinx-web`: `gh auth status`.
 - **PowerShell:** Windows PowerShell 5.1 o PowerShell 7.
 
-## 0. Estado de partida (6 de diciembre de 2026)
+## 0. Estado de partida (6 de diciembre de 2026, antes de aplicar las protecciones)
 
 `bash scripts/github/verify-protections.sh` devuelve hoy **0 correctas, 5 fallidas**:
 
@@ -106,35 +106,128 @@ El script de la comprobación 1–5 debe terminar con **0 fallidas**. Code puede
 
 **Límite de la verificación:** la creación de etiquetas por una cuenta **sin** permisos de administración no se puede probar desde la cuenta propietaria, que tiene bypass. Se verifica por la configuración (comprobación 4).
 
-## 4. Secretos (solo con las siete comprobaciones en verde)
+### 3.1 Resultado: las siete comprobaciones superadas (7 de diciembre de 2026)
 
-Se cargan los **cuatro secretos habituales de LF’AZ** (mismos nombres y formato que en Galería y Horizonte), más el plist de Firebase. `-TeamId` vale `DQ8GKWMTSV` por defecto. Los valores viajan por stdin: nunca aparecen en pantalla, en el historial ni en la línea de órdenes.
+**Configuración aplicada por LF’AZ:**
+
+- entorno `testflight` con revisor obligatorio y *bypass* desactivado;
+- solo la etiqueta `identity-preview/v*`;
+- `APPLE_SIGNING_ENABLED=true` y `APPLE_UPLOAD_ENABLED=false`;
+- tres rulesets activos.
+
+**Actuación de Code:**
+
+- **PR #3:** fusionado (`999d259`), con autorización y CI en verde. Un único archivo, idéntico al de la rama del sprint.
+- **Etiqueta `identity-preview/v1`:** creada sobre `7fa68addc99d6bf388b7f533ff31f3e542294195`, con la CI [47717677239](https://github.com/lffelinx-web/Qsym/actions/runs/47717677239) en verde. Objeto de etiqueta `604ecd9d`.
+
+| # | Comprobación | Evidencia | Resultado |
+| --- | --- | --- | --- |
+| 1 | Entorno protegido | API: `required_reviewers` = `lffelinx-web`, `can_admins_bypass=false`, `custom_branch_policies=true` | ✅ |
+| 2 | Solo etiquetas autorizadas | API: única política `tag:identity-preview/v*` | ✅ |
+| 3 | Sin secretos; variables correctas | API: 0 secretos; `APPLE_SIGNING_ENABLED=true`, `APPLE_UPLOAD_ENABLED=false` | ✅ |
+| 4 | Rulesets activos | API, los tres activos y sin exclusiones:<br>• inmutables: update, deletion y non_fast_forward, sin *bypass*<br>• creación: solo el rol Admin<br>• `main`: PR con 0 aprobaciones, hilos resueltos, aprobaciones obsoletas descartadas y check `Build & Test (iOS Simulator)` estricto, emitido por GitHub Actions (`integration_id` 15368) | ✅ |
+| 5 | Una rama no puede distribuir | [Ejecución 47717645101](https://github.com/lffelinx-web/Qsym/actions/runs/47717645101) desde `sprint/001-b-identity`: trabajo **skipped**, sin aprobación pendiente | ✅ |
+| 6 | Etiqueta autorizada: aprobación obligatoria y sin secretos | [Ejecución 47719948093](https://github.com/lffelinx-web/Qsym/actions/runs/47719948093) desde `identity-preview/v1`:<br>• quedó en espera de `lffelinx-web` y LF’AZ la aprobó;<br>• pasaron la verificación de referencia (etiqueta y CI en verde), la toolchain, los guardrails y las dependencias;<br>• **falló en «Configuración de Firebase» con «Falta QSYM_GOOGLE_SERVICE_INFO_BASE64»**;<br>• archivado, firma y subida **omitidos**; la limpieza y el informe se ejecutaron. Verificado también por LF’AZ en los registros | ✅ |
+| 7 | Etiquetas inmutables | `git push --delete` → «GH013 … Cannot delete this tag». `git push -f` a otro commit → «Cannot force-push to this tag / Cannot update this protected ref». La etiqueta sigue en `7fa68ad` | ✅ |
+
+`bash scripts/github/verify-protections.sh --dispatch` termina con **14 correctas, 0 fallidas** (comprobaciones 1–5).
+
+**Defectos del script de verificación corregidos durante el cierre** (commits `966e7c9` y `7fa68ad`):
+
+- No comprobaba la identidad del revisor, los parámetros del PR de `main`, el check exigido ni las exclusiones.
+- En la comprobación 5 leía los trabajos antes de que GitHub los publicara, y daba un falso «❌» con el trabajo en realidad omitido.
+
+**Límite:** la creación de etiquetas por una cuenta sin permisos de administración no se ha podido ejercitar (no hay otras cuentas). Está verificada por la configuración (comprobación 4).
+
+## 4. Carga de los cinco secretos (las siete comprobaciones ya están en verde)
+
+Son los **cuatro secretos habituales de LF’AZ**, con los mismos nombres y formato que en Galería y Horizonte, más el de Firebase.
+
+| Secreto | Valor | Dónde está |
+| --- | --- | --- |
+| `ASC_KEY_ID` | ID de la clave de API (10 caracteres) | App Store Connect → *Users and Access → Integrations → App Store Connect API* |
+| `ASC_ISSUER_ID` | Issuer ID (UUID) | Misma página, arriba |
+| `ASC_KEY_P8` | Contenido de `AuthKey_<ID>.p8` en texto | El `.p8` que LF’AZ conserva (el mismo que usa en sus otras apps) |
+| `APPLE_TEAM_ID` | `DQ8GKWMTSV` | Fijo: el script lo usa por defecto |
+| `QSYM_GOOGLE_SERVICE_INFO_BASE64` | `GoogleService-Info.plist` de `lfaz-qsym-dev`, en Base64 | Consola de Firebase → proyecto `lfaz-qsym-dev` → app iOS `com.lfaz.qsym` |
+
+**La clave de API** debe tener un rol que permita la firma en la nube: el mismo que usa Nexum con éxito, normalmente *Admin*. Con un rol menor, la compilación fallará en «Archivar, firmar en la nube…», sin exponer nada.
+
+### 4.1 Ejecución (PowerShell, en la estación de LF’AZ)
+
+El script se ejecuta desde la **etiqueta inmutable** `identity-preview/v1`: es exactamente la versión revisada y no puede haberse modificado.
 
 ```powershell
+# 1. Copia del repositorio en la versión etiquetada (solo lectura del código).
+gh repo clone lffelinx-web/Qsym C:\Proyectos\Qsym-secretos -- --branch identity-preview/v1 --depth 1
+cd C:\Proyectos\Qsym-secretos
+
+# 2. Carga de los cinco secretos (los valores van por stdin; nada aparece en pantalla).
 powershell -ExecutionPolicy Bypass -File scripts\github\Set-QSymSecrets.ps1 `
-  -P8Path C:\privado\AuthKey_XXXXXXXXXX.p8 `
+  -P8Path "C:\ruta\privada\AuthKey_XXXXXXXXXX.p8" `
   -KeyId XXXXXXXXXX `
   -IssuerId xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx `
-  -GoogleServiceInfoPath C:\privado\GoogleService-Info.plist
+  -GoogleServiceInfoPath "C:\ruta\privada\GoogleService-Info.plist"
 ```
 
-El script se niega a cargar nada en estos casos:
+- `-KeyId` es el ID de 10 caracteres (también forma parte del nombre del archivo `.p8`).
+- `-IssuerId` es el UUID.
+- Las rutas deben estar **fuera** de cualquier repositorio.
 
-- el entorno no existe;
-- el entorno no exige revisores o no está restringido a etiquetas;
+El script **se niega a cargar nada** en estos casos:
+
+- el entorno no existe, no exige revisores o no está restringido a etiquetas;
+- el `.p8` no es una clave PEM (`-----BEGIN PRIVATE KEY-----`) o tiene un tamaño anómalo;
 - el plist no es de `lfaz-qsym-dev` y `com.lfaz.qsym`;
-- la `.p8` tiene un tamaño anómalo.
+- `KeyId` o `IssuerId` tienen un formato no válido.
 
-Después:
+Al terminar escribe: «Cinco secretos (los cuatro habituales + Firebase) cargados…».
+
+### 4.2 Comprobación (solo nombres; los valores no se pueden volver a leer)
 
 ```powershell
 gh secret list --env testflight --repo lffelinx-web/Qsym
-$env:QSYM_EXPECT_SECRETS = "5"; bash scripts/github/verify-protections.sh; Remove-Item Env:QSYM_EXPECT_SECRETS
+gh variable list --env testflight --repo lffelinx-web/Qsym
 ```
 
-Deben aparecer exactamente `APPLE_TEAM_ID`, `ASC_ISSUER_ID`, `ASC_KEY_ID`, `ASC_KEY_P8` y `QSYM_GOOGLE_SERVICE_INFO_BASE64`: los cuatro habituales de Galería y Horizonte, más Firebase.
+Esperado:
 
-## 5. Reversión
+- **Secretos:** exactamente `APPLE_TEAM_ID`, `ASC_ISSUER_ID`, `ASC_KEY_ID`, `ASC_KEY_P8` y `QSYM_GOOGLE_SERVICE_INFO_BASE64`.
+- **Variables:** `APPLE_SIGNING_ENABLED=true` y `APPLE_UPLOAD_ENABLED=false`, que **no se toca**.
+
+Con Git Bash también se puede ejecutar `QSYM_EXPECT_SECRETS=5 bash scripts/github/verify-protections.sh`.
+
+Después, borrar la carpeta temporal `C:\Proyectos\Qsym-secretos`. No contiene secretos, solo código público.
+
+### 4.3 Si algo sale mal
+
+| Situación | Qué hacer |
+| --- | --- |
+| Un secreto con un valor erróneo | Volver a ejecutar el script, que sobrescribe los cinco |
+| Hay que retirarlos | `gh secret delete <NOMBRE> --env testflight --repo lffelinx-web/Qsym` |
+| Sospecha de filtración de la `.p8` | Revocar la clave en App Store Connect (afecta a las demás apps que la usen) y crear otra |
+
+## 5. Primera compilación firmada de F0 (sin subida)
+
+Cuando LF’AZ confirme que los cinco secretos están cargados:
+
+```powershell
+gh workflow run distribute.yml --repo lffelinx-web/Qsym --ref identity-preview/v1 -f variant=diagnostics -f build_number=1
+```
+
+- Sin el parámetro `authorization`, y con `APPLE_UPLOAD_ENABLED=false`, la subida es **imposible**. Se cumplen dos condiciones independientes.
+- La ejecución queda en espera de `lffelinx-web`. Al aprobarla, el workflow:
+  1. verifica la referencia;
+  2. instala el plist;
+  3. **archiva sin firmar y exporta con la firma en la nube**;
+  4. verifica el IPA firmado: equipo, `com.lfaz.qsym`, `0.1.0 (1)`, `QSymDiagnostics=YES`, `lfaz-qsym-dev`, Apple Distribution, perfil App Store y sin `get-task-allow`;
+  5. publica solo el informe `qsym-identity-preview-report-<id>`.
+- El paso «Subir a TestFlight» aparecerá **omitido**, y «Subida a TestFlight omitida» se ejecutará.
+- **El IPA no se publica:** se borra al terminar.
+
+Code revisará el informe (`verification.txt`, `manifest.json`, `export.log`) y entregará el SHA-256 del IPA firmado.
+
+## 6. Reversión
 
 | Elemento | Cómo deshacerlo |
 | --- | --- |
