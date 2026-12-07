@@ -336,4 +336,4 @@ incorrecta):
 4. `47901172268`: la relación de certificados de un perfil gestionado devolvía 404 → reutilización
    decidida por el contenido del perfil en `daf2413` (`identity-preview/v7`).
 
-Siguiente paso (requiere autorización explícita de LF’AZ): subir **exactamente** este IPA a TestFlight.
+Siguiente paso (requiere autorización explícita de LF’AZ): una ejecución con subida, que valida y sube **el mismo IPA** dentro del mismo trabajo (este IPA se eliminó del runner al terminar, como exige la limpieza).
