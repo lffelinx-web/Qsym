@@ -3,6 +3,13 @@
 > **Estado: PREPARADO, NO EJECUTADO.** Requisitos:
 > - las reglas publicadas por LF’AZ desde la consola, con huella `e5bd7ff5…c35d`, y las pruebas de humo superadas ([DEPLOYMENT-RULES-PLAN.md](DEPLOYMENT-RULES-PLAN.md));
 > - una compilación interna instalada por TestFlight ([INTERNAL-DISTRIBUTION-PLAN.md](INTERNAL-DISTRIBUTION-PLAN.md)).
+>   Para F1 es **0.1.0 (4), variante `identity`**, que sustituye a la 0.1.0 (3) de diagnóstico en
+>   los dos iPhone ([PLAN-001-F1-IDENTITY-PREVIEW.md](PLAN-001-F1-IDENTITY-PREVIEW.md)).
+>
+> La sesión anónima de F0 (huellas `d86b·fcea` y `d007·3134`) sigue en el llavero de cada iPhone.
+> Al instalar la build 4 la sesión se restaura y, como aún no tiene identidad, la prueba 1 muestra la
+> pantalla de creación. La variante `identity` no muestra la huella; la continuidad de la sesión se
+> comprueba con las pruebas 6, 7 y 13.
 >
 > Nada de esto puede verificarse en la CI.
 

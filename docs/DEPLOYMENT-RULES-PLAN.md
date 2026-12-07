@@ -1,6 +1,14 @@
 # Plan de despliegue de reglas de Firestore (lfaz-qsym-dev)
 
 > **Estado: PREPARADO, NO EJECUTADO.** No se modifica el proyecto remoto sin la aprobación explícita de LF’AZ. Hoy `lfaz-qsym-dev` tiene **denegación total**.
+>
+> **Actualización del 2026-12-07 (cierre de F0), para la autorización de F1:**
+> - **Commit de referencia:** `identity-preview/v7` (`daf2413`). `firebase/firestore.rules` sigue siendo `e5bd7ff5…c35d`, idéntico en `HEAD`.
+> - **CI:** verde. Ensayo en el emulador: identidad 16/16 y reversión 11/11 (CI de `1c60969`).
+> - **Sin red, en la estación Windows:** `smoke-test.sh --self-test` 13/13 y `test-smoke-guards.sh` 16/16.
+> - **Comprobado en los dos iPhone:** la app detecta la denegación total actual («Servidor accesible · denegado por reglas»).
+> - **Plist para las pruebas de humo:** `GoogleService-Info.plist` de `lfaz-qsym-dev`, solo en local, fuera del repositorio.
+> - **Secuencia completa y criterios de parada:** [PLAN-001-F1-IDENTITY-PREVIEW.md](PLAN-001-F1-IDENTITY-PREVIEW.md).
 
 ## 0. Destino autorizado (único)
 

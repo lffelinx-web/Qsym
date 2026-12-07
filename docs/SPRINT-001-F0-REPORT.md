@@ -357,3 +357,31 @@ Autorizada por LF’AZ (`UPLOAD_INTERNAL_TESTFLIGHT`, aprobación manual del ent
 
 Pendiente de comprobar en App Store Connect: procesamiento de la build y su disponibilidad para el
 grupo de pruebas **interno**. No se ha configurado ningún grupo externo.
+
+## 16. Cierre de F0: SATISFACTORIO (7 de diciembre de 2026)
+
+LF’AZ confirma que QSym 0.1.0 (3), instalada por TestFlight, supera las **seis pruebas físicas** en el
+iPhone 15 Pro y el iPhone 11: persistencia de la sesión, reinicio, cierre y reapertura, detección de
+desconexión, recuperación de la conectividad y transición entre redes. Huellas de sesión de
+referencia: `d86b·fcea` (15 Pro) y `d007·3134` (11). Detalle en [PHYSICAL-RESULTS-F0.md](PHYSICAL-RESULTS-F0.md).
+
+| Objetivo de F0 | Estado |
+|---|---|
+| Firma de distribución aceptada por Apple | ✅ firma local con `KU44C648PA` (causa del ITMS-90035 resuelta: CN y requisito designado en NFC) |
+| Validación y subida del mismo IPA en un único trabajo | ✅ ejecución 47918295361 |
+| Instalación interna por TestFlight en los dos iPhone | ✅ |
+| Sesión anónima persistente y conectividad en dispositivos reales | ✅ seis pruebas |
+| Firestore intacto | ✅ denegación total; la app la detecta («denegado por reglas») |
+| Privacidad de los informes públicos | ✅ incidencia 001 cerrada; sanitización con el nombre real en el entorno protegido |
+
+**Estado al cerrar:**
+- `APPLE_UPLOAD_ENABLED=false` (comprobado tras el cierre);
+- `APPLE_SIGNING_ENABLED=true`;
+- siete secretos en `testflight`;
+- PR #2 en borrador;
+- reglas remotas sin publicar.
+
+El procedimiento de firma local y distribución queda fijado como **procedimiento de referencia** en
+[INTERNAL-DISTRIBUTION-PLAN.md](INTERNAL-DISTRIBUTION-PLAN.md) §0.
+
+Siguiente fase, pendiente de autorización: [PLAN-001-F1-IDENTITY-PREVIEW.md](PLAN-001-F1-IDENTITY-PREVIEW.md).

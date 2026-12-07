@@ -1,6 +1,39 @@
 # Distribución interna: QSym 0.1.0 — Identity Preview
 
-> **Estado: PREPARADO, NO EJECUTADO.** No se ha firmado ni subido ninguna compilación ni cargado ningún secreto. La subida a TestFlight requiere una autorización específica.
+> **Estado: EN USO.** La build 0.1.0 (3) `diagnostics` se subió y se validó físicamente el 2026-12-07.
+> El §0 es el procedimiento vigente. Los §1 a §4 son el diseño inicial con firma en la nube,
+> **sustituido** por el §0 porque Apple rechazaba esa firma (ITMS-90035, informe F0 §12).
+> Cada subida requiere una autorización específica de LF’AZ.
+
+## 0. Procedimiento de referencia (validado en F0; no modificar sin autorización)
+
+| Elemento | Valor fijado |
+| --- | --- |
+| Firma | **local**: Apple Distribution `KU44C648PA` (SHA-1 `96AA164F…0F7`, vence 2027-10-31) en un llavero temporal del runner |
+| Identidad | `.p12` del entorno `testflight` (`APPLE_DIST_CERT_P12_BASE64` y `APPLE_DIST_CERT_P12_PASSWORD`), generado en Windows con `scripts/github/Export-QSymDistributionCertificate.ps1` |
+| Perfil | App Store «QSym App Store CI KU44C648PA 20261207», UUID `73c283f3-37a0-44a1-9f08-4d8fe9c58e4b`, vence 2027-10-31; se reutiliza por su contenido (`asc-profile.py`) |
+| Código de distribución | etiqueta `identity-preview/v7` (`daf2413`) o posterior con CI en verde |
+| Exportación | manual por SHA-1 y UUID, sin `-allowProvisioningUpdates` |
+| Verificación | cada binario (firma, cadena, CN y requisito designado NFC/NFD, entitlements, perfil) y `altool --validate-app` |
+| Subida | `altool --upload-app` del **mismo IPA** (SHA-256 del manifiesto), en el mismo trabajo, solo con `APPLE_UPLOAD_ENABLED=true` y `authorization=UPLOAD_INTERNAL_TESTFLIGHT` |
+| Aprobación | manual de LF’AZ en el entorno `testflight` para cada ejecución |
+| Limpieza | llavero, perfil instalado, `.p12`, nombre privado, plist e IPA retirados del runner siempre |
+| Privacidad | nombre real del certificado registrado solo en un archivo privado del trabajo; `redact.sh` lo sustituye (NFC y NFD) y retira cualquier archivo que aún lo contenga |
+
+Orden de una subida autorizada:
+
+```powershell
+gh variable set APPLE_UPLOAD_ENABLED --env testflight --repo lffelinx-web/Qsym --body true
+gh workflow run distribute.yml --repo lffelinx-web/Qsym --ref identity-preview/v7 -f variant=<diagnostics|identity> -f build_number=<N> -f signing_mode=local -f authorization=UPLOAD_INTERNAL_TESTFLIGHT
+# LF’AZ aprueba el entorno; al terminar, con cualquier resultado:
+gh variable set APPLE_UPLOAD_ENABLED --env testflight --repo lffelinx-web/Qsym --body false
+```
+
+Builds ya usadas: 1 y 2 (firma en la nube, rechazadas o no subidas) y 3 (subida). La siguiente libre es la **4**.
+
+**Avisos conocidos:**
+- **SDK de iOS 27 (90725):** desde abril de 2027 Apple exigirá compilar con el SDK de iOS 27 (Xcode 27).
+- **Capacidad de runners:** GitHub puede no asignar runners `macos-26` durante horas (F0 §14). La ejecución se cancela sin efectos y basta con relanzarla.
 
 **Objetivo inmediato:** la primera compilación firmada de la variante **F0 (diagnóstico)**, para instalarla por TestFlight en el **iPhone 15 Pro** y el **iPhone 11**. La estación de LF’AZ es Windows: todo se compila en GitHub Actions.
 
