@@ -19,6 +19,7 @@ import base64
 import datetime
 import json
 import os
+import plistlib
 import subprocess
 import sys
 import tempfile
@@ -58,7 +59,36 @@ def token():
     return (msg + b"." + b64url(der_to_raw(sig))).decode()
 
 
-def api(method, path, body=None):
+def is_managed(name):
+    """Perfiles gestionados por Xcode o por la firma en la nube: no se reutilizan ni se tocan."""
+    return name.startswith(("iOS Team", "XC ", "XC:"))
+
+
+def profile_plist(content_b64):
+    """Plist embebido (sin cifrar) en el CMS del .mobileprovision."""
+    raw = base64.b64decode(content_b64 or b"")
+    i, j = raw.find(b"<?xml"), raw.rfind(b"</plist>")
+    if i < 0 or j < 0:
+        return None
+    try:
+        return plistlib.loads(raw[i:j + len(b"</plist>")])
+    except Exception:
+        return None
+
+
+def profile_matches(content_b64, leaf, team):
+    """El perfil contiene el certificado del .p12, es del equipo y es exactamente para BUNDLE."""
+    pl = profile_plist(content_b64)
+    if not pl:
+        return False
+    ent = pl.get("Entitlements", {})
+    return (leaf in [bytes(c) for c in pl.get("DeveloperCertificates", [])]
+            and team in pl.get("TeamIdentifier", [])
+            and ent.get("application-identifier") == f"{team}.{BUNDLE}"
+            and not pl.get("ProvisionedDevices") and not ent.get("get-task-allow"))
+
+
+def api(method, path, body=None, ok404=False):
     """Petición con curl (almacén de certificados del sistema); el token va por stdin, no en argv.
     -g (--globoff): sin él, curl toma los corchetes de filter[...] como rangos y aborta con
     «bad range» (código 3) sin enviar nada (ejecución 47889766579)."""
@@ -71,6 +101,8 @@ def api(method, path, body=None):
         r = subprocess.run(args, input=cfg.encode(), capture_output=True)
         code = r.stdout.decode().strip()
         data = open(f"{d}/out", "rb").read() if os.path.exists(f"{d}/out") else b""
+    if ok404 and r.returncode == 0 and code == "404":
+        return None
     if r.returncode != 0 or not code.startswith("2"):
         detail = ""
         try:
@@ -119,21 +151,25 @@ def main():
         sys.exit("❌ El identificador de app pertenece a otro prefijo de equipo.")
     print(f"✅ Identificador de app {BUNDLE} registrado ({bid['id']})")
 
-    # 3. Perfil App Store: reutilizar si es válido; si no, crear uno nuevo.
+    # 3. Perfil App Store: reutilizar uno propio y válido; si no, crear uno nuevo.
+    #    La comprobación se hace sobre el CONTENIDO del perfil (lo que usa la firma), no sobre la
+    #    relación /v1/profiles/{id}/certificates, que devuelve 404 para perfiles gestionados por Apple
+    #    (ejecución 47901172268). Los gestionados por Xcode o la nube no se reutilizan.
     chosen = None
     for p in api("GET", f"/v1/bundleIds/{bid['id']}/profiles?limit=200").get("data", []):
         a = p["attributes"]
         exp = parse_date(a.get("expirationDate"))
         if a.get("profileType") != "IOS_APP_STORE" or a.get("profileState") != "ACTIVE" or not exp \
-                or exp <= now + datetime.timedelta(days=7):
+                or exp <= now + datetime.timedelta(days=7) or is_managed(a.get("name") or ""):
             continue
-        ids = {c["id"] for c in api("GET", f"/v1/profiles/{p['id']}/certificates?limit=200").get("data", [])}
-        if cert["id"] in ids:
-            chosen = p
+        full = api("GET", f"/v1/profiles/{p['id']}", ok404=True)
+        if not full:
+            print(f"ℹ️ Perfil {p['id']} no accesible por la API: se omite.")
+            continue
+        if profile_matches(full["data"]["attributes"].get("profileContent"), leaf, team):
+            chosen = full["data"]
             break
     if chosen:
-        # La relación devuelve los atributos sin el contenido en algunas versiones: se lee el perfil.
-        chosen = api("GET", f"/v1/profiles/{chosen['id']}").get("data", chosen)
         action = "reutilizado"
     else:
         name = f"QSym App Store CI {cert['id']} {now:%Y%m%d}"

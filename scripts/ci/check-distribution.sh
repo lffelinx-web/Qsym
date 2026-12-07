@@ -98,6 +98,30 @@ except SystemExit as e:
 assert "curl 7" in msg and "curl 3" not in msg and "TOKEN-DE-PRUEBA" not in msg, msg
 PY
 then ok "asc-profile.py envía URLs con filter[...] sin que curl las tome como rangos (-g)"; else bad "curl interpreta filter[...] como rangos de URL"; fi
+# Reutilización de perfiles por su CONTENIDO (no por la relación de certificados, 404 en perfiles
+# gestionados; ejecución 47901172268): certificado, equipo, bundle exacto, sin dispositivos ni depuración.
+if python3 - <<'PY'
+import base64, importlib.util as u, plistlib
+s = u.spec_from_file_location("asc", "scripts/dist/asc-profile.py"); m = u.module_from_spec(s); s.loader.exec_module(m)
+T, leaf, other = "DQ8GKWMTSV", b"\x30\x82LEAF", b"\x30\x82OTRO"
+def prof(certs=(leaf,), team=T, app=f"DQ8GKWMTSV.{m.BUNDLE}", devices=None, debug=False):
+    pl = {"DeveloperCertificates": list(certs), "TeamIdentifier": [team],
+          "Entitlements": {"application-identifier": app, "get-task-allow": debug}}
+    if devices: pl["ProvisionedDevices"] = devices
+    return base64.b64encode(b"\x30\x80CMS" + plistlib.dumps(pl) + b"\x00firma")
+assert m.profile_matches(prof(), leaf, T)
+assert not m.profile_matches(prof(certs=(other,)), leaf, T)
+assert not m.profile_matches(prof(team="ABCDEFGHIJ"), leaf, T)
+assert not m.profile_matches(prof(app="DQ8GKWMTSV.*"), leaf, T)
+assert not m.profile_matches(prof(app="DQ8GKWMTSV.com.lfaz.galeria"), leaf, T)
+assert not m.profile_matches(prof(devices=["0000"]), leaf, T)
+assert not m.profile_matches(prof(debug=True), leaf, T)
+assert not m.profile_matches(base64.b64encode(b"basura"), leaf, T) and not m.profile_matches(None, leaf, T)
+assert m.is_managed("iOS Team Store Provisioning Profile: com.lfaz.qsym") and m.is_managed("XC iOS: com.lfaz.qsym")
+assert not m.is_managed("QSym App Store CI KU44C648PA 20261207")
+PY
+then ok "asc-profile.py reutiliza solo perfiles propios cuyo contenido incluye el certificado, el equipo y com.lfaz.qsym"
+else bad "Selección de perfil App Store incorrecta"; fi
 sx=$(mktemp -d)
 RUNNER_TEMP="$sx" scripts/dist/signing.sh cleanup >/dev/null && ok "signing.sh cleanup es idempotente sin material de firma" || bad "signing.sh cleanup falla sin estado"
 : >"$sx/k.p8"
