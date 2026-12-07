@@ -58,7 +58,7 @@ UPLOAD_ENABLED=false UPLOAD_AUTHORIZATION=UPLOAD_INTERNAL_TESTFLIGHT scripts/dis
   && bad "upload.sh sube con APPLE_UPLOAD_ENABLED distinto de true" || ok "upload.sh exige APPLE_UPLOAD_ENABLED=true"
 
 # Verificación por binario y validación previa de Apple (corrección del ITMS-90035).
-grep -q 'inspect-signatures.sh" "$app" distribution' scripts/dist/archive.sh && ok "archive.sh verifica cada binario Mach-O (modo distribution)" || bad "archive.sh no verifica cada binario"
+grep -qF '"$INSPECT" "$app" distribution "$APPLE_TEAM_ID"' scripts/dist/archive.sh && grep -qF 'INSPECT="$HERE/inspect-signatures.sh"' scripts/dist/archive.sh && ok "archive.sh verifica cada binario Mach-O (modo distribution)" || bad "archive.sh no verifica cada binario"
 grep -q 'altool --validate-app' scripts/dist/archive.sh && ok "archive.sh valida siempre el IPA con Apple antes de una posible subida" || bad "Falta la validación de Apple"
 grep -q 'apple_validation":true' scripts/dist/upload.sh && ok "upload.sh solo sube un IPA validado por Apple con la misma huella" || bad "upload.sh no exige la validación de Apple"
 grep -q 'CODE_SIGN_IDENTITY=- AD_HOC_CODE_SIGNING_ALLOWED=YES' scripts/dist/archive.sh && ok "El candidato se archiva con firma ad hoc" || bad "El candidato no se archiva con firma ad hoc"
