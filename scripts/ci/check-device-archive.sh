@@ -36,8 +36,11 @@ done | tee "$out/vendor-signatures.txt"
 set -e
 
 echo "== 2. Archivo con firma ad hoc (método candidato): exigido"
+set +e
 scripts/dist/inspect-signatures.sh "$A" adhoc | scripts/dist/redact.sh | tee "$out/adhoc-signatures.txt"
-[[ ${PIPESTATUS[0]} -eq 0 ]] || { echo "::error::El archivo ad hoc conserva firmas de proveedores"; exit 1; }
+adhoc_rc=${PIPESTATUS[0]}
+set -e
+[[ $adhoc_rc -eq 0 ]] || { echo "::error::El archivo ad hoc no tiene todos los binarios firmados ad hoc"; exit 1; }
 
 echo "== 3. La verificación de distribución bloquea binarios no firmados para distribución"
 for app in "$U" "$A"; do
