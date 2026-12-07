@@ -97,6 +97,19 @@ if [[ -n "$o3" ]] && command -v python3 >/dev/null; then
 else
   echo "⚠️ Sin OpenSSL 3 o Python 3: no se prueba cn-normalization.py"
 fi
+# Barrera de nombres privados: sustitución literal en NFC y NFD (p. ej., como nombre de equipo).
+if command -v python3 >/dev/null; then
+  pn=$(mktemp -d)
+  python3 -c 'import unicodedata as u; n="Zoë Ñúñez Ficticio"; open("'"$pn"'/names","w").write(u.normalize("NFC",n)+"\n"+u.normalize("NFD",n)+"\n")'
+  python3 -c 'import unicodedata as u; n="Zoë Ñúñez Ficticio"; open("'"$pn"'/log.txt","w").write("teamName = "+u.normalize("NFD",n)+"\nprovider: "+u.normalize("NFC",n)+" ok\n")'
+  QSYM_PRIVATE_NAMES="$pn/names" scripts/dist/redact.sh --files "$pn/rep" >/dev/null 2>&1 || true
+  mkdir -p "$pn/rep"; cp "$pn/log.txt" "$pn/rep/"
+  QSYM_PRIVATE_NAMES="$pn/names" scripts/dist/redact.sh --files "$pn/rep" >/dev/null
+  if [[ -f "$pn/rep/log.txt" ]] && ! grep -qE 'Zo|Ficticio' "$pn/rep/log.txt" && [[ $(grep -c '\[titular oculto\]' "$pn/rep/log.txt") -eq 2 ]]; then
+    ok "redact.sh elimina el nombre del titular en NFC y NFD aunque no lleve el formato de identidad"
+  else bad "redact.sh no elimina el nombre privado"; fi
+  rm -rf -- "$pn"
+fi
 rd=$(mktemp -d); printf '%s\n' "$sample" >"$rd/verification.txt"; printf 'binario\0Apple Distribution: Ana (DQ8GKWMTSV)' >"$rd/x.bin"
 scripts/dist/redact.sh --files "$rd"
 grep -q 'Ana' "$rd/verification.txt" && bad "redact.sh --files no reescribe los informes" || ok "redact.sh --files reescribe los informes de texto"

@@ -31,6 +31,8 @@ case "${VARIANT:-}" in diagnostics) diag=YES ;; identity) diag=NO ;; *) echo "::
 experiment="${ROOT_CAUSE_EXPERIMENT:-false}"; [[ "$experiment" =~ ^(true|false)$ ]] || { echo "::error::ROOT_CAUSE_EXPERIMENT no válido."; exit 1; }
 BUNDLE_ID=com.lfaz.qsym
 HERE="$(cd "$(dirname "$0")" && pwd)"; REDACT="$HERE/redact.sh"; INSPECT="$HERE/inspect-signatures.sh"
+# Archivo PRIVADO del trabajo con el nombre del titular (NFC/NFD) para eliminarlo de los informes.
+export QSYM_PRIVATE_NAMES="$RUNNER_TEMP/qsym-private-names.txt"
 
 report="build/dist/report"; rm -rf build/dist; mkdir -p "$report"
 SESSION="$(mktemp -d "$RUNNER_TEMP/qsym-sign.XXXXXXXX")"
@@ -75,12 +77,9 @@ build_ipa() {
   xcodebuild -exportArchive -archivePath "$dir/QSym.xcarchive" -exportPath "$dir/export" \
     -exportOptionsPlist "$SESSION/ExportOptions.plist" "${AUTH[@]}" \
     >"$report/export-$name.log" 2>&1 || { tail -40 "$report/export-$name.log" | "$REDACT"; echo "::error::Exportación «$name» fallida."; return 1; }
-  # Registros detallados de distribución de Xcode (firma en la nube), redactados al final.
-  local logs; logs=$(sed -nE 's/.*Created bundle at path "([^"]+\.xcdistributionlogs)".*/\1/p' "$report/export-$name.log" | head -1)
-  if [[ -n "$logs" && -d "$logs" ]]; then
-    mkdir -p "$report/distribution-logs-$name"
-    find "$logs" -type f \( -name '*.log' -o -name '*.txt' -o -name '*.plist' \) -size -5M -exec cp {} "$report/distribution-logs-$name/" \; 2>/dev/null || true
-  fi
+  # Los registros detallados de distribución de Xcode (.xcdistributionlogs) NO se publican nunca:
+  # contienen el nombre del titular en formas que ningún filtro genérico garantiza (p. ej., como
+  # nombre del equipo). Se descartan con el directorio temporal del trabajo.
   [[ -f "$dir/export/QSym.ipa" ]] || { echo "::error::No se generó el IPA «$name»."; return 1; }
   # Extracción con ditto (herramienta de Apple, conserva el formato del paquete).
   ditto -x -k "$dir/export/QSym.ipa" "$dir/ipa"

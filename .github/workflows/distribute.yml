@@ -124,6 +124,7 @@ jobs:
         run: |
           scripts/dist/firebase-config.sh cleanup
           scripts/dist/redact.sh --files build/dist/report   # titular del certificado oculto en el informe público
+          rm -f "$RUNNER_TEMP/qsym-private-names.txt"
           rm -rf "$RUNNER_TEMP/qsym-ipa" "$RUNNER_TEMP"/qsym-sign.* "$RUNNER_TEMP"/qsym-upload.* build/DistDerivedData*
 
       - name: Informe de verificación (sin secretos)
