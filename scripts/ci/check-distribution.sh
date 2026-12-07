@@ -57,6 +57,21 @@ UPLOAD_ENABLED=true UPLOAD_AUTHORIZATION=si scripts/dist/upload.sh >/dev/null 2>
 UPLOAD_ENABLED=false UPLOAD_AUTHORIZATION=UPLOAD_INTERNAL_TESTFLIGHT scripts/dist/upload.sh >/dev/null 2>&1 \
   && bad "upload.sh sube con APPLE_UPLOAD_ENABLED distinto de true" || ok "upload.sh exige APPLE_UPLOAD_ENABLED=true"
 
+# Nombre de la persona titular del certificado: oculto en informes y registros públicos.
+grep -nE 'echo[^#]*\$\{?authority' scripts/dist/archive.sh >/dev/null && bad "archive.sh imprime la autoridad del certificado" \
+  || ok "archive.sh valida la autoridad sin imprimirla"
+grep -q 'scripts/dist/redact.sh --files build/dist/report' "$wf" && ok "El informe se redacta siempre antes de publicarse" || bad "El informe público no se redacta"
+grep -q 'redact.sh' scripts/dist/upload.sh && ok "upload.log se redacta" || bad "upload.log no se redacta"
+sample=$'Authority=Apple Distribution: Ana María Núñez-Pérez (DQ8GKWMTSV)\nSigning Identity: "iPhone Distribution: Nn O\'Brien (ABCDEFGHIJ)"\nApple Development: X Y (1234567890) · Developer ID Application: Zoë (ZZZZZZZZZZ)\nPerfil: iOS Team Store Provisioning Profile: com.lfaz.qsym'
+out=$(printf '%s\n' "$sample" | scripts/dist/redact.sh)
+if grep -qE 'Ana|Núñez|O.Brien|X Y|Zoë' <<<"$out" || [[ $(grep -c '\[titular oculto\]' <<<"$out") -ne 3 ]] || ! grep -q 'Provisioning Profile: com.lfaz.qsym' <<<"$out"; then
+  bad "redact.sh no oculta todos los titulares (sed de este sistema)"; echo "$out"
+else ok "redact.sh oculta los titulares con el sed de macOS (nombres con «n», tildes y apóstrofos)"; fi
+rd=$(mktemp -d); printf '%s\n' "$sample" >"$rd/verification.txt"; printf 'binario\0Apple Distribution: Ana (DQ8GKWMTSV)' >"$rd/x.bin"
+scripts/dist/redact.sh --files "$rd"
+grep -q 'Ana' "$rd/verification.txt" && bad "redact.sh --files no reescribe los informes" || ok "redact.sh --files reescribe los informes de texto"
+rm -rf -- "$rd"
+
 # Validación del plist de Firebase con valores ficticios.
 tmp=$(mktemp -d); trap 'rm -rf -- "$tmp"' EXIT
 mk() {

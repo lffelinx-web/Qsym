@@ -25,6 +25,7 @@ case "${VARIANT:-}" in diagnostics) diag=YES ;; identity) diag=NO ;; *) echo "::
 BUNDLE_ID=com.lfaz.qsym
 
 report="build/dist/report"; rm -rf build/dist; mkdir -p "$report"
+REDACT="$(cd "$(dirname "$0")" && pwd)/redact.sh"
 SESSION="$(mktemp -d "$RUNNER_TEMP/qsym-sign.XXXXXXXX")"
 echo "QSYM_SIGN_SESSION=$SESSION" >>"${GITHUB_ENV:-/dev/null}"
 cleanup() { local rc=$?; case "$SESSION" in "$RUNNER_TEMP"/qsym-sign.*) rm -rf -- "$SESSION";; esac; exit "$rc"; }
@@ -46,7 +47,7 @@ xcodebuild archive -project QSym.xcodeproj -scheme QSym -configuration Release \
   -derivedDataPath build/DistDerivedData "${strict[@]}" \
   DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic CODE_SIGNING_ALLOWED=NO \
   CURRENT_PROJECT_VERSION="$BUILD_NUMBER" QSYM_DIAGNOSTICS="$diag" \
-  >"$report/archive.log" 2>&1 || { tail -40 "$report/archive.log"; echo "::error::El archivado falló."; exit 1; }
+  >"$report/archive.log" 2>&1 || { tail -40 "$report/archive.log" | "$REDACT"; echo "::error::El archivado falló."; exit 1; }
 
 # 2. Exportación para App Store Connect con firma en la nube. Nunca destination=upload.
 cat >"$SESSION/ExportOptions.plist" <<PLIST
@@ -64,7 +65,7 @@ cat >"$SESSION/ExportOptions.plist" <<PLIST
 PLIST
 xcodebuild -exportArchive -archivePath "$SESSION/QSym.xcarchive" -exportPath "$SESSION/export" \
   -exportOptionsPlist "$SESSION/ExportOptions.plist" "${AUTH[@]}" \
-  >"$report/export.log" 2>&1 || { tail -40 "$report/export.log"; echo "::error::La exportación falló."; exit 1; }
+  >"$report/export.log" 2>&1 || { tail -40 "$report/export.log" | "$REDACT"; echo "::error::La exportación falló."; exit 1; }
 IPA="$SESSION/export/QSym.ipa"
 [[ -f "$IPA" ]] || { echo "::error::No se generó el IPA."; exit 1; }
 
@@ -96,12 +97,14 @@ expect() { local got; got=$(pb "$1" "$3"); if [[ "$got" == "$2" ]]; then echo "�
     && echo "✅ Grupo de llavero propio de la app" || { echo "❌ Grupo de llavero inesperado: $groups"; fail=1; }
   codesign --verify --deep --strict "$app" && echo "✅ Firma válida" || { echo "❌ Firma no válida"; fail=1; }
   authority=$(codesign -dv --verbose=2 "$app" 2>&1 | sed -n 's/^Authority=//p' | head -1)
-  [[ "$authority" == "Apple Distribution"* ]] && echo "✅ Firmado con $authority" || { echo "❌ Autoridad: $authority"; fail=1; }
+  # La autoridad incluye el nombre de la persona titular: se valida, pero nunca se imprime.
+  if [[ "$authority" == "Apple Distribution: "*" ($APPLE_TEAM_ID)" ]]; then echo "✅ Firmado con Apple Distribution (equipo $APPLE_TEAM_ID)"
+  else echo "❌ La autoridad no es Apple Distribution del equipo $APPLE_TEAM_ID"; fail=1; fi
   expect Entitlements:application-identifier "$APPLE_TEAM_ID.$BUNDLE_ID" "$SESSION/profile.plist"
   [[ "$(pb ProvisionedDevices "$SESSION/profile.plist")" == "<ausente>" ]] && echo "✅ Perfil de App Store (sin dispositivos)" || { echo "❌ El perfil incluye dispositivos"; fail=1; }
   echo "Perfil: $(pb Name "$SESSION/profile.plist") · caduca $(pb ExpirationDate "$SESSION/profile.plist")"
   [[ -f "$app/Assets.car" ]] && echo "✅ Catálogo de recursos (icono V2) incluido" || { echo "❌ Falta Assets.car"; fail=1; }
-} | tee "$report/verification.txt"
+} | "$REDACT" | tee "$report/verification.txt"
 grep -q "❌" "$report/verification.txt" && { echo "::error::La verificación del IPA falló."; exit 1; }
 
 # 4. Huella y manifiesto (sin secretos). El IPA se conserva solo durante el trabajo.
@@ -112,4 +115,5 @@ cat >"$report/manifest.json" <<JSON
  "signing":"Apple cloud signing (Apple Distribution, cloud-managed)","internal_only_requested":true,"uploaded":false}
 JSON
 mkdir -p "$RUNNER_TEMP/qsym-ipa"; cp "$IPA" "$RUNNER_TEMP/qsym-ipa/QSym.ipa"
+"$REDACT" --files "$report"
 echo "IPA verificado (SHA-256 $sha). No se ha subido a App Store Connect."

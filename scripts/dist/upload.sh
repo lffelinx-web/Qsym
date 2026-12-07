@@ -20,5 +20,5 @@ mkdir -p "$SESSION/keys"
 printf '%s\n' "$ASC_KEY_P8" >"$SESSION/keys/AuthKey_${ASC_KEY_ID}.p8"
 export API_PRIVATE_KEYS_DIR="$SESSION/keys"
 xcrun altool --upload-app --type ios --file "$ipa" --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" \
-  2>&1 | tee build/dist/report/upload.log
+  2>&1 | "$(dirname "$0")/redact.sh" | tee build/dist/report/upload.log
 echo "Subida completada (IPA $expected). El procesamiento y la asignación al grupo interno se comprueban en App Store Connect."
