@@ -17,6 +17,8 @@ app="${1:?ruta .app}"; mode="${2:?modo}"; team="${3:-}"
 [[ "$mode" =~ ^(distribution|adhoc|report)$ ]] || { echo "❌ Modo no válido"; exit 1; }
 [[ "$mode" != distribution || "$team" =~ ^[A-Z0-9]{10}$ ]] || { echo "❌ TEAMID requerido"; exit 1; }
 fail=0; n=0
+declare -a verdicts=()
+HERE_INSPECT="$(cd "$(dirname "$0")" && pwd)"
 tmp=$(mktemp -d); trap 'rm -rf -- "$tmp"' EXIT
 bad() { echo "   ❌ $1"; fail=1; }
 
@@ -75,6 +77,18 @@ for f in "${machos[@]}"; do
   if [[ $vrc -ne 0 ]]; then
     echo "    motivo de la verificación estricta: $(grep -vE '^$' <<<"$vout" | tail -3 | tr '\n' ' ')"
   fi
+  # Normalización Unicode del CN: certificado frente al requisito designado (sin publicar el nombre).
+  if [[ "$kind" == certificado* ]]; then
+    mkdir -p "$tmp/c$n"
+    ( cd "$tmp/c$n" && codesign -d --extract-certificates="$tmp/c$n/cert" "$t" >/dev/null 2>&1 ) || true
+    codesign -d -r- "$t" >"$tmp/c$n/dr.txt" 2>&1 || true
+    if [[ -f "$tmp/c$n/cert0" ]]; then
+      cmp_out=$(python3 "$HERE_INSPECT/cn-normalization.py" "$tmp/c$n/cert0" "$tmp/c$n/dr.txt" 2>&1)
+      grep -v '^VEREDICTO=' <<<"$cmp_out"
+      v=$(sed -n 's/^VEREDICTO=//p' <<<"$cmp_out"); verdicts+=("${v:-error}")
+      [[ "$mode" == distribution && "$v" != coinciden && "$v" != dr-sin-cn ]] && bad "el CN del requisito designado no coincide con el del certificado ($v)"
+    fi
+  fi
   case "$mode" in
     distribution)
       [[ "$strict" == "válida" ]] || bad "verificación estricta fallida"
@@ -92,6 +106,12 @@ for f in "${machos[@]}"; do
       ;;
   esac
 done
+
+if [[ ${#verdicts[@]} -gt 0 ]]; then
+  nfd=0; for v in "${verdicts[@]}"; do [[ "$v" == nfc-cert-nfd-dr ]] && nfd=$((nfd+1)); done
+  echo "Normalización CN/DR: $nfd de ${#verdicts[@]} binarios con CN del certificado en NFC y DR en NFD · veredictos: $(printf '%s\n' "${verdicts[@]}" | sort | uniq -c | awk '{printf "%s×%s ", $1, $2}')"
+  [[ $nfd -gt 0 && $nfd -eq ${#verdicts[@]} ]] && echo "⇒ Discrepancia NFC/NFD presente en TODOS los binarios firmados (hipótesis del foro 855975 / FB24633162)."
+fi
 
 if [[ "$mode" == distribution ]]; then
   echo "Correspondencia con el perfil de aprovisionamiento:"

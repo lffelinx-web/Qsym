@@ -77,6 +77,26 @@ else ok "redact.sh oculta los titulares con el sed de macOS (nombres con «n», 
 mail=$(printf '%s\n' 'cuenta ana.nunez+qa@ejemplo.com.mx y designated => certificate leaf[subject.CN] = "Apple Distribution: Ana Núñez (DQ8GKWMTSV)"' | scripts/dist/redact.sh)
 grep -qE '@|Ana' <<<"$mail" && bad "redact.sh no oculta correos o el titular dentro del requisito designado" \
   || ok "redact.sh oculta correos y el titular dentro del requisito designado (DR)"
+# Comparación NFC/NFD del CN (hipótesis del foro 855975 / FB24633162) con un certificado FICTICIO.
+o3=""; for c in /opt/homebrew/opt/openssl@3/bin/openssl /usr/local/opt/openssl@3/bin/openssl; do [[ -x "$c" ]] && o3="$c" && break; done
+if [[ -n "$o3" ]] && command -v python3 >/dev/null; then
+  nt=$(mktemp -d)
+  cn_nfc=$(python3 -c 'import unicodedata;print(unicodedata.normalize("NFC","Apple Distribution: Zoë Ñúñez Ficticio (ABCDEFGHIJ)"))')
+  "$o3" req -x509 -newkey rsa:2048 -nodes -keyout "$nt/k" -outform DER -out "$nt/cert0" -days 1 -utf8 -subj "/CN=$cn_nfc/OU=ABCDEFGHIJ" 2>/dev/null
+  hex() { python3 -c 'import sys,unicodedata;print(unicodedata.normalize(sys.argv[1],sys.argv[2]).encode().hex())' "$1" "$cn_nfc"; }
+  printf 'designated => anchor apple generic and certificate leaf[subject.CN] = 0x%s\n' "$(hex NFD)" >"$nt/dr-nfd.txt"
+  printf 'designated => anchor apple generic and certificate leaf[subject.CN] = 0x%s\n' "$(hex NFC)" >"$nt/dr-nfc.txt"
+  r_nfd=$(python3 scripts/dist/cn-normalization.py "$nt/cert0" "$nt/dr-nfd.txt")
+  r_nfc=$(python3 scripts/dist/cn-normalization.py "$nt/cert0" "$nt/dr-nfc.txt")
+  grep -q 'VEREDICTO=nfc-cert-nfd-dr' <<<"$r_nfd" && grep -q 'VEREDICTO=coinciden' <<<"$r_nfc" \
+    && ok "cn-normalization.py detecta CN del certificado en NFC frente a DR en NFD (y coincidencia en NFC)" \
+    || { bad "cn-normalization.py no distingue NFC/NFD"; echo "$r_nfd"; echo "$r_nfc"; }
+  if grep -qiE 'Zo|ez|Ficticio|[0-9a-f]{16}' <<<"$r_nfd$r_nfc"; then bad "cn-normalization.py publica el nombre o su hexadecimal"
+  else ok "cn-normalization.py no publica el nombre, sus bytes ni su hexadecimal"; fi
+  rm -rf -- "$nt"
+else
+  echo "⚠️ Sin OpenSSL 3 o Python 3: no se prueba cn-normalization.py"
+fi
 rd=$(mktemp -d); printf '%s\n' "$sample" >"$rd/verification.txt"; printf 'binario\0Apple Distribution: Ana (DQ8GKWMTSV)' >"$rd/x.bin"
 scripts/dist/redact.sh --files "$rd"
 grep -q 'Ana' "$rd/verification.txt" && bad "redact.sh --files no reescribe los informes" || ok "redact.sh --files reescribe los informes de texto"
