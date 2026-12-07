@@ -1,6 +1,6 @@
 # Incidente de privacidad 001: nombre del titular en registros públicos de la distribución F0
 
-**Estado:** contenido en origen (`0c1f242`). Borrado de los recursos **pendiente de la autorización definitiva de LF’AZ**.
+**Estado: CERRADO (2026-12-07).** Contenido en origen (`0c1f242`). Los tres recursos se borraron con la autorización definitiva de LF’AZ y el borrado está verificado (§5).
 **Repositorio:** `lffelinx-web/Qsym` (público). **Dato expuesto:** nombre personal del titular del
 certificado Apple Distribution (el mismo que figura en el certificado). Ningún secreto, clave, token ni
 correo electrónico se ha expuesto.
@@ -48,10 +48,10 @@ hexadecimales largas, ocultos. Se comprobó que no queda ninguna forma del nombr
 
 El índice conserva la huella SHA-256 de cada archivo original.
 
-## 4. Borrado propuesto (NO ejecutado)
+## 4. Borrado autorizado y ejecutado
 
-Requiere la **autorización definitiva de LF’AZ**. El borrado es **irreversible**; la evidencia
-técnica queda en el §3. Órdenes (PowerShell o Git Bash, con `gh` autenticado como administrador):
+LF’AZ lo autorizó el 2026-12-07, exclusivamente para estos tres recursos. El borrado es **irreversible**; la evidencia
+técnica queda en el §3. Órdenes ejecutadas (PowerShell o Git Bash, con `gh` autenticado como administrador):
 
 ```
 gh api -X DELETE repos/lffelinx-web/Qsym/actions/artifacts/16029785835
@@ -64,4 +64,23 @@ y `gh api repos/lffelinx-web/Qsym/actions/runs/47722991435/logs` debe fallar (re
 La ejecución en sí, su resumen y sus anotaciones se conservan; no contienen el nombre.
 
 **Alternativa no recomendada:** borrar la ejecución completa (`gh api -X DELETE …/actions/runs/47722991435`).
-Eliminaría también la traza de auditoría de la aprobación del entorno.
+Eliminaría también la traza de auditoría de la aprobación del entorno. No se usó.
+
+## 5. Cierre (2026-12-07)
+
+1. **Antes del borrado:** se comprobó que la evidencia sanitizada (`docs/evidence/f0/`, 22 archivos
+   con el índice) está en la rama remota `sprint/001-b-identity` y en la etiqueta `identity-preview/v5`.
+2. **Borrado** (hacia las 14:44 UTC, `gh` como administrador): artefactos `16029785835` y
+   `16018587250`, y registros de la ejecución `47722991435`. No se tocó ningún otro recurso.
+3. **Verificación posterior:**
+
+| Comprobación | Resultado |
+|---|---|
+| `GET …/actions/artifacts/16029785835` | 404 |
+| `GET …/actions/artifacts/16018587250` | 404 |
+| `GET …/actions/runs/47722991435/logs` | 404 |
+| `GET …/actions/jobs/146314712398/logs` (único trabajo de esa ejecución) | 404 |
+| Artefactos restantes de las ejecuciones `47722991435` y `47746088822` | 0 y 0 |
+
+Las ejecuciones `47722991435` y `47746088822` se conservan: resumen, anotaciones y aprobación del
+entorno, sin el nombre. Las correcciones de §2 siguen activas para las compilaciones siguientes.

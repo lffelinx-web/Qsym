@@ -305,4 +305,5 @@ LF’AZ aprobó la opción 1 con estas condiciones:
 
 ### 13.4 Privacidad
 
-Inventario definitivo, evidencia sanitizada y borrado propuesto: [PRIVACY-INCIDENT-001](PRIVACY-INCIDENT-001.md).
+Inventario definitivo, evidencia sanitizada y borrado: [PRIVACY-INCIDENT-001](PRIVACY-INCIDENT-001.md).
+**Cerrada el 2026-12-07:** LF’AZ autorizó el borrado de los tres recursos; se ejecutó y la verificación posterior dio 404 en los tres.
