@@ -84,6 +84,20 @@ raw = m.der_to_raw(der)
 assert len(raw) == 64 and raw[:32] == r[1:] and raw[32:] == b"\x00" + s_, raw.hex()
 PY
 then ok "asc-profile.py convierte la firma ECDSA DER a ES256 (r||s de 32 bytes)"; else bad "Conversión DER→ES256 incorrecta"; fi
+# curl real contra un puerto cerrado: con los corchetes de filter[...] debe llegar a conectar (código 7),
+# no abortar por rangos de URL (código 3, ejecución 47889766579).
+if python3 - <<'PY'
+import importlib.util as u
+s = u.spec_from_file_location("asc", "scripts/dist/asc-profile.py"); m = u.module_from_spec(s); s.loader.exec_module(m)
+m.API = "http://127.0.0.1:9"; m.token = lambda: "TOKEN-DE-PRUEBA"
+try:
+    m.api("GET", "/v1/certificates?filter[certificateType]=DISTRIBUTION,IOS_DISTRIBUTION&limit=200")
+    raise SystemExit("sin error")
+except SystemExit as e:
+    msg = str(e)
+assert "curl 7" in msg and "curl 3" not in msg and "TOKEN-DE-PRUEBA" not in msg, msg
+PY
+then ok "asc-profile.py envía URLs con filter[...] sin que curl las tome como rangos (-g)"; else bad "curl interpreta filter[...] como rangos de URL"; fi
 sx=$(mktemp -d)
 RUNNER_TEMP="$sx" scripts/dist/signing.sh cleanup >/dev/null && ok "signing.sh cleanup es idempotente sin material de firma" || bad "signing.sh cleanup falla sin estado"
 : >"$sx/k.p8"

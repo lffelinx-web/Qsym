@@ -59,10 +59,12 @@ def token():
 
 
 def api(method, path, body=None):
-    """Petición con curl (almacén de certificados del sistema); el token va por stdin, no en argv."""
+    """Petición con curl (almacén de certificados del sistema); el token va por stdin, no en argv.
+    -g (--globoff): sin él, curl toma los corchetes de filter[...] como rangos y aborta con
+    «bad range» (código 3) sin enviar nada (ejecución 47889766579)."""
     with tempfile.TemporaryDirectory() as d:
         cfg = f'header = "Authorization: Bearer {token()}"\nheader = "Content-Type: application/json"\n'
-        args = ["curl", "-sS", "--max-time", "60", "-K", "-", "-X", method, "-o", f"{d}/out", "-w", "%{http_code}", API + path]
+        args = ["curl", "-g", "-sS", "--max-time", "60", "-K", "-", "-X", method, "-o", f"{d}/out", "-w", "%{http_code}", API + path]
         if body is not None:
             open(f"{d}/body", "w").write(json.dumps(body))
             args[1:1] = ["--data-binary", f"@{d}/body"]
@@ -76,6 +78,10 @@ def api(method, path, body=None):
             detail = "; ".join(f"{e.get('code')}: {e.get('title')}" for e in errs)
         except Exception:
             pass
+        if r.returncode != 0:
+            # El error de curl solo contiene la URL (sin token, que va por stdin) y el motivo.
+            err = r.stderr.decode(errors="replace").strip().splitlines()
+            detail = (detail + f" curl {r.returncode}: " + (err[0][:160] if err else "")).strip()
         sys.exit(f"❌ App Store Connect {method} {path.split('?')[0]} → HTTP {code or '—'} {detail}")
     return json.loads(data) if data else {}
 
