@@ -23,8 +23,9 @@ U="$out/unsigned.xcarchive/Products/Applications/QSym.app"
 A="$out/adhoc.xcarchive/Products/Applications/QSym.app"
 echo "== 1. Archivo sin firmar (método de la build 2)"
 scripts/dist/inspect-signatures.sh "$U" report | scripts/dist/redact.sh | tee "$out/unsigned-signatures.txt"
-echo "== Firma de los XCFrameworks del proveedor (origen de los frameworks embebidos)"
-for x in $(find "$dd/SourcePackages/artifacts" -name '*.xcframework' -maxdepth 4 | sort); do
+echo "== Firma de los XCFrameworks del proveedor (origen de los frameworks embebidos; solo informativo)"
+set +e   # codesign devuelve error con código sin firmar: esta sección nunca debe abortar
+for x in $(find "$dd/SourcePackages/artifacts" -maxdepth 4 -name '*.xcframework' 2>/dev/null | sort); do
   slice=$(find "$x" -maxdepth 2 -type d -name 'ios-arm64' | head -1)
   fw=$(find "${slice:-$x}" -maxdepth 1 -name '*.framework' | head -1)
   [[ -n "$fw" ]] || continue
@@ -32,6 +33,7 @@ for x in $(find "$dd/SourcePackages/artifacts" -name '*.xcframework' -maxdepth 4
   xsig=$(codesign -dv "$x" 2>&1 | sed -n 's/^TeamIdentifier=//p')
   echo "   $(basename "$x"): XCFramework firmado por equipo ${xsig:-ninguno} · slice ios-arm64 firmado por ${team:-ninguno}"
 done | tee "$out/vendor-signatures.txt"
+set -e
 
 echo "== 2. Archivo con firma ad hoc (método candidato): exigido"
 scripts/dist/inspect-signatures.sh "$A" adhoc | scripts/dist/redact.sh | tee "$out/adhoc-signatures.txt"
