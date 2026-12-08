@@ -55,7 +55,7 @@
 
 | Bloque | Resultado |
 | --- | --- |
-| Pruebas Swift Testing (paquetes e integración) | **188 aprobadas, 0 fallidas**. Incluye 38 nuevas de C1: contratos, `DirectConversationID`, `MessagingStream`, repositorios, ViewModels e integración |
+| Pruebas Swift Testing (paquetes e integración) | **188 aprobadas, 0 fallidas**. Incluye 32 nuevas de C1: contratos, `DirectConversationID`, `MessagingStream`, repositorios, ViewModels e integración |
 | Integración en el emulador | 41 pruebas en 6 suites, incluidas las 5 nuevas de conversaciones (59 s) |
 | Pruebas de interfaz (XCTest) | 2/2. `test01_IdentityPersistsAcrossRealRelaunches` pasó en 158,5 s (§6) |
 | Ensayo de reglas aprobadas (despliegue y reversión) | Identidad 16/16, denegación total 11/11 y comprobación de integridad ensayada |
