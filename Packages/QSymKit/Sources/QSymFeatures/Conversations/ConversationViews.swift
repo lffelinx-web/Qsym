@@ -41,7 +41,6 @@ struct ConversationView: View {
                 timeline(conversation)
                 composer
             }
-            .accessibilityIdentifier("conversationReady")
         case .failed(let message, let retryable):
             VStack(spacing: QSymSpacing.s) {
                 participantCard
@@ -115,7 +114,6 @@ struct ConversationView: View {
                 }
                 .padding(QSymSpacing.m)
             }
-            .accessibilityIdentifier("conversationTimeline")
             .onChange(of: viewModel.items.last?.id) { _, last in
                 guard let last else { return }
                 withAnimation { proxy.scrollTo(last, anchor: .bottom) }
@@ -173,8 +171,6 @@ private struct MessageBubble: View {
             }
             if !mine { Spacer(minLength: QSymSpacing.xl) }
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("messageBubble")
     }
 
     @ViewBuilder
