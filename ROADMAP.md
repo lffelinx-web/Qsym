@@ -7,10 +7,10 @@ Cada fase requiere aprobación explícita antes de comenzar.
 | **001-A · Fundación** | Proyecto Xcode, paquete modular, contratos, pantalla provisional, pruebas, CI y documentación | **Aprobado y fusionado** (PR #1) |
 | **001-B1 · Infraestructura** | Firebase (Core, Auth y Firestore) en Infrastructure, entornos local, emulador y remoto, Emulator Suite, reglas de denegación total y CI con dependencias fijadas | ✅ Aprobado técnicamente (`4dad052`) |
 | **001-B2 · Identidad** | Nombre visible, nombre de usuario único y normalizado, QSym ID seguro, asociación privada con el UID, sesión anónima persistente, código QR y búsqueda exacta | ✅ Aprobado técnicamente (`b782aee`) |
-| **001-B3 · Seguridad** | Reglas de Firestore con denegación por defecto y la batería de pruebas negativas, de concurrencia y de resiliencia. Incluye la validación formal de las reglas antes de su despliegue remoto | Validado en el emulador · pendiente de aprobación del despliegue remoto |
+| **001-B3 · Seguridad** | Reglas de Firestore con denegación por defecto y la batería de pruebas negativas, de concurrencia y de resiliencia. Incluye la validación formal de las reglas antes de su despliegue remoto | ✅ Validado en el emulador y **desplegado en `lfaz-qsym-dev`** el 2026-12-07 a las 23:08 UTC (F1 · P1) |
 | **F0 · Distribución de diagnóstico** | Firma local, TestFlight interno y seis pruebas físicas de sesión y conectividad en el iPhone 15 Pro y el iPhone 11 (0.1.0 (3)) | ✅ Cerrado satisfactoriamente (7-dic-2026) |
-| **F1 · Identidades reales** | Despliegue controlado de reglas, pruebas de humo remotas, 0.1.0 (4) `identity` y validación física de 13 pruebas ([plan](docs/PLAN-001-F1-IDENTITY-PREVIEW.md)) | Preparado · pendiente de autorización |
-| 001-C | Por definir | Requiere aprobación |
+| **F1 · Identidades reales** | Despliegue controlado de reglas, pruebas de humo remotas, 0.1.0 (4) `identity` y validación física de 13 pruebas ([plan](docs/PLAN-001-F1-IDENTITY-PREVIEW.md)) | ✅ Validado (P1–P4) · cierre con reservas pendiente de aprobación ([informe](docs/F1-CLOSURE-REPORT.md)) |
+| **001-C · First Connection** | Mensajería individual en tiempo real entre dos identidades (C1–C5) ([especificación](docs/SPEC-001-C-FIRST-CONNECTION.md)) | Especificación en revisión · implementación no iniciada |
 | Posteriores (propuesta) | Autenticación real, lista de conversaciones, envío y recepción en tiempo real, cifrado de extremo a extremo con primitivas auditadas, notificaciones push, distribución por TestFlight | No iniciadas |
 
 ## Decisiones tomadas (resolución del Sprint 001-A)

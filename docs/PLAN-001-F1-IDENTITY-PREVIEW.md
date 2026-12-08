@@ -1,6 +1,6 @@
 # Plan F1: identidades reales en `lfaz-qsym-dev` (QSym 0.1.0 — Identity Preview)
 
-> **Estado: P1, P2 y P3 COMPLETADOS (2026-12-07: [REMOTE-SMOKE-RESULTS-F1.md](REMOTE-SMOKE-RESULTS-F1.md), [DISTRIBUTION-RESULTS-F1-P3.md](DISTRIBUTION-RESULTS-F1-P3.md)); P4 pendiente ([protocolo](P4-PHYSICAL-PROTOCOL-F1.md)).**
+> **Estado: P1–P4 COMPLETADOS. Cierre propuesto con reservas en [F1-CLOSURE-REPORT.md](F1-CLOSURE-REPORT.md).**
 >
 > Cada paso requiere una autorización explícita de LF’AZ.
 >

@@ -32,6 +32,14 @@ for step in "firebase.json identity" "firebase.deny-all.json deny-all"; do
     "scripts/remote/smoke-test.sh --emulator --expect $expect" 2>&1 | tee "build/ci/deployment-rehearsal-$expect.log" || status=1
   echo "::endgroup::"
 done
+# Comprobación de integridad de solo lectura (docs/F1-CLOSURE-REPORT.md), con datos coherentes y corrompidos.
+echo "::group::Ensayo de la comprobación de integridad (emulador)"
+npx --yes "firebase-tools@${FIREBASE_TOOLS_VERSION}" emulators:exec --config firebase.json \
+  --only auth,firestore --project demo-qsym \
+  "scripts/remote/testing/test-integrity-check.sh" 2>&1 | tee build/ci/integrity-rehearsal.log || status=1
+grep -q '❌' build/ci/integrity-rehearsal.log && status=1
+grep -q '^Resultado: comprobación de integridad ensayada$' build/ci/integrity-rehearsal.log || status=1
+echo "::endgroup::"
 mv -f firestore-debug.log build/ci/ 2>/dev/null || true
 [[ $status -eq 0 ]] && echo "Ensayo de despliegue y reversión superado en el emulador." || echo "::error::Falló el ensayo de despliegue o reversión."
 exit $status

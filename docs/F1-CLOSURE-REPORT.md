@@ -1,0 +1,111 @@
+# Informe de cierre de F1: identidades reales (QSym 0.1.0 — Identity Preview)
+
+> **Propuesta: F1 cerrado con reservas.**
+> - Validado en remoto y en los dos iPhone: el registro, la unicidad, la búsqueda y la persistencia.
+> - Quedan 4 pruebas físicas sin evidencia específica (§2) y la comprobación de integridad
+>   completa (§3), que necesita autorización.
+> - Nada se ha fusionado, distribuido ni desplegado después de P3.
+
+## 1. Resumen de F1
+
+| Paso | Resultado | Evidencia |
+| --- | --- | --- |
+| P1 · Reglas de identidad publicadas (consola, LF’AZ) | ✅ 2026-12-07 23:08 UTC, `e5bd7ff5…c35d` | [REMOTE-SMOKE-RESULTS-F1.md](REMOTE-SMOKE-RESULTS-F1.md) |
+| P2 · Pruebas de humo remotas | ✅ 12/12 (16 aserciones); una sesión → una identidad | ídem |
+| P3 · 0.1.0 (4) `identity` en TestFlight interno | ✅ mismo IPA validado y subido (`318d65ed…f960`) | [DISTRIBUTION-RESULTS-F1-P3.md](DISTRIBUTION-RESULTS-F1-P3.md) |
+| P4 · Validación física | ✅ 7 de 11 aprobadas · ⚠️ 4 sin evidencia específica | [PHYSICAL-RESULTS-001-B.md](PHYSICAL-RESULTS-001-B.md) |
+
+## 2. Aprobado frente a no concluyente
+
+**Aprobado**, con evidencia de LF’AZ y de la CI o el servidor:
+- dos identidades independientes;
+- rechazo del nombre duplicado;
+- búsqueda bidireccional por `@usuario` y QSym ID, por 4G y por Wi-Fi;
+- recuperación tras desconexión y reconexión;
+- persistencia tras reiniciar los dos iPhone;
+- unicidad en el servidor (P2);
+- recuentos 3/3/3 en la consola.
+
+**No concluyente o sin evidencia:**
+
+| Prueba | Motivo | Cómo cerrarla |
+| --- | --- | --- |
+| **4 · Corte durante la transacción de registro** | No consta que el corte cayera dentro de la transacción. Cubierta en el emulador por `NetworkInterruptionTests` y en el servidor por las reglas (registro parcial → 403) | Repetición controlada con `@lfaz_prueba_c` y capturas (ver PHYSICAL-RESULTS-001-B) y comprobación de integridad |
+| 6 · Cierre y reapertura | No informada por separado | 1 minuto: cerrar desde el selector y reabrir en cada iPhone |
+| 10 · QR | No informada | Escanear el QR de A con la cámara de B |
+| 11 · Icono V2 | No informada en la build 4 | Captura de inicio, selector y TestFlight |
+| Integridad de las asociaciones | La consola muestra recuentos, no referencias cruzadas | §3 |
+
+## 3. Comprobación de integridad de solo lectura
+
+**Qué comprueba** `scripts/remote/Test-QSymIdentityIntegrity.ps1`:
+- el esquema exacto de los tres tipos de documento;
+- cada `accounts/{uid}` apunta a un perfil que existe;
+- cada perfil tiene **exactamente una** cuenta: una sesión → una identidad, sin perfiles huérfanos ni compartidos;
+- perfil y reserva de nombre se apuntan mutuamente, sin reservas huérfanas;
+- los recuentos de las tres colecciones son iguales;
+- inventario de identidades, con aviso de cualquier nombre que no siga el patrón ficticio (`lfaz_prueba_*`, `smoke_*`).
+
+**Cómo trabaja:**
+- Solo hace **GET** paginados: no escribe, no borra y no toca las reglas.
+- De cada UID solo imprime los 6 primeros caracteres.
+- **Ensayada:** en la CI, contra el emulador, con datos coherentes (pasa) y corrompidos a propósito (falla y señala cada documento). En local se probó con Windows PowerShell 5.1 contra un servidor simulado.
+
+**Por qué necesita acceso administrativo:** las reglas de identidad prohíben listar colecciones, a propósito. Recorrer todas las asociaciones requiere un acceso que no pasa por las reglas.
+
+| Opción | Credenciales | Qué hace LF’AZ |
+| --- | --- | --- |
+| **A · Consola (recomendada para 3 identidades)** | Ninguna nueva | En *Firestore → Datos*, para cada uno de los 3 `accounts/{uid}`, anotar el `qsymId`; abrir `profiles/{qsymId}`, anotar `username`; abrir `usernames/{username}` y comprobar que su `qsymId` es el mismo. 9 lecturas |
+| **B · Script** (requiere **autorización**) | **Nuevas:** Google Cloud CLI en la estación Windows y `gcloud auth login` con la cuenta propietaria de `lfaz-qsym-dev`. El token OAuth dura unos 60 minutos, se guarda en un archivo privado y se borra al terminar | `gcloud auth print-access-token > C:\privado\token.txt`, después `powershell -ExecutionPolicy Bypass -File scripts\remote\Test-QSymIdentityIntegrity.ps1 -Remote -TokenFile C:\privado\token.txt -ExpectIdentities 3` y, por último, borrar el archivo |
+
+La opción B no usa cuentas de servicio ni guarda nada en el repositorio o la CI. Cuesta unas 9
+lecturas de la cuota de Spark.
+
+## 4. Estado de la CI, las protecciones y el PR #2 (2026-12-08)
+
+- **CI:** verde en el último commit con todos los trabajos (`49f159f`: Build & Test y la herramienta de Windows).
+  - En la CI de `49f159f`, el ensayo de reglas pasó 16/16 (identidad) y 11/11 (reversión).
+  - La CI de este informe incluye el nuevo ensayo de la comprobación de integridad.
+- **Protecciones:** `verify-protections.sh` da 14 correctas y 0 fallidas:
+  - entorno `testflight` con revisor y sin bypass;
+  - solo etiquetas `identity-preview/v*`;
+  - 7 secretos;
+  - `APPLE_SIGNING_ENABLED=true` y `APPLE_UPLOAD_ENABLED=false`;
+  - etiquetas inmutables;
+  - `main` exige PR, conversaciones resueltas y «Build & Test» con la rama actualizada.
+- **PR #2** «Sprint 001-B: QSym Identity»: **borrador**, abierto, del autor `lffelinx-web`.
+  - Tamaño: 66 commits por delante de `main`, 169 archivos, +13 465 / −111.
+  - Comprobaciones del último commit: ✅.
+  - **Estado de fusión:** `CONFLICTING`. Hay un único conflicto, de tipo *add/add*, en `.github/workflows/distribute.yml`.
+  - Origen del conflicto: `main` recibió en el PR #3 una versión mínima del workflow para poder lanzarlo a mano. La de la rama es la completa y validada (firma local, verificaciones y limpieza).
+
+## 5. Propuesta de integración en `main` (no ejecutada)
+
+1. **Resolver el conflicto en la rama**, no en `main`:
+   - fusionar `origin/main` en `sprint/001-b-identity` conservando **la versión de la rama** de `distribute.yml`;
+   - comprobar que el archivo resultante es idéntico byte a byte al de `identity-preview/v7`.
+2. **CI en verde** sobre ese commit: Build & Test, la herramienta de Windows y los ensayos de reglas y de integridad.
+3. **Revisión:**
+   - marcar el PR como listo (*Ready for review*);
+   - actualizar su descripción con F0 y F1 y los enlaces a los informes;
+   - resolver todas las conversaciones.
+   - `main` no exige aprobaciones (0), pero sí las conversaciones resueltas y la rama actualizada.
+4. **Método de fusión: *merge commit*** (no *squash*):
+   - conserva en `main` los commits a los que apuntan las etiquetas `identity-preview/v1…v7`;
+   - conserva los SHA citados en los informes de evidencia.
+5. **Después de fusionar:**
+   - la rama `sprint/001-b-identity` se conserva hasta cerrar las pruebas pendientes de §2;
+   - el Sprint 001-C parte de `main` en una rama nueva.
+
+**Riesgos:**
+- **Workflow de `main`:** `distribute.yml` en `main` pasará a ser el validado. Se lanza siempre a mano, desde etiquetas y con aprobación. No cambia nada del entorno protegido.
+- **Reglas:** no se despliega nada al fusionar. Las reglas remotas solo cambian desde la consola y con autorización.
+
+## 6. Autorizaciones que se solicitan
+
+| # | Acción | Efecto |
+| --- | --- | --- |
+| 1 | Completar las pruebas 4, 6, 10 y 11 (§2) | Pruebas en los dos iPhone con `@lfaz_prueba_c`, identidad nueva y ficticia |
+| 2 | Comprobación de integridad: opción A (consola) **o** B (script con credenciales nuevas) | Solo lectura |
+| 3 | Pasos 1–3 de §5: resolver el conflicto en la rama, CI y PR listo para revisión | Sin fusionar |
+| 4 | Paso 4 de §5: fusión con *merge commit* | Requiere una autorización aparte, al final |
