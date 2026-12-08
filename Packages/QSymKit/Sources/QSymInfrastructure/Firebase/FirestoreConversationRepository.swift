@@ -70,6 +70,7 @@ public final class FirestoreConversationRepository: ConversationRepository, @unc
         let database = db
         let meValue = me.rawValue
         let membersValue = [low.rawValue, high.rawValue]
+        let runs = TransactionRunCounter()
 
         do throws(MessagingError) {
             try await withTimeout {
@@ -78,6 +79,7 @@ public final class FirestoreConversationRepository: ConversationRepository, @unc
                 // El SDK solo ofrece `runTransaction(with:block:completion:)` con opciones: se adapta a async.
                 try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
                 database.runTransaction(with: options, block: { transaction, errorPointer -> Any? in
+                    runs.increment()
                     do {
                         if try transaction.getDocument(conversationRef).exists { return nil }
                         guard try transaction.getDocument(otherProfileRef).exists else {
@@ -94,6 +96,7 @@ public final class FirestoreConversationRepository: ConversationRepository, @unc
                         return nil
                     }
                 }, completion: { _, error in
+                    FirestoreTransactionMetrics.shared.record("openConversation", runs: runs.value)
                     if let error { continuation.resume(throwing: error) } else { continuation.resume() }
                 })
                 }

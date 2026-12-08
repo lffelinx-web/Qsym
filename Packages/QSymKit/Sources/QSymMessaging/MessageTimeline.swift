@@ -7,7 +7,7 @@ import QSymIdentity
 /// `pending` → `sent` (terminal) · `pending` → `failed` → («Reintentar») → `pending`.
 /// **Nunca** se sale de `sent`, y solo se llega a `sent` con un `StoreReceipt`, que exige la hora
 /// del servidor (§6.5).
-public enum OutgoingState: Equatable, Sendable {
+public enum OutgoingState: Equatable, Sendable, Codable {
     case pending
     case sent(StoreReceipt)
     case failed(MessagingError)
@@ -74,6 +74,16 @@ public enum MessageTimeline {
     public static func items(confirmed: some Collection<ServerMessage>, outgoing: some Collection<Outgoing>, me: QSymID) -> [TimelineItem] {
         var byID: [MessageID: ServerMessage] = [:]
         for message in confirmed { byID[message.id] = message }
+        // Un propio con recibo cuya copia del servidor aún no llegó a la caché: su posición la da
+        // la hora del recibo (la misma que guardó el servidor).
+        for item in outgoing where byID[item.message.id] == nil {
+            if case .sent(let receipt) = item.state {
+                byID[item.message.id] = ServerMessage(
+                    id: item.message.id, conversationID: item.message.conversationID, senderID: item.message.senderID,
+                    body: item.message.body.text, serverCreatedAt: receipt.serverCreatedAt
+                )
+            }
+        }
         let outgoingByID = Dictionary(outgoing.map { ($0.message.id, $0) }, uniquingKeysWith: { first, _ in first })
 
         let confirmedItems = byID.values.sorted { $0.cursor < $1.cursor }.map { message -> TimelineItem in
@@ -113,4 +123,8 @@ public enum MessageTimeline {
 
 extension OutgoingState {
     var receiptTime: ServerTimestamp? { if case .sent(let receipt) = self { receipt.serverCreatedAt } else { nil } }
+}
+
+extension MessageTimeline.Outgoing {
+    public init(_ entry: OutboxEntry) { self.init(message: entry.message, state: entry.state) }
 }

@@ -52,7 +52,7 @@ struct ConversationViewModelTests {
         let vm = context(StubConversationRepository(open: .success(conversation()))).makeConversation(with: other)
         #expect(vm.phase == .opening)
         await vm.open()
-        #expect(vm.phase == .ready(conversation()))
+        #expect(vm.phase == .ready(conversation().id))
         #expect(vm.otherProfile == other)
     }
 
@@ -69,7 +69,7 @@ struct ConversationViewModelTests {
 
         await repo.setOpen(.success(conversation()))
         await vm.open()
-        #expect(vm.phase == .ready(conversation()))
+        #expect(vm.phase == .ready(conversation().id))
         #expect(await repo.openCalls == 3)
     }
 

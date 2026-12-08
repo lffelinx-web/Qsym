@@ -5,7 +5,7 @@ import Foundation
 ///
 /// C1 añade dos casos propios de la apertura de conversaciones: `selfConversation` y
 /// `participantNotFound`. Los dos son definitivos.
-public enum MessagingError: Error, Equatable, Sendable, LocalizedError {
+public enum MessagingError: String, Error, Equatable, Sendable, Codable, LocalizedError {
     /// Sin conexión: se reintenta al recuperar la red.
     case offline
     /// Hay red, pero el servidor no respondió o no está disponible: se puede reintentar.

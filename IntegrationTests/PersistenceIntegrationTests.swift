@@ -1,0 +1,310 @@
+import FirebaseFirestore
+import Foundation
+import Synchronization
+import Testing
+import QSymCore
+@testable import QSymIdentity
+@testable import QSymInfrastructure
+@testable import QSymMessaging
+
+/// C3 · Persistencia y recuperación contra Firebase Emulator Suite (borrador de reglas 001-C).
+/// Los cortes de red son reales (`TCPToggleProxy`). Cada cliente tiene su propia instancia de
+/// Firebase, su identidad ficticia y su carpeta local temporal.
+@Suite("C3 · Persistencia y recuperación (integración con emulador)", .serialized, .enabled(if: Integration.isEnabled))
+struct PersistenceIntegrationTests {
+    struct Peer {
+        let services: FirebaseServices
+        let profile: IdentityProfile
+        let repository: FirestoreMessageRepository
+        let directory: URL
+        let auth: TCPToggleProxy?
+        let firestore: TCPToggleProxy?
+        var id: QSymID { profile.qsymID }
+        func set(_ mode: TCPToggleProxy.Mode) { auth?.setMode(mode); firestore?.setMode(mode) }
+    }
+
+    /// Cliente con identidad ficticia nueva; `proxied` lo conecta a través de un proxy TCP cortable.
+    static func peer(_ name: String, proxied: Bool) async throws -> Peer {
+        let services: FirebaseServices
+        var authProxy: TCPToggleProxy?, firestoreProxy: TCPToggleProxy?
+        if proxied {
+            authProxy = try TCPToggleProxy(targetPort: 9099)
+            firestoreProxy = try TCPToggleProxy(targetPort: 8080)
+            let endpoint = EmulatorEndpoint(host: "127.0.0.1", authPort: Int(authProxy!.port), firestorePort: Int(firestoreProxy!.port), projectID: "demo-qsym")
+            services = FirebaseBootstrap.makeIsolatedEmulatorServices(name: "c3\(name)\(UUID().uuidString.prefix(6))", endpoint: endpoint)
+            try services.auth.signOut()
+        } else {
+            services = try Clients.make("c3\(name)\(UUID().uuidString.prefix(6))")
+        }
+        let profile = try await FirebaseIdentityRepository(services: services).createIdentity(username: Clients.username("c3\(name.prefix(6))"), displayName: DisplayName("C3 \(name)"))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("qsym-c3-int-\(UUID().uuidString)", isDirectory: true)
+        let directory = try LocalMessagingStorage.directory(for: profile.qsymID, root: root)
+        return Peer(services: services, profile: profile, repository: FirestoreMessageRepository(services: services, storeTimeout: .seconds(8)),
+                    directory: directory, auth: authProxy, firestore: firestoreProxy)
+    }
+
+    static func conversation(_ a: Peer, _ b: Peer) async throws -> ConversationID {
+        try await FirestoreConversationRepository(services: a.services).openDirectConversation(me: a.id, with: b.id).id
+    }
+
+    static func storedCount(_ cid: ConversationID) async throws -> Int {
+        try await EmulatorAdmin.documents("conversations/\(cid.rawValue)/messages").count
+    }
+
+    static func serverTimeline(_ repository: FirestoreMessageRepository, _ cid: ConversationID) async throws -> [ServerMessage] {
+        var all: [ServerMessage] = []
+        var cursor: MessageCursor?
+        while true {
+            let page = try await repository.page(in: cid, after: cursor, limit: 200)
+            all += page.messages
+            cursor = page.messages.last?.cursor ?? cursor
+            if page.isComplete { return all }
+        }
+    }
+
+    static func seconds(_ d: Duration) -> String {
+        String(format: "%.1f s", Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18)
+    }
+
+    static let engineConfiguration = MessageSyncEngine.Configuration(
+        attemptTimeout: .seconds(8), overlapGrace: .seconds(10),
+        retry: RetryPolicy(maxAttempts: 1, baseDelay: .milliseconds(300), maxDelay: .seconds(2), jitter: 0.1),
+        offlinePoll: .milliseconds(200)
+    )
+
+    // MARK: Criterios 1, 2 y 4
+
+    @Test("50 mensajes creados sin conexión: se guardan antes de mostrarse, sobreviven al cierre y llegan una sola vez y en orden")
+    func offlineFiftyAcrossRelaunch() async throws {
+        #expect(await Integration.awaitFirestoreReachable() == .reachable)
+        let setupStart = ContinuousClock.now
+        let a = try await Self.peer("offa", proxied: true), b = try await Self.peer("offb", proxied: false)
+        let cid = try await Self.conversation(a, b)
+        let setup = ContinuousClock.now - setupStart
+        FirestoreTransactionMetrics.shared.reset()
+
+        // Sin conexión: la red del dispositivo no está disponible y el servidor no responde.
+        a.set(.refuse)
+        let network = NetworkFlag(false)
+        let before = MessageSyncEngine(me: a.id, outbox: FileOutboxStore(me: a.id, identityDirectory: a.directory), repository: a.repository,
+                                       isOnline: { network.isOnline }, configuration: Self.engineConfiguration)
+        var ids: [MessageID] = []
+        for i in 0..<50 {
+            let entry = try await before.send(OutgoingMessage(id: ULIDGenerator.shared.next(), conversationID: cid, senderID: a.id, body: try MessageBody("sin conexión \(i)")))
+            // Criterio 1: cuando `send` devuelve, el archivo ya existe en el outbox.
+            #expect(FileManager.default.fileExists(atPath: a.directory.appendingPathComponent("outbox/\(entry.id.rawValue).json").path))
+            ids.append(entry.id)
+        }
+        try await Task.sleep(for: .seconds(1))
+        #expect(try await Self.storedCount(cid) == 0, "Nada llega al servidor sin conexión")
+        await before.stop() // cierre de la app con 50 pendientes
+
+        // Relanzamiento: otra instancia del outbox sobre la misma carpeta. La red vuelve pero el
+        // servidor aún rechaza conexiones 2 s (fallos reintentables), y después responde.
+        let after = MessageSyncEngine(me: a.id, outbox: FileOutboxStore(me: a.id, identityDirectory: a.directory), repository: a.repository,
+                                      isOnline: { network.isOnline }, configuration: Self.engineConfiguration)
+        let reloaded = await after.entries()
+        let allPending = reloaded.allSatisfy(\.isPending)
+        #expect(reloaded.map(\.id) == ids && allPending)
+        network.set(true)
+        await after.flush()
+        try await Task.sleep(for: .seconds(2))
+        a.set(.forward)
+        let syncStart = ContinuousClock.now
+        #expect(await after.waitUntilIdle(timeout: .seconds(180)))
+        let sync = ContinuousClock.now - syncStart
+
+        let server = try await Self.serverTimeline(b.repository, cid)
+        #expect(server.map(\.id) == ids, "Exactamente una vez y en el orden de escritura")
+        #expect(try await Self.storedCount(cid) == 50)
+        let allSent = await after.entries().allSatisfy(\.state.isSent)
+        #expect(allSent)
+        let metrics = await after.metrics
+        #expect(await after.maxConcurrentStores == 1)
+        print("EVIDENCIA C3 50 sin conexión: 50 guardados antes de mostrarse · cierre y relanzamiento con 50 pendientes · 50 documentos, orden = escritura · intentos \(metrics.attempts) (fallos reintentables \(metrics.retryableFailures), tiempos agotados \(metrics.timeouts), alreadyStored \(metrics.alreadyStored)) · inicialización \(Self.seconds(setup)) · sincronización \(Self.seconds(sync)) · SDK: \(FirestoreTransactionMetrics.shared.summary())")
+    }
+
+    // MARK: Criterios 5 y 6
+
+    @Test("Confirmación perdida y confirmación tardía tras el tiempo límite: sin duplicados y sin volver de sent")
+    func lostAndLateConfirmations() async throws {
+        let a = try await Self.peer("lata", proxied: false), b = try await Self.peer("latb", proxied: false)
+        let cid = try await Self.conversation(a, b)
+        let scripted = FirestoreScripted(a.repository)
+        // 1.º: el servidor guarda pero la respuesta se pierde. 2.º: la respuesta llega 4 s tarde (límite: 1 s).
+        scripted.then(.storeThenFail(.outcomeUnknown), .pass, .delayResult(.seconds(4)))
+        let outbox = InMemoryOutboxStore(), recorder = StateRecorder()
+        let engine = MessageSyncEngine(me: a.id, outbox: outbox, repository: scripted, configuration: .init(
+            attemptTimeout: .seconds(1), overlapGrace: .seconds(20),
+            retry: RetryPolicy(maxAttempts: 1, baseDelay: .milliseconds(200), maxDelay: .seconds(1), jitter: 0), offlinePoll: .milliseconds(200)))
+        let watching = Task { for await entries in await engine.updates() { await recorder.record(entries) } }
+        let lost = try await engine.send(OutgoingMessage(id: ULIDGenerator.shared.next(), conversationID: cid, senderID: a.id, body: try MessageBody("respuesta perdida")))
+        let late = try await engine.send(OutgoingMessage(id: ULIDGenerator.shared.next(), conversationID: cid, senderID: a.id, body: try MessageBody("respuesta tardía")))
+        #expect(await engine.waitUntilIdle(timeout: .seconds(60)))
+
+        #expect(scripted.calls == [lost.id, lost.id, late.id], "La transacción tardía no se duplicó")
+        #expect(try await Self.storedCount(cid) == 2)
+        let metrics = await engine.metrics
+        #expect(metrics.alreadyStored == 1 && metrics.timeouts == 1 && metrics.lateReceipts == 1)
+        let histories = await recorder.history
+        for id in [lost.id, late.id] {
+            let states = histories[id] ?? []
+            let neverFailed = !states.contains { if case .failed = $0 { true } else { false } }
+            let sentIsFinal = states.last?.isSent == true && (states.firstIndex(where: \.isSent).map { states[$0...].allSatisfy(\.isSent) } ?? false)
+            #expect(neverFailed && sentIsFinal, "\(states)")
+        }
+        print("EVIDENCIA C3 confirmaciones: perdida → reintento alreadyStored · tardía (4 s, límite 1 s) → recibo aplicado sin segunda transacción · 2 documentos · métricas \(metrics)")
+        watching.cancel()
+    }
+
+    // MARK: Criterios 3 y 7
+
+    @Test("300 mensajes acumulados durante la desconexión: puesta al día por páginas, sin huecos ni duplicados")
+    func accumulatedThreeHundred() async throws {
+        let a = try await Self.peer("acua", proxied: false), b = try await Self.peer("acub", proxied: true)
+        let cid = try await Self.conversation(a, b)
+        for i in 0..<5 { _ = try await a.repository.store(OutgoingMessage(id: ULIDGenerator.shared.next(), conversationID: cid, senderID: a.id, body: try MessageBody("previo \(i)"))) }
+
+        // B se pone al día y después se cierra.
+        let firstCache = FileMessageCache(identityDirectory: b.directory)
+        try await ConversationSynchronizer(conversation: cid, repository: b.repository, cache: firstCache).catchUp()
+        #expect(await firstCache.all(cid).count == 5)
+        b.set(.refuse)
+
+        // A envía 300 mientras B está desconectado (10 a la vez).
+        let sendStart = ContinuousClock.now
+        for batch in 0..<30 {
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                for i in 0..<10 {
+                    group.addTask {
+                        _ = try await a.repository.store(OutgoingMessage(id: ULIDGenerator.shared.next(), conversationID: cid, senderID: a.id, body: try MessageBody("acumulado \(batch * 10 + i)")))
+                    }
+                }
+                try await group.waitForAll()
+            }
+        }
+        let sending = ContinuousClock.now - sendStart
+
+        // B se relanza todavía sin conexión: ve su caché; después vuelve la red y se pone al día.
+        let cache = FileMessageCache(identityDirectory: b.directory)
+        let sync = ConversationSynchronizer(conversation: cid, repository: b.repository, cache: cache)
+        #expect(await sync.cached().count == 5, "Sin red, el historial guardado se ve")
+        let catchUpStart = ContinuousClock.now
+        let running = Task { await sync.run() }
+        try await Task.sleep(for: .seconds(2))
+        b.set(.forward)
+        let server = try await Self.serverTimeline(a.repository, cid)
+        #expect(server.count == 305)
+        var synced = false
+        for _ in 0..<1_200 where !synced {
+            try await Task.sleep(for: .milliseconds(100))
+            synced = await cache.syncedThrough(cid) == server.last?.cursor
+        }
+        let catchUp = ContinuousClock.now - catchUpStart
+        running.cancel()
+
+        let cached = await cache.all(cid)
+        #expect(cached.map(\.id) == server.map(\.id), "Igual que el servidor: sin huecos y en orden")
+        #expect(Set(cached.map(\.id)).count == 305)
+        #expect(synced, "El cursor llega al último mensaje confirmado")
+        // Persistido: otra instancia ve lo mismo.
+        let reread = await FileMessageCache(identityDirectory: b.directory).all(cid)
+        #expect(reread.map(\.id) == server.map(\.id))
+        let metrics = await sync.metrics
+        print("EVIDENCIA C3 300 acumulados: caché = servidor (305, sin huecos ni duplicados) · páginas \(metrics.catchUpPages) con \(metrics.catchUpMessages) mensajes · emisiones en vivo \(metrics.liveEmissions) · reconexiones \(metrics.reconnections) · envío de los 300 \(Self.seconds(sending)) · puesta al día (incluye 2 s sin red) \(Self.seconds(catchUp))")
+    }
+
+    // MARK: Criterio 8
+
+    @Test("Aislamiento: sin red la interfaz solo ve la caché propia; la caché del SDK nunca se emite ni se comparte entre identidades")
+    func cacheIsolation() async throws {
+        let a = try await Self.peer("isoa", proxied: false), b = try await Self.peer("isob", proxied: true)
+        let cid = try await Self.conversation(a, b)
+        for i in 0..<3 { _ = try await a.repository.store(OutgoingMessage(id: ULIDGenerator.shared.next(), conversationID: cid, senderID: a.id, body: try MessageBody("aislado \(i)"))) }
+
+        // B recibe (la caché del SDK de B y su caché propia tienen los 3 mensajes).
+        let ownCache = FileMessageCache(identityDirectory: b.directory)
+        try await ConversationSynchronizer(conversation: cid, repository: b.repository, cache: ownCache).catchUp()
+        var live = b.repository.live(in: cid, after: nil).makeAsyncIterator()
+        #expect(try await live.next()?.count == 3)
+
+        b.set(.refuse)
+        // Con el servidor caído, un listener nuevo solo tendría instantáneas de la caché del SDK: no emite nada.
+        let silent = Inbox()
+        await silent.start(b.repository, cid)
+        try await Task.sleep(for: .seconds(3))
+        #expect(await silent.isEmpty, "La caché del SDK no llega a la interfaz")
+        await silent.stop()
+        // Las páginas exigen el servidor.
+        do throws(MessagingError) {
+            _ = try await b.repository.page(in: cid, after: nil, limit: 10)
+            Issue.record("Sin servidor, la página no debía resolverse desde la caché del SDK")
+        } catch {
+            #expect([.offline, .transient].contains(error))
+        }
+        // La caché propia sí está disponible sin red.
+        #expect(await ownCache.all(cid).count == 3)
+        // Otra identidad en el mismo dispositivo (otra carpeta) no ve nada, aunque la caché del SDK sí lo tenga.
+        let otherIdentity = try LocalMessagingStorage.directory(for: a.id, root: b.directory.deletingLastPathComponent())
+        let foreign = ConversationSynchronizer(conversation: cid, repository: b.repository, cache: FileMessageCache(identityDirectory: otherIdentity))
+        #expect(await foreign.cached().isEmpty)
+        b.set(.forward)
+        print("EVIDENCIA C3 aislamiento: sin red → 0 emisiones de la caché del SDK, páginas rechazadas, caché propia 3 mensajes, otra identidad 0")
+    }
+}
+
+/// `FirestoreMessageRepository` con comportamientos programables en `store` (pérdida y retraso de respuestas).
+final class FirestoreScripted: MessageRepository {
+    let base: FirestoreMessageRepository
+    private let script = Mutex<[ScriptedMessageBehavior]>([])
+    private let recorded = Mutex<[MessageID]>([])
+
+    init(_ base: FirestoreMessageRepository) { self.base = base }
+    func then(_ behaviors: ScriptedMessageBehavior...) { script.withLock { $0 += behaviors } }
+    var calls: [MessageID] { recorded.withLock { $0 } }
+
+    func store(_ message: OutgoingMessage) async throws(MessagingError) -> StoreReceipt {
+        recorded.withLock { $0.append(message.id) }
+        switch script.withLock({ $0.isEmpty ? ScriptedMessageBehavior.pass : $0.removeFirst() }) {
+        case .pass:
+            return try await base.store(message)
+        case .storeThenFail(let error):
+            _ = try await base.store(message)
+            throw error
+        case .delayResult(let delay):
+            let receipt = try await base.store(message)
+            try? await Task.sleep(for: delay)
+            return receipt
+        }
+    }
+
+    func page(in id: ConversationID, after: MessageCursor?, limit: Int) async throws(MessagingError) -> MessagePage {
+        try await base.page(in: id, after: after, limit: limit)
+    }
+    func page(in id: ConversationID, before: MessageCursor?, limit: Int) async throws(MessagingError) -> MessagePage {
+        try await base.page(in: id, before: before, limit: limit)
+    }
+    func live(in id: ConversationID, after: MessageCursor?) -> MessagingStream<[ServerMessage]> { base.live(in: id, after: after) }
+}
+
+enum ScriptedMessageBehavior: Sendable {
+    case pass
+    case storeThenFail(MessagingError)
+    case delayResult(Duration)
+}
+
+/// Bandera de red para el motor.
+final class NetworkFlag: Sendable {
+    private let online = Mutex(true)
+    init(_ value: Bool) { online.withLock { $0 = value } }
+    func set(_ value: Bool) { online.withLock { $0 = value } }
+    var isOnline: Bool { online.withLock { $0 } }
+}
+
+/// Registra cada estado publicado de un mensaje.
+actor StateRecorder {
+    private(set) var history: [MessageID: [OutgoingState]] = [:]
+    func record(_ entries: [OutboxEntry]) {
+        for entry in entries where history[entry.id]?.last != entry.state { history[entry.id, default: []].append(entry.state) }
+    }
+}

@@ -362,6 +362,7 @@ actor Inbox {
 
     private func fail(_ error: MessagingError) { failure = error }
 
+    var isEmpty: Bool { messages.isEmpty }
     func message(_ id: MessageID) -> ServerMessage? { messages[id] }
     func arrival(_ id: MessageID) -> ContinuousClock.Instant? { arrivals[id] }
 

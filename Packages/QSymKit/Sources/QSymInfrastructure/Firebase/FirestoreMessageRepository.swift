@@ -1,6 +1,7 @@
 @preconcurrency import FirebaseFirestore
 import Foundation
 import os
+import Synchronization
 import QSymCore
 import QSymIdentity
 import QSymMessaging
@@ -48,6 +49,55 @@ public enum FirestoreMessageSchema {
         if isFromCache { return .ignoreFromCache }
         return .accept
     }
+
+    /// Instantánea del listener sin tipos de Firebase (para el tratamiento único y sus pruebas).
+    struct Snapshot {
+        let isFromCache: Bool
+        let hasPendingWrites: Bool
+        let documents: [(id: String, data: [String: Any])]
+    }
+
+    /// **Tratamiento único de cada instantánea** (§16.2): los mensajes que se emiten, o `nil` si
+    /// la instantánea no se emite (caché del SDK o escrituras pendientes). Lo emitido se guarda en
+    /// la caché propia por ID y mueve el cursor; lo no emitido no toca ni la caché ni el cursor.
+    static func emission(for snapshot: Snapshot, in conversation: ConversationID) -> [ServerMessage]? {
+        switch disposition(isFromCache: snapshot.isFromCache, hasPendingWrites: snapshot.hasPendingWrites) {
+        case .accept:
+            return snapshot.documents.compactMap { message(id: $0.id, conversationID: conversation, data: $0.data) }
+        case .ignoreFromCache, .ignorePendingWrites:
+            return nil
+        }
+    }
+}
+
+/// Reintentos internos de las transacciones del SDK (seguimiento de C3): cuántas veces se ejecutó
+/// el cuerpo de cada transacción. 1 = sin reintentos por contención. Sin datos personales.
+public final class FirestoreTransactionMetrics: Sendable {
+    public static let shared = FirestoreTransactionMetrics()
+    private let runs = Mutex<[String: [Int]]>([:])
+
+    public func record(_ operation: String, runs count: Int) {
+        runs.withLock { $0[operation, default: []].append(count) }
+    }
+
+    /// Por operación: número de transacciones y ejecuciones del cuerpo.
+    public func snapshot() -> [String: [Int]] { runs.withLock { $0 } }
+
+    public func reset() { runs.withLock { $0 = [:] } }
+
+    /// Resumen legible: «operación: N transacciones, M ejecuciones (máx. K)».
+    public func summary() -> String {
+        snapshot().sorted { $0.key < $1.key }.map { operation, counts in
+            "\(operation): \(counts.count) transacciones, \(counts.reduce(0, +)) ejecuciones del cuerpo (máx. \(counts.max() ?? 0))"
+        }.joined(separator: " · ")
+    }
+}
+
+/// Contador que se puede capturar en el cuerpo de una transacción (se ejecuta en otra cola).
+final class TransactionRunCounter: Sendable {
+    private let count = Mutex(0)
+    func increment() { count.withLock { $0 += 1 } }
+    var value: Int { count.withLock { $0 } }
 }
 
 extension QSymMessaging.ServerTimestamp {
@@ -112,6 +162,7 @@ public final class FirestoreMessageRepository: MessageRepository, @unchecked Sen
         let body = message.body.text
         let bodyBytes = message.body.utf8Bytes
         let clientCreatedAt = Timestamp(date: message.clientCreatedAt)
+        let runs = TransactionRunCounter()
 
         // 1–2. Transacción: leer y, solo si no existe, crear. Ejecutarla varias veces no cambia nada.
         let alreadyStored: Bool = try await withTimeout(storeTimeout, onTimeout: .outcomeUnknown) {
@@ -119,6 +170,7 @@ public final class FirestoreMessageRepository: MessageRepository, @unchecked Sen
             options.maxAttempts = Self.maxTransactionAttempts
             return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Bool, any Error>) in
                 database.runTransaction(with: options, block: { transaction, errorPointer -> Any? in
+                    runs.increment()
                     do {
                         let snapshot = try transaction.getDocument(ref)
                         if snapshot.exists {
@@ -142,6 +194,7 @@ public final class FirestoreMessageRepository: MessageRepository, @unchecked Sen
                         return nil
                     }
                 }, completion: { result, error in
+                    FirestoreTransactionMetrics.shared.record("storeMessage", runs: runs.value)
                     if let error { continuation.resume(throwing: error) } else { continuation.resume(returning: (result as? NSNumber)?.boolValue ?? false) }
                 })
             }
@@ -214,16 +267,16 @@ public final class FirestoreMessageRepository: MessageRepository, @unchecked Sen
                 return
             }
             guard let snapshot else { return }
-            switch FirestoreMessageSchema.disposition(isFromCache: snapshot.metadata.isFromCache, hasPendingWrites: snapshot.metadata.hasPendingWrites) {
-            case .accept:
-                let messages = snapshot.documents.compactMap {
-                    FirestoreMessageSchema.message(id: $0.documentID, conversationID: id, data: $0.data())
-                }
-                continuation.yield(.success(messages))
-            case .ignoreFromCache:
-                break
-            case .ignorePendingWrites:
+            let plain = FirestoreMessageSchema.Snapshot(
+                isFromCache: snapshot.metadata.isFromCache,
+                hasPendingWrites: snapshot.metadata.hasPendingWrites,
+                documents: snapshot.documents.map { (id: $0.documentID, data: $0.data()) }
+            )
+            if plain.hasPendingWrites {
                 Self.log.error("Instantánea de mensajes con escrituras pendientes: la mensajería no debe encolar escrituras")
+            }
+            if let messages = FirestoreMessageSchema.emission(for: plain, in: id) {
+                continuation.yield(.success(messages))
             }
         }
         let box = MessageRegistrationBox(registration)

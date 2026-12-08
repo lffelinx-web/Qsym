@@ -127,20 +127,51 @@ final class QSymUITests: XCTestCase {
         print("EVIDENCIA diagnóstico: sesión \(masked) · huella \(fingerprint) · asociaciones \(accountsBefore) → \(accountsAfter)")
     }
 
-    // MARK: Prueba principal
+    // MARK: Identidad (antes test01, dividida en C3 en cinco pruebas con la misma cobertura)
 
+    /// Datos de la identidad creada en test01a que usan las siguientes (se ejecutan en orden alfabético
+    /// en el mismo simulador).
+    private struct CreatedIdentity {
+        let qsymID: String
+        let username: String
+        let uid: String
+        let totalAccounts: Int
+        let suffix: String
+    }
+
+    @MainActor private static var created: CreatedIdentity?
+
+    /// Cronómetro por fases: imprime cada fase al terminarla (si una prueba falla, quedan las anteriores).
     @MainActor
-    func test01_IdentityPersistsAcrossRealRelaunches() async throws {
-        // Instrumentación (C2): tiempo de cada fase, impreso al terminarla, para localizar dónde se
-        // concentra la duración de esta prueba (109–189 s en CI). Si falla, quedan las fases completadas.
-        let testStart = ContinuousClock.now
-        var lapStart = testStart
+    private final class Laps {
+        private let test: String
+        private let start = ContinuousClock.now
+        private var last = ContinuousClock.now
+        init(_ test: String) { self.test = test }
         func lap(_ name: String) {
             let now = ContinuousClock.now
-            print("EVIDENCIA test01 tiempos · \(name): \(Self.ms(now - lapStart)) (acumulado \(Self.ms(now - testStart)))")
-            lapStart = now
+            print("EVIDENCIA \(test) tiempos · \(name): \(QSymUITests.ms(now - last)) (acumulado \(QSymUITests.ms(now - start)))")
+            last = now
         }
+    }
 
+    @MainActor
+    private func requireCreated() throws -> CreatedIdentity {
+        try XCTUnwrap(Self.created, "Requiere la identidad creada en test01a")
+    }
+
+    /// Arranque en línea hasta el perfil de la identidad existente.
+    @MainActor
+    private func launchToProfile(_ identity: CreatedIdentity) -> XCUIApplication {
+        let app = launch(online)
+        XCTAssertTrue(element(app, "profileQSymID").waitForExistence(timeout: 60))
+        XCTAssertEqual(text(app, "profileQSymID"), identity.qsymID)
+        return app
+    }
+
+    @MainActor
+    func test01a_CreateIdentityAndRelaunch() async throws {
+        let laps = Laps("test01a")
         let suffix = String(UUID().uuidString.lowercased().filter(\.isLetter).prefix(6))
         let username = "ada_demo_\(suffix)"
 
@@ -148,18 +179,16 @@ final class QSymUITests: XCTestCase {
         var app = launch(online)
         XCTAssertTrue(element(app, "createIdentityTitle").waitForExistence(timeout: 60), "Primer arranque: se espera la pantalla de creación")
         shot("01-bienvenida")
-        lap("1a primer arranque hasta la pantalla de creación")
+        laps.lap("1a primer arranque hasta la pantalla de creación")
 
-        let displayField = element(app, "displayNameField")
-        typeReliably(displayField, "Ada Prueba")
-        let usernameField = element(app, "usernameField")
-        typeReliably(usernameField, username)
+        typeReliably(element(app, "displayNameField"), "Ada Prueba")
+        typeReliably(element(app, "usernameField"), username)
         shot("02-creacion-identidad")
-        lap("1b escritura del formulario")
+        laps.lap("1b escritura del formulario")
         element(app, "createIdentityButton").tap()
 
         XCTAssertTrue(element(app, "profileQSymID").waitForExistence(timeout: 60))
-        lap("1c creación de la identidad hasta el perfil")
+        laps.lap("1c creación de la identidad hasta el perfil")
         let qsymID = text(app, "profileQSymID")
         XCTAssertEqual(text(app, "profileUsername"), "@\(username)")
         shot("03-perfil")
@@ -172,7 +201,7 @@ final class QSymUITests: XCTestCase {
         XCTAssertEqual(before.count, 1, "Una sola asociación UID → QSym ID")
         let uid = try XCTUnwrap(before.first)
         let totalBefore = try await Self.allAccountsCount()
-        lap("1d código QR y verificación administrativa")
+        laps.lap("1d código QR y verificación administrativa")
 
         // 2. Cierre y relanzamiento real (nuevo proceso).
         app.terminate()
@@ -187,11 +216,19 @@ final class QSymUITests: XCTestCase {
         XCTAssertEqual(totalAfterRelaunch, totalBefore, "El relanzamiento no crea identidades")
         print("EVIDENCIA relanzamiento: QSym ID \(qsymID) · @\(username) · UID \(uid.prefix(6))… · asociaciones totales \(totalBefore) → \(totalAfterRelaunch)")
         shot("05-relanzada")
-        lap("2 cierre y relanzamiento con restauración")
+        laps.lap("2 cierre y relanzamiento con restauración")
+        app.terminate()
+        Self.created = CreatedIdentity(qsymID: qsymID, username: username, uid: uid, totalAccounts: totalBefore, suffix: suffix)
+    }
+
+    @MainActor
+    func test01b_OfflineLaunchKeepsIdentityAndReconnects() async throws {
+        let identity = try requireCreated()
+        let laps = Laps("test01b")
+        let rawID = identity.qsymID.replacingOccurrences(of: "-", with: "")
 
         // 3. Arranque sin conexión: nunca se ofrece crear otra identidad.
-        app.terminate()
-        app = launch(offline)
+        var app = launch(offline)
         var offlineOutcome = "ninguno"
         for _ in 0..<60 {
             if element(app, "profileQSymID").exists { offlineOutcome = "identidad en caché"; break }
@@ -202,46 +239,60 @@ final class QSymUITests: XCTestCase {
         XCTAssertNotEqual(offlineOutcome, "ninguno")
         XCTAssertFalse(element(app, "createIdentityTitle").exists)
         if offlineOutcome == "identidad en caché" {
-            XCTAssertEqual(text(app, "profileQSymID"), qsymID)
+            XCTAssertEqual(text(app, "profileQSymID"), identity.qsymID)
             XCTAssertTrue(element(app, "offlineBanner").exists)
         }
         print("EVIDENCIA arranque sin conexión: \(offlineOutcome)")
         shot("06-sin-conexion")
-        lap("3 arranque sin conexión (\(offlineOutcome))")
+        laps.lap("3 arranque sin conexión (\(offlineOutcome))")
         let totalOffline = try await Self.allAccountsCount()
-        XCTAssertEqual(totalOffline, totalBefore)
+        XCTAssertEqual(totalOffline, identity.totalAccounts)
 
         // 4. Vuelve la conexión: misma identidad, confirmada.
         app.terminate()
-        app = launch(online)
-        XCTAssertTrue(element(app, "profileQSymID").waitForExistence(timeout: 60))
-        XCTAssertEqual(text(app, "profileQSymID"), qsymID)
+        app = launchToProfile(identity)
         XCTAssertFalse(element(app, "offlineBanner").exists)
         let afterReconnect = try await Self.accounts(qsymId: rawID)
-        XCTAssertEqual(afterReconnect, [uid])
-        lap("4 vuelta de la conexión")
+        XCTAssertEqual(afterReconnect, [identity.uid])
+        laps.lap("4 vuelta de la conexión")
+        app.terminate()
+    }
 
-        // 5. Búsqueda exacta.
+    @MainActor
+    func test01c_ExactSearch() async throws {
+        let identity = try requireCreated()
+        let laps = Laps("test01c")
+        let app = launchToProfile(identity)
+        laps.lap("arranque hasta el perfil")
+
+        // 5. Búsqueda exacta y sin resultado.
         app.swipeUp()
         element(app, "openSearchButton").tap()
         let search = element(app, "searchField")
         XCTAssertTrue(search.waitForExistence(timeout: 10))
-        typeReliably(search, "@\(username)")
+        typeReliably(search, "@\(identity.username)")
         element(app, "searchSubmitButton").tap()
         XCTAssertTrue(element(app, "searchResult").waitForExistence(timeout: 30))
         shot("07-busqueda")
+        laps.lap("5a búsqueda exacta")
         typeReliably(search, String(repeating: XCUIKeyboardKey.delete.rawValue, count: 40))
-        search.typeText("@nadie_\(suffix)")
+        search.typeText("@nadie_\(identity.suffix)")
         element(app, "searchSubmitButton").tap()
         XCTAssertTrue(element(app, "searchNotFound").waitForExistence(timeout: 30))
         shot("08-busqueda-sin-resultado")
+        laps.lap("5b búsqueda sin resultado")
         app.terminate()
-        lap("5 búsqueda exacta y sin resultado")
+    }
+
+    @MainActor
+    func test01d_UnresolvedAndConfigurationErrors() async throws {
+        _ = try requireCreated()
+        let laps = Laps("test01d")
 
         // 6. Estado sin resolver: sesión existente, sin caché disponible (otro proyecto) y sin red.
         var unresolvedEnv = offline
         unresolvedEnv["QSYM_FIREBASE_PROJECT_ID"] = "demo-qsym-sin-cache"
-        app = launch(unresolvedEnv)
+        var app = launch(unresolvedEnv)
         var sawUnresolved = false
         for _ in 0..<60 {
             if element(app, "unresolvedScreen").exists { sawUnresolved = true; break }
@@ -251,15 +302,19 @@ final class QSymUITests: XCTestCase {
         XCTAssertTrue(sawUnresolved)
         shot("09-error-sin-resolver")
         app.terminate()
-        lap("6 estado sin resolver")
+        laps.lap("6 estado sin resolver")
 
         // 7. Error de configuración: modo remoto sin GoogleService-Info.plist (la CI no lo tiene).
         app = launch(["QSYM_BACKEND": "remote"])
         XCTAssertTrue(element(app, "configurationErrorScreen").waitForExistence(timeout: 20))
         shot("10-error-configuracion")
         app.terminate()
-        lap("7 error de configuración")
+        laps.lap("7 error de configuración")
+    }
 
+    @MainActor
+    func test01e_HomeScreenIcon() async throws {
+        let laps = Laps("test01e")
         // 8. Icono oficial V2 en la pantalla de inicio.
         XCUIDevice.shared.press(.home)
         try await Task.sleep(for: .seconds(2))
@@ -271,7 +326,7 @@ final class QSymUITests: XCTestCase {
         }
         XCTAssertTrue(icon.exists && icon.isHittable, "El icono de QSym debe verse en la pantalla de inicio")
         shot("11-icono-v2")
-        lap("8 icono en la pantalla de inicio")
+        laps.lap("8 icono en la pantalla de inicio")
     }
 
     // MARK: C2 — conversación: enviar y recibir en tiempo real
@@ -342,6 +397,116 @@ final class QSymUITests: XCTestCase {
         XCTAssertTrue(element(app, "composeError").waitForExistence(timeout: 5))
         let finalCount = try await Self.documents("conversations/\(cid)/messages").count
         XCTAssertEqual(finalCount, 2, "El texto vacío no crea documentos")
+        app.terminate()
+    }
+
+    // MARK: C3 — historial sin red y pendientes que sobreviven al relanzamiento
+
+    /// Abre la conversación con una identidad sembrada desde la búsqueda.
+    @MainActor
+    private func openConversation(_ app: XCUIApplication, username: String) {
+        app.swipeUp()
+        element(app, "openSearchButton").tap()
+        let search = element(app, "searchField")
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        typeReliably(search, "@\(username)")
+        element(app, "searchSubmitButton").tap()
+        XCTAssertTrue(element(app, "sendMessageButton").waitForExistence(timeout: 30))
+        element(app, "sendMessageButton").tap()
+        XCTAssertTrue(element(app, "messageField").waitForExistence(timeout: 30))
+    }
+
+    /// Desde el perfil: «Conversaciones» → la única fila.
+    @MainActor
+    private func openFromList(_ app: XCUIApplication) {
+        app.swipeUp()
+        let button = element(app, "openConversationsButton")
+        XCTAssertTrue(button.waitForExistence(timeout: 10))
+        button.tap()
+        let row = element(app, "conversationRow")
+        XCTAssertTrue(row.waitForExistence(timeout: 30), "La lista muestra la conversación")
+        row.tap()
+        XCTAssertTrue(element(app, "messageField").waitForExistence(timeout: 30))
+    }
+
+    @MainActor
+    private func messageCount(_ cid: String, body: String) async throws -> Int {
+        try await Self.documents("conversations/\(cid)/messages").filter {
+            (($0["fields"] as? [String: [String: Any]])?["body"]?["stringValue"] as? String) == body
+        }.count
+    }
+
+    @MainActor
+    func test03_OfflineHistoryAndPendingSurviveRelaunch() async throws {
+        let laps = Laps("test03")
+        let suffix = String(UUID().uuidString.lowercased().filter(\.isLetter).prefix(6))
+
+        // 1. En línea: conversación con una identidad sembrada, un mensaje enviado y una respuesta.
+        var app = launch(online)
+        let profileID = element(app, "profileQSymID"), create = element(app, "createIdentityTitle")
+        for _ in 0..<60 where !profileID.exists && !create.exists { try await Task.sleep(for: .seconds(1)) }
+        if create.exists {
+            typeReliably(element(app, "displayNameField"), "Eva Prueba")
+            typeReliably(element(app, "usernameField"), "eva_demo_\(suffix)")
+            element(app, "createIdentityButton").tap()
+        }
+        XCTAssertTrue(profileID.waitForExistence(timeout: 60))
+        let myID = text(app, "profileQSymID").replacingOccurrences(of: "-", with: "")
+        let neoUsername = "neo_demo_\(suffix)"
+        let neoID = try await Self.seedIdentity(username: neoUsername, displayName: "Neo Prueba")
+        let cid = "dm1_" + [myID, neoID].sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }.joined(separator: "_")
+        openConversation(app, username: neoUsername)
+        typeReliably(element(app, "messageField"), "Mensaje con conexión")
+        element(app, "messageSendButton").tap()
+        XCTAssertTrue(element(app, "messageStatusSent").waitForExistence(timeout: 30))
+        let reply = "Respuesta guardada para leer sin red"
+        try await Self.seedMessage(cid: cid, sender: neoID, body: reply)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == %@", reply)).firstMatch.waitForExistence(timeout: 15))
+        // Se visita la lista en línea para que también esté disponible sin red.
+        app.navigationBars.buttons.firstMatch.tap()
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(element(app, "profileQSymID").waitForExistence(timeout: 10))
+        openFromList(app)
+        app.terminate()
+        laps.lap("1 conversación en línea con historial")
+
+        // 2. Sin conexión: el historial se lee de la caché propia y el nuevo mensaje queda pendiente.
+        app = launch(offline)
+        XCTAssertTrue(element(app, "profileQSymID").waitForExistence(timeout: 60), "Sin conexión, la identidad se restaura desde la caché")
+        let offlineApp = app
+        openFromList(offlineApp)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == %@", reply)).firstMatch.waitForExistence(timeout: 15), "Historial sin internet")
+        shot("15-historial-sin-conexion")
+        let pendingText = "Escrito sin conexión"
+        typeReliably(element(app, "messageField"), pendingText)
+        element(app, "messageSendButton").tap()
+        XCTAssertTrue(element(app, "messageStatusPending").waitForExistence(timeout: 10), "Guardado y visible como pendiente")
+        shot("16-pendiente-sin-conexion")
+        let whileOffline = try await messageCount(cid, body: pendingText)
+        XCTAssertEqual(whileOffline, 0, "Sin conexión no llega al servidor")
+        app.terminate() // cierre con un pendiente
+        laps.lap("2 sin conexión: historial y pendiente")
+
+        // 3. Relanzamiento en línea: el pendiente se envía solo, una vez, sin abrir la conversación.
+        let relaunchStart = ContinuousClock.now
+        app = launch(online)
+        XCTAssertTrue(element(app, "profileQSymID").waitForExistence(timeout: 60))
+        var delivered = 0
+        for _ in 0..<60 where delivered == 0 {
+            try await Task.sleep(for: .seconds(1))
+            delivered = try await messageCount(cid, body: pendingText)
+        }
+        XCTAssertEqual(delivered, 1, "El pendiente se envía tras relanzar, exactamente una vez")
+        print("EVIDENCIA test03 recuperación tras relanzar: pendiente entregado en \(Self.ms(ContinuousClock.now - relaunchStart)) desde el arranque")
+        openFromList(app)
+        let pendingBubble = app.staticTexts.matching(NSPredicate(format: "label == %@", pendingText)).firstMatch
+        XCTAssertTrue(pendingBubble.waitForExistence(timeout: 15))
+        XCTAssertTrue(element(app, "messageStatusSent").waitForExistence(timeout: 15))
+        XCTAssertFalse(element(app, "messageStatusPending").exists, "Ya no queda nada pendiente")
+        shot("17-enviado-tras-relanzar")
+        let total = try await Self.documents("conversations/\(cid)/messages").count
+        XCTAssertEqual(total, 3, "Enviado, respuesta y el pendiente: sin duplicados")
+        laps.lap("3 relanzamiento en línea y entrega")
         app.terminate()
     }
 

@@ -15,6 +15,7 @@ final class StubMessageRepository: MessageRepository {
         var inFlight = 0
         var maxInFlight = 0
         var initialPage: [ServerMessage] = []
+        var older: [ServerMessage] = []
         var liveAfter: [MessageCursor?] = []
         var liveContinuation: MessagingStream<[ServerMessage]>.Continuation?
         var nextSecond: Int64 = 100
@@ -29,6 +30,7 @@ final class StubMessageRepository: MessageRepository {
     }
 
     func enqueue(_ result: Result<StoreReceipt, MessagingError>) { state.withLock { $0.results.append(result) } }
+    func setOlder(_ messages: [ServerMessage]) { state.withLock { $0.older = messages } }
     func hold() { state.withLock { $0.holdStores = true } }
     /// Libera el `store` retenido (espera a que llegue, hasta 2 s).
     func releaseOne() async {
@@ -68,7 +70,10 @@ final class StubMessageRepository: MessageRepository {
     }
 
     func page(in id: ConversationID, before: MessageCursor?, limit: Int) async throws(MessagingError) -> MessagePage {
-        MessagePage(messages: state.withLock { $0.initialPage }, isComplete: true)
+        state.withLock { s in
+            guard let before else { return MessagePage(messages: s.initialPage, isComplete: s.older.isEmpty) }
+            return MessagePage(messages: s.older.filter { $0.cursor < before }.suffix(limit).map { $0 }, isComplete: true)
+        }
     }
 
     func live(in id: ConversationID, after: MessageCursor?) -> MessagingStream<[ServerMessage]> {
@@ -104,159 +109,170 @@ private func waitUntil(sourceLocation: SourceLocation = #_sourceLocation, _ cond
     if !condition() { Issue.record("La condición no se cumplió a tiempo", sourceLocation: sourceLocation) }
 }
 
+private let fastRetry = MessageSyncEngine.Configuration(
+    attemptTimeout: .seconds(5), overlapGrace: .seconds(1),
+    retry: RetryPolicy(maxAttempts: 1, baseDelay: .milliseconds(20), maxDelay: .milliseconds(50), jitter: 0),
+    offlinePoll: .milliseconds(20)
+)
+
 @MainActor
-@Suite("C2 · ConversationViewModel: envío y recepción")
+@Suite("C2–C3 · ConversationViewModel: envío, estados, caché y sin red")
 struct ConversationMessagingTests {
-    private func ready(_ messages: StubMessageRepository) async -> ConversationViewModel {
-        let ctx = ConversationsContext(
-            me: me, conversations: StubConversationRepository(open: .success(readyConversation())),
-            messages: messages, identities: StubIdentityRepository(restore: [.success(.noSession)])
-        )
-        let vm = ctx.makeConversation(with: other)
-        await vm.open()
-        return vm
+    struct Fixture {
+        let messages: StubMessageRepository
+        let outbox = InMemoryOutboxStore()
+        let cache = InMemoryMessageCache()
+        let session: MessagingSession
+        let conversations: StubConversationRepository
+
+        init(messages: StubMessageRepository = StubMessageRepository(), open: Result<DirectConversation, MessagingError> = .success(readyConversation())) {
+            self.messages = messages
+            self.conversations = StubConversationRepository(open: open)
+            self.session = MessagingSession(me: me.qsymID, repository: messages, outbox: outbox, cache: cache, engineConfiguration: fastRetry)
+        }
+
+        @MainActor
+        func viewModel() -> ConversationViewModel {
+            ConversationsContext(me: me, conversations: conversations, messaging: session, identities: StubIdentityRepository(restore: [.success(.noSession)]))
+                .makeConversation(with: other)
+        }
     }
 
-    @Test("Enviar: pendiente hasta el recibo; «Enviado» solo con la hora del servidor")
-    func sentOnlyWithReceipt() async {
-        let messages = StubMessageRepository()
-        messages.hold()
-        let vm = await ready(messages)
-        vm.draft = "  Hola Bea  "
-        vm.send()
-        #expect(vm.draft.isEmpty)
+    @Test("Persistir antes de mostrar: el pendiente aparece solo después de guardarse en el outbox")
+    func persistsBeforeShowing() async {
+        let fx = Fixture()
+        fx.messages.hold()
+        let vm = fx.viewModel()
+        await vm.open()
+        vm.draft = "Hola Bea"
+        await vm.send()
+        let stored = await fx.outbox.entries()
+        #expect(stored.map(\.message.body.text) == ["Hola Bea"], "Ya está en el outbox cuando aparece")
         #expect(vm.items.map(\.status) == [.pending])
-        #expect(vm.items.first?.body == "Hola Bea")
-        #expect(vm.items.first?.serverCreatedAt == nil)
-        await waitUntil { messages.stored.count == 1 }
+        #expect(vm.draft.isEmpty)
+        await fx.messages.releaseOne()
+        await fx.session.engine.stop()
+    }
 
-        // El eco en vivo llega ANTES que el recibo: posición definitiva, pero sigue pendiente.
-        let sentID = messages.stored[0].id
-        let receiving = Task { await vm.receive() }
-        await waitUntil { messages.liveAfter.count == 1 }
-        messages.emit([ServerMessage(id: sentID, conversationID: conversationID, senderID: me.qsymID, body: "Hola Bea", serverCreatedAt: ServerTimestamp(seconds: 101, nanos: 0))])
+    @Test("Si el outbox no puede guardar (sin espacio), no aparece, no se envía y el texto se conserva")
+    func storageFailureKeepsDraft() async {
+        let fx = Fixture()
+        fx.outbox.setWriteFailure(.insufficientStorage)
+        let vm = fx.viewModel()
+        await vm.open()
+        vm.draft = "No cabe"
+        await vm.send()
+        #expect(vm.items.isEmpty)
+        #expect(vm.draft == "No cabe", "El texto no se descarta")
+        #expect(vm.composeError == LocalStoreError.insufficientStorage.errorDescription)
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(fx.messages.stored.isEmpty)
+        #expect(await fx.outbox.entries().isEmpty)
+    }
+
+    @Test("«Enviado» solo con el recibo; el eco en vivo antes del recibo sigue pendiente")
+    func sentOnlyWithReceipt() async {
+        let fx = Fixture()
+        fx.messages.hold()
+        let vm = fx.viewModel()
+        let running = Task { await vm.run() }
+        await waitUntil { fx.messages.liveAfter.count == 1 }
+        vm.draft = "Hola"
+        await vm.send()
+        await waitUntil { fx.messages.stored.count == 1 }
+        let id = fx.messages.stored[0].id
+        fx.messages.emit([ServerMessage(id: id, conversationID: conversationID, senderID: me.qsymID, body: "Hola", serverCreatedAt: ServerTimestamp(seconds: 101, nanos: 0))])
         await waitUntil { vm.items.first?.serverCreatedAt != nil }
         #expect(vm.items.map(\.status) == [.pending])
-
-        await messages.releaseOne()
+        await fx.messages.releaseOne()
         await waitUntil { vm.items.map(\.status) == [.sent] }
-        #expect(vm.items.count == 1, "Sin duplicados")
-        receiving.cancel()
+        #expect(vm.items.count == 1)
+        running.cancel()
+        await fx.session.engine.stop()
     }
 
-    @Test("Texto no válido: no se encola nada y se explica")
+    @Test("Texto no válido: no se encola nada")
     func invalidNotQueued() async {
-        let messages = StubMessageRepository()
-        let vm = await ready(messages)
+        let fx = Fixture()
+        let vm = fx.viewModel()
+        await vm.open()
         for text in ["   ", "\u{200B}", String(repeating: "a", count: 4_097)] {
             vm.draft = text
-            vm.send()
+            await vm.send()
             #expect(vm.composeError != nil)
         }
-        #expect(vm.items.isEmpty)
-        try? await Task.sleep(for: .milliseconds(50))
-        #expect(messages.stored.isEmpty)
+        #expect(await fx.outbox.entries().isEmpty)
     }
 
-    @Test("Envío en serie: nunca dos store a la vez y en el orden escrito")
-    func serial() async {
-        let messages = StubMessageRepository()
-        let vm = await ready(messages)
-        for i in 1...10 {
-            vm.draft = "m\(i)"
-            vm.send()
-        }
-        await waitUntil { vm.items.count == 10 && vm.items.allSatisfy { $0.status == .sent } }
-        #expect(messages.maxInFlight == 1)
-        #expect(messages.stored.map(\.body.text) == (1...10).map { "m\($0)" })
-        #expect(vm.items.map(\.body) == (1...10).map { "m\($0)" })
+    @Test("Sin red: una conversación ya abierta se muestra desde la caché propia, con sus pendientes")
+    func offlineFromOwnCache() async throws {
+        let fx = Fixture(open: .failure(.offline))
+        let history = [incoming("uno", second: 10), incoming("dos", second: 11)]
+        try await fx.cache.merge(history, in: conversationID)
+        let pending = OutgoingMessage(id: ULIDGenerator.shared.next(), conversationID: conversationID, senderID: me.qsymID, body: try MessageBody("pendiente"))
+        _ = try await fx.outbox.enqueue(pending)
+        let vm = fx.viewModel()
+        await vm.showCachedIfKnown()
+        await vm.open()
+        #expect(vm.phase == .ready(conversationID))
+        #expect(vm.isShowingCachedOnly)
+        #expect(vm.items.map(\.body) == ["uno", "dos", "pendiente"])
+        #expect(vm.items.last?.status == .pending)
     }
 
-    @Test("Error definitivo → «No enviado» sin reintento automático; «Reintentar» reutiliza el ID")
-    func definitiveFailureAndRetry() async {
-        let messages = StubMessageRepository()
-        messages.enqueue(.failure(.notAllowed))
-        let vm = await ready(messages)
+    @Test("Sin red y sin caché: no se puede abrir (reintentable)")
+    func offlineUnknown() async {
+        let fx = Fixture(open: .failure(.offline))
+        let vm = fx.viewModel()
+        await vm.showCachedIfKnown()
+        await vm.open()
+        #expect(vm.phase == .failed(message: MessagingError.offline.errorDescription!, retryable: true))
+    }
+
+    @Test("Error definitivo → «No enviado»; «Reintentar» reutiliza el ID; tras colisión, ID nuevo")
+    func failuresAndRetry() async {
+        let fx = Fixture()
+        fx.messages.enqueue(.failure(.notAllowed))
+        fx.messages.enqueue(.failure(.idCollision))
+        let vm = fx.viewModel()
+        let running = Task { await vm.run() }
+        await waitUntil { fx.messages.liveAfter.count == 1 }
         vm.draft = "hola"
-        vm.send()
+        await vm.send()
         await waitUntil { vm.items.first?.status == .failed(.notAllowed) }
-        let id = vm.items[0].id
-        vm.retry(id)
-        await waitUntil { vm.items.first?.status == .sent }
-        #expect(messages.stored.map(\.id) == [id, id], "Mismo ID en el reintento")
-    }
-
-    @Test("Colisión de ID → «Reintentar» genera un ID nuevo con el mismo texto")
-    func collisionRetryNewID() async {
-        let messages = StubMessageRepository()
-        messages.enqueue(.failure(.idCollision))
-        let vm = await ready(messages)
-        vm.draft = "hola"
-        vm.send()
+        let first = vm.items[0].id
+        await vm.retry(first)
         await waitUntil { vm.items.first?.status == .failed(.idCollision) }
-        let firstID = vm.items[0].id
-        vm.retry(firstID)
+        await vm.retry(first)
         await waitUntil { vm.items.first?.status == .sent }
-        let ids = messages.stored.map(\.id)
-        #expect(ids.count == 2 && ids[0] == firstID && ids[1] != firstID)
-        #expect(messages.stored.map(\.body.text) == ["hola", "hola"])
+        let ids = fx.messages.stored.map(\.id)
+        #expect(ids.count == 3 && ids[0] == first && ids[1] == first && ids[2] != first)
         #expect(vm.items.count == 1)
+        running.cancel()
+        await fx.session.engine.stop()
     }
 
-    @Test("Error reintentable detiene la cola para no adelantar mensajes posteriores")
-    func retryableStopsQueue() async {
-        let messages = StubMessageRepository()
-        messages.enqueue(.failure(.offline))
-        let vm = await ready(messages)
-        vm.draft = "primero"; vm.send()
-        await waitUntil { vm.items.first?.status == .failed(.offline) }
-        vm.draft = "segundo"; vm.send()
-        try? await Task.sleep(for: .milliseconds(50))
-        // «segundo» se envía (cola nueva), pero «primero» no se reenvía solo.
-        #expect(messages.stored.map(\.body.text).filter { $0 == "primero" }.count == 1)
-        vm.retry(vm.items.first { $0.body == "primero" }!.id)
-        await waitUntil { vm.items.allSatisfy { $0.status == .sent } }
-    }
-
-    @Test("Recepción: página inicial, después en vivo desde el último cursor del servidor; sin duplicados")
-    func receive() async {
-        let first = incoming("uno", second: 10), second = incoming("dos", second: 11)
-        let messages = StubMessageRepository(initialPage: [first, second])
-        let vm = await ready(messages)
-        let receiving = Task { await vm.receive() }
+    @Test("Recepción: caché + en vivo; repetidos fusionados por ID; historial antiguo bajo demanda")
+    func receptionAndHistory() async {
+        let older = (0..<3).map { incoming("viejo \($0)", second: Int64($0)) }
+        let recent = [incoming("uno", second: 10), incoming("dos", second: 11)]
+        let messages = StubMessageRepository(initialPage: recent)
+        messages.setOlder(older)
+        let fx = Fixture(messages: messages)
+        let vm = fx.viewModel()
+        let running = Task { await vm.run() }
         await waitUntil { messages.liveAfter.count == 1 }
-        #expect(messages.liveAfter == [second.cursor])
+        #expect(messages.liveAfter == [recent[1].cursor])
         #expect(vm.items.map(\.body) == ["uno", "dos"])
-        let allReceived = vm.items.allSatisfy { $0.status == .received }
-        #expect(allReceived)
-
         let third = incoming("tres", second: 12)
         messages.emit([third])
-        messages.emit([third, second]) // repetidos: se fusionan por ID
+        messages.emit([third, recent[1]])
         await waitUntil { vm.items.count == 3 }
-        try? await Task.sleep(for: .milliseconds(30))
-        #expect(vm.items.map(\.body) == ["uno", "dos", "tres"])
-        #expect(vm.cursor == third.cursor)
-        receiving.cancel()
-    }
-
-    @Test("Un recibo propio no mueve el cursor; al reconectar, live sigue desde el último dato del servidor")
-    func receiptDoesNotMoveCursor() async {
-        let first = incoming("uno", second: 10)
-        let messages = StubMessageRepository(initialPage: [first])
-        let vm = await ready(messages)
-        let receiving = Task { await vm.receive() }
-        await waitUntil { messages.liveAfter.count == 1 }
-        vm.draft = "mío"; vm.send()
-        await waitUntil { vm.items.last?.status == .sent }
-        #expect(vm.cursor == first.cursor)
-
-        messages.failLive(.transient)
-        await waitUntil { vm.receiveFailure?.retryable == true }
-        await receiving.value
-        let again = Task { await vm.receive() }
-        await waitUntil { messages.liveAfter.count == 2 }
-        #expect(messages.liveAfter.last == first.cursor)
-        again.cancel()
+        #expect(await fx.cache.syncedThrough(conversationID) == third.cursor)
+        #expect(vm.hasOlder)
+        await vm.loadOlder()
+        #expect(vm.items.map(\.body) == ["viejo 0", "viejo 1", "viejo 2", "uno", "dos", "tres"])
+        #expect(await fx.cache.syncedThrough(conversationID) == third.cursor, "El historial antiguo no mueve el cursor")
+        running.cancel()
     }
 }

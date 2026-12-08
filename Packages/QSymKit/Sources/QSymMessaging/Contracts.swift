@@ -78,7 +78,7 @@ public struct OutgoingMessage: Hashable, Sendable, Codable {
 }
 
 /// Mensaje confirmado por el servidor. `body` conserva los bytes exactos guardados.
-public struct ServerMessage: Hashable, Sendable {
+public struct ServerMessage: Hashable, Sendable, Codable {
     public let id: MessageID
     public let conversationID: ConversationID
     public let senderID: QSymID
@@ -108,8 +108,8 @@ public struct MessagePage: Sendable {
 }
 
 /// Recibo de `store`: sin hora del servidor no hay recibo (§6.5).
-public struct StoreReceipt: Equatable, Sendable {
-    public enum Outcome: Equatable, Sendable { case stored, alreadyStored }
+public struct StoreReceipt: Equatable, Sendable, Codable {
+    public enum Outcome: String, Equatable, Sendable, Codable { case stored, alreadyStored }
     public let outcome: Outcome
     public let serverCreatedAt: ServerTimestamp
 
@@ -136,19 +136,3 @@ public protocol MessageRepository: Sendable {
     func live(in id: ConversationID, after: MessageCursor?) -> MessagingStream<[ServerMessage]>
 }
 
-/// Outbox persistente por identidad (C3).
-public protocol OutboxStore: Sendable {
-    func enqueue(_ message: OutgoingMessage) async throws
-    func next() async throws -> OutgoingMessage?
-    func markSent(_ id: MessageID, receipt: StoreReceipt) async throws
-    func markFailed(_ id: MessageID, _ error: MessagingError) async throws
-    func retry(_ id: MessageID) async throws
-}
-
-/// Historial confirmado y cursor de continuidad (C3).
-public protocol MessageCache: Sendable {
-    func timeline(_ id: ConversationID, limit: Int) async throws -> [ServerMessage]
-    func merge(_ messages: [ServerMessage], in id: ConversationID) async throws
-    func syncedThrough(_ id: ConversationID) async throws -> MessageCursor?
-    func setSyncedThrough(_ cursor: MessageCursor, in id: ConversationID) async throws
-}

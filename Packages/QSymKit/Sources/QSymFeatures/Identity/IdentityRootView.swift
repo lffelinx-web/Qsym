@@ -8,6 +8,7 @@ public struct IdentityRootView: View {
     private let makeSearch: () -> IdentitySearchViewModel
     private let makeConversations: ((IdentityProfile) -> ConversationsContext)?
     private let status: WelcomeViewModel
+    @Environment(\.scenePhase) private var scenePhase
 
     public init(
         viewModel: IdentityViewModel,
@@ -34,6 +35,11 @@ public struct IdentityRootView: View {
         .task {
             await viewModel.start()
             await status.refreshConnectivity()
+        }
+        // Vuelta a primer plano: se reanudan los mensajes pendientes (SPEC-001-C §6.2).
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active, case .ready(let profile) = viewModel.phase else { return }
+            makeConversations?(profile).resumePending()
         }
     }
 

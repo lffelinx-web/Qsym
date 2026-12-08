@@ -77,17 +77,30 @@ struct ConversationView: View {
         .accessibilityIdentifier("conversationParticipant")
     }
 
-    private func timeline(_ conversation: DirectConversation) -> some View {
+    private func timeline(_ conversation: ConversationID) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: QSymSpacing.s) {
                     participantCard
-                    Text(conversation.id.rawValue)
+                    Text(conversation.rawValue)
                         .font(.system(.caption2, design: .monospaced))
                         .foregroundStyle(QSymPalette.silver.opacity(0.6))
                         .textSelection(.enabled)
                         .accessibilityIdentifier("conversationID")
-                    if viewModel.items.isEmpty, viewModel.isSynchronized {
+                    if let notice = viewModel.storageNotice {
+                        Text(notice)
+                            .font(QSymTypography.caption)
+                            .foregroundStyle(QSymPalette.errorRed)
+                            .multilineTextAlignment(.center)
+                            .accessibilityIdentifier("storageNotice")
+                    }
+                    if viewModel.hasOlder {
+                        Button(viewModel.isLoadingOlder ? "Cargando…" : "Ver mensajes anteriores") { Task { await viewModel.loadOlder() } }
+                            .font(QSymTypography.caption)
+                            .disabled(viewModel.isLoadingOlder)
+                            .accessibilityIdentifier("loadOlderButton")
+                    }
+                    if viewModel.items.isEmpty, viewModel.receiveStatus == .live {
                         Text("Todavía no hay mensajes.")
                             .font(QSymTypography.caption)
                             .foregroundStyle(QSymPalette.silver)
@@ -95,22 +108,11 @@ struct ConversationView: View {
                     }
                     ForEach(viewModel.items) { item in
                         MessageBubble(item: item, mine: item.senderID == viewModel.me) {
-                            viewModel.retry(item.id)
+                            Task { await viewModel.retry(item.id) }
                         }
                         .id(item.id)
                     }
-                    if let failure = viewModel.receiveFailure {
-                        VStack(spacing: QSymSpacing.xs) {
-                            Text(failure.message)
-                                .font(QSymTypography.caption)
-                                .foregroundStyle(QSymPalette.errorRed)
-                            if failure.retryable {
-                                Button("Volver a conectar") { Task { await viewModel.receive() } }
-                                    .font(QSymTypography.caption)
-                            }
-                        }
-                        .accessibilityIdentifier("conversationReceiveError")
-                    }
+                    receiveStatusView
                 }
                 .padding(QSymSpacing.m)
             }
@@ -118,6 +120,32 @@ struct ConversationView: View {
                 guard let last else { return }
                 withAnimation { proxy.scrollTo(last, anchor: .bottom) }
             }
+        }
+    }
+
+    /// Estado de la recepción: sin conexión (se muestra la caché propia), poniéndose al día o
+    /// problema de almacenamiento.
+    @ViewBuilder
+    private var receiveStatusView: some View {
+        switch viewModel.receiveStatus {
+        case .offline:
+            Label("Sin conexión. Ves los mensajes guardados en el dispositivo; los nuevos se enviarán al volver la red.", systemImage: "wifi.slash")
+                .font(QSymTypography.caption)
+                .foregroundStyle(QSymPalette.silver)
+                .accessibilityIdentifier("conversationOffline")
+        case .catchingUp:
+            ProgressView("Poniéndose al día…")
+                .font(QSymTypography.caption)
+                .tint(QSymPalette.teal)
+                .foregroundStyle(QSymPalette.silver)
+                .accessibilityIdentifier("conversationCatchingUp")
+        case .storageProblem(let error):
+            Text(error.errorDescription ?? "Problema de almacenamiento.")
+                .font(QSymTypography.caption)
+                .foregroundStyle(QSymPalette.errorRed)
+                .accessibilityIdentifier("conversationStorageProblem")
+        case .idle, .live:
+            EmptyView()
         }
     }
 
@@ -135,7 +163,7 @@ struct ConversationView: View {
                     .textFieldStyle(.roundedBorder)
                     .accessibilityIdentifier("messageField")
                 Button {
-                    viewModel.send()
+                    Task { await viewModel.send() }
                 } label: {
                     Image(systemName: "arrow.up.circle.fill")
                         .font(.title)
