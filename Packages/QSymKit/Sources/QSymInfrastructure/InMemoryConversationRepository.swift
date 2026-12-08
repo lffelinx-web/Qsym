@@ -52,6 +52,9 @@ public final class InMemoryConversationRepository: ConversationRepository {
         return stream
     }
 
+    /// Si la conversación existe (la usa el repositorio local de mensajes).
+    public func exists(_ id: ConversationID) -> Bool { state.withLock { $0.conversations[id] != nil } }
+
     private func list(of me: QSymID) -> [DirectConversation] {
         state.withLock { s in
             s.conversations.values

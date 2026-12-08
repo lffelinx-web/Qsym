@@ -193,9 +193,11 @@ public final class FirestoreConversationRepository: ConversationRepository, @unc
     }
 }
 
-/// Fallos lógicos dentro de la transacción, transportados como NSError.
+/// Fallos lógicos dentro de las transacciones de mensajería (conversaciones y mensajes),
+/// transportados como NSError.
 enum ConversationTransactionFailure: Int {
     case participantNotFound = 1
+    case idCollision = 2
 
     static let domain = "com.lfaz.qsym.conversation.transaction"
     var nsError: NSError { NSError(domain: Self.domain, code: rawValue) }
@@ -203,6 +205,7 @@ enum ConversationTransactionFailure: Int {
     var messagingError: MessagingError {
         switch self {
         case .participantNotFound: .participantNotFound
+        case .idCollision: .idCollision
         }
     }
 }

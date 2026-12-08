@@ -10,8 +10,10 @@ public struct QSymEnvironment: Sendable {
     public let backendDescription: String
     public let identityRepository: any IdentityRepository
     public let identity: any IdentityProviding
-    /// Conversaciones directas (SPEC-001-C, C1). Los mensajes llegan en C2.
+    /// Conversaciones directas (SPEC-001-C, C1).
     public let conversations: any ConversationRepository
+    /// Mensajes en tiempo real (SPEC-001-C, C2).
+    public let messages: any MessageRepository
     /// `nil` en el entorno local (no hay red que comprobar).
     public let connectivity: (any ConnectivityChecking)?
     /// Diagnóstico interno (F0). Nunca escribe en Firestore.
@@ -23,6 +25,7 @@ public struct QSymEnvironment: Sendable {
         identityRepository: any IdentityRepository,
         identity: any IdentityProviding,
         conversations: any ConversationRepository,
+        messages: any MessageRepository,
         connectivity: (any ConnectivityChecking)? = nil,
         diagnostics: any DiagnosticsProviding = LocalDiagnostics()
     ) {
@@ -31,6 +34,7 @@ public struct QSymEnvironment: Sendable {
         self.identityRepository = identityRepository
         self.identity = identity
         self.conversations = conversations
+        self.messages = messages
         self.connectivity = connectivity
         self.diagnostics = diagnostics
     }
@@ -45,7 +49,8 @@ public struct QSymEnvironment: Sendable {
             backend: .local,
             identityRepository: identities,
             identity: IdentitySessionProvider(repository: identities),
-            conversations: conversations
+            conversations: conversations,
+            messages: InMemoryMessageRepository(conversationExists: { [conversations] id in conversations.exists(id) })
         )
     }
 
@@ -64,6 +69,7 @@ public struct QSymEnvironment: Sendable {
                 identityRepository: identities,
                 identity: IdentitySessionProvider(repository: identities),
                 conversations: FirestoreConversationRepository(services: services),
+                messages: FirestoreMessageRepository(services: services),
                 connectivity: FirestoreConnectivityProbe(services: services),
                 diagnostics: FirebaseDiagnostics(services: services, backend: environment.displayName)
             )

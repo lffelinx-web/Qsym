@@ -11,12 +11,12 @@
 
 | Módulo (target SPM) | Responsabilidad | Depende de |
 | --- | --- | --- |
-| `QSymCore` | Modelos de dominio (`UserProfile`, `Conversation`, `Message`, IDs tipados), `QSymError`, marca y contrato `ConnectivityChecking` | — |
+| `QSymCore` | Modelos de dominio (`UserProfile`, IDs tipados `UserID` y `ConversationID`), `QSymError`, marca y contrato `ConnectivityChecking` | — |
 | `QSymIdentity` | Contratos `IdentityProviding` e `IdentityRepository`. Dominio `QSymID`, `Username`, `DisplayName`, `IdentityProfile` y `QSymContactCode` | Core (y Security, para `SecRandomCopyBytes`) |
-| `QSymMessaging` | Contratos `ConversationRepository` y `MessageRepository`, validación `MessageDraft` | Core |
-| `QSymInfrastructure` | Implementaciones: locales (`LocalIdentityProvider`, `InMemoryMessageStore`) y Firebase (`FirebaseBootstrap`, `FirestoreConnectivityProbe`, `FirebaseAnonymousAuthGateway`), más la configuración de entornos (`BackendConfigurationResolver`) y `QSymEnvironment` | Core, Identity, Messaging, **Firebase 13.2.0** |
+| `QSymMessaging` | Contratos de SPEC-001-C §3 (`ConversationRepository`, `MessageRepository`, `OutboxStore`, `MessageCache`) con errores tipados `MessagingError` y `MessagingStream`; dominio `DirectConversationID`, `MessageID` (ULID), `MessageBody` y orden canónico `MessageTimeline` | Core, Identity |
+| `QSymInfrastructure` | Implementaciones: locales (`LocalIdentityProvider`, `InMemoryConversationRepository`, `InMemoryMessageRepository`) y Firebase (`FirebaseBootstrap`, `FirestoreConnectivityProbe`, `FirebaseAnonymousAuthGateway`, `FirestoreConversationRepository`, `FirestoreMessageRepository`), más la configuración de entornos (`BackendConfigurationResolver`) y `QSymEnvironment` | Core, Identity, Messaging, **Firebase 13.2.0** |
 | `QSymDesignSystem` | `QSymPalette`, contraste WCAG, espaciado, tipografía, `ProvisionalMark`, `QSymPrimaryButtonStyle`, `StatusBadge` | — (SwiftUI) |
-| `QSymFeatures` | Pantallas y ViewModels: identidad (`IdentityRootView`, `CreateIdentityView`, `ProfileView`, `IdentitySearchView`), estado y `ConfigurationErrorView` | Core, Identity, Messaging, DesignSystem |
+| `QSymFeatures` | Pantallas y ViewModels: identidad (`IdentityRootView`, `CreateIdentityView`, `ProfileView`, `IdentitySearchView`), conversaciones provisionales (`ConversationListView`, `ConversationView`), estado y `ConfigurationErrorView` | Core, Identity, Messaging, DesignSystem |
 | App `QSym` | Raíz de composición | Features, Infrastructure |
 
 Los módulos llevan el prefijo `QSym` para evitar choques de nombres con SDK de terceros (por ejemplo, un futuro `FirebaseCore`).
@@ -50,16 +50,19 @@ public protocol IdentityProviding: Sendable {
 }
 
 public protocol ConversationRepository: Sendable {
-    func conversations(for userID: UserID) async throws -> [Conversation]
+    func openDirectConversation(me: QSymID, with other: QSymID) async throws(MessagingError) -> DirectConversation
+    func conversations(of me: QSymID) -> MessagingStream<[DirectConversation]>
 }
 
 public protocol MessageRepository: Sendable {
-    func messages(in conversationID: ConversationID) async throws -> [Message]
-    func send(_ draft: MessageDraft, from senderID: UserID, in conversationID: ConversationID) async throws -> Message
+    func store(_ message: OutgoingMessage) async throws(MessagingError) -> StoreReceipt
+    func page(in id: ConversationID, after: MessageCursor?, limit: Int) async throws(MessagingError) -> MessagePage
+    func page(in id: ConversationID, before: MessageCursor?, limit: Int) async throws(MessagingError) -> MessagePage
+    func live(in id: ConversationID, after: MessageCursor?) -> MessagingStream<[ServerMessage]>
 }
 ```
 
-Son deliberadamente mínimos. Se ampliarán en sprints posteriores (inicio de sesión, flujos en tiempo real con `AsyncSequence`, paginación), siempre sin exponer tipos de un SDK.
+Los contratos de mensajería son los de SPEC-001-C §3 (C0–C2). Ninguno expone tipos de un SDK.
 
 ## Firebase (Sprint 001-B1)
 

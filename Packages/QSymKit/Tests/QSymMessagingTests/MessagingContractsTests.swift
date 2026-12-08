@@ -117,103 +117,24 @@ struct MessagingStreamTests {
     }
 }
 
-// MARK: - MessageRepository (C2): el contrato se puede implementar (doble mínimo de C0)
+// MARK: - Hora del servidor y cursores
+// El doble mínimo de C0 para MessageRepository se retiró en C2: lo sustituyen
+// InMemoryMessageRepository (QSymInfrastructure) y FirestoreMessageRepository.
 
-private final class InMemoryMessages: MessageRepository {
-    private struct State {
-        var messages: [MessageID: ServerMessage] = [:]
-        var clock: Int64 = 1_765_152_000
-    }
-    private let state = Mutex(State())
-    private let members: Set<QSymID>
-
-    init(members: Set<QSymID>) { self.members = members }
-
-    func store(_ message: OutgoingMessage) async throws(MessagingError) -> StoreReceipt {
-        try state.withLock { (s) throws(MessagingError) -> StoreReceipt in
-            guard members.contains(message.senderID) else { throw .notAllowed }
-            if let existing = s.messages[message.id] {
-                // §15 P4: igualdad EXACTA de bytes UTF-8, nunca `==` entre String.
-                guard existing.senderID == message.senderID, Array(existing.body.utf8) == Array(message.body.utf8) else { throw .idCollision }
-                return StoreReceipt(outcome: .alreadyStored, serverCreatedAt: existing.serverCreatedAt)
-            }
-            s.clock += 1
-            let stamp = ServerTimestamp(seconds: s.clock, nanos: 0)
-            s.messages[message.id] = ServerMessage(id: message.id, conversationID: message.conversationID,
-                                                   senderID: message.senderID, body: message.body, serverCreatedAt: stamp)
-            return StoreReceipt(outcome: .stored, serverCreatedAt: stamp)
-        }
-    }
-
-    private func ordered(_ id: ConversationID) -> [ServerMessage] {
-        state.withLock { s in s.messages.values.filter { $0.conversationID == id }.sorted { $0.cursor < $1.cursor } }
-    }
-
-    func page(in id: ConversationID, after: MessageCursor?, limit: Int) async throws(MessagingError) -> MessagePage {
-        let all = ordered(id).filter { after == nil || after! < $0.cursor }
-        return MessagePage(messages: Array(all.prefix(limit)), isComplete: all.count <= limit)
-    }
-
-    func page(in id: ConversationID, before: MessageCursor, limit: Int) async throws(MessagingError) -> MessagePage {
-        let all = ordered(id).filter { $0.cursor < before }
-        return MessagePage(messages: Array(all.suffix(limit)), isComplete: all.count <= limit)
-    }
-
-    func live(in id: ConversationID, after: MessageCursor?) -> MessagingStream<[ServerMessage]> {
-        let (stream, continuation) = MessagingStream<[ServerMessage]>.makeStream()
-        continuation.yield(.success(ordered(id).filter { after == nil || after! < $0.cursor }))
-        continuation.finish()
-        return stream
-    }
-}
-
-@Suite("C1 · Contrato MessageRepository (doble mínimo; la implementación real es C2)")
-struct MessageRepositoryContractTests {
-    private func send(_ repo: InMemoryMessages, _ id: String, _ body: String, from s: QSymID) async throws(MessagingError) -> StoreReceipt {
-        try await repo.store(OutgoingMessage(id: MessageID(id), conversationID: ConversationID("c"), senderID: s, body: body))
-    }
-
-    @Test("Recibo con hora del servidor; reenvío idéntico → alreadyStored con la misma hora")
-    func receipt() async throws {
-        let repo = InMemoryMessages(members: [a, b])
-        let first = try await send(repo, "01JF0000000000000000000001", "Hola", from: a)
-        let again = try await send(repo, "01JF0000000000000000000001", "Hola", from: a)
-        #expect(first.outcome == .stored)
-        #expect(again == StoreReceipt(outcome: .alreadyStored, serverCreatedAt: first.serverCreatedAt))
-    }
-
-    @Test("§15 P4: NFC y NFD son iguales para String, pero se comparan por bytes → idCollision")
-    func exactBytes() async throws {
-        let nfc = "Caf\u{E9}", nfd = "Cafe\u{301}"
-        #expect(nfc == nfd)
-        #expect(Array(nfc.utf8) != Array(nfd.utf8))
-        let repo = InMemoryMessages(members: [a, b])
-        _ = try await send(repo, "01JF0000000000000000000002", nfc, from: a)
-        await #expect(throws: MessagingError.idCollision) { try await send(repo, "01JF0000000000000000000002", nfd, from: a) }
-    }
-
-    @Test("Páginas por cursor sin huecos ni repetidos")
-    func paging() async throws {
-        let repo = InMemoryMessages(members: [a, b])
-        for i in 1...7 { _ = try await send(repo, "01JF000000000000000000001\(i)", "m\(i)", from: i.isMultiple(of: 2) ? a : b) }
-        var forward: [ServerMessage] = []
-        var cursor: MessageCursor?
-        while true {
-            let page = try await repo.page(in: ConversationID("c"), after: cursor, limit: 3)
-            forward += page.messages
-            cursor = page.messages.last?.cursor ?? cursor
-            if page.isComplete { break }
-        }
-        #expect(forward.map(\.body) == (1...7).map { "m\($0)" })
-        let older = try await repo.page(in: ConversationID("c"), before: forward[5].cursor, limit: 2)
-        #expect(older.messages.map(\.body) == ["m4", "m5"])
-        #expect(try await collect(repo.live(in: ConversationID("c"), after: forward[4].cursor)).first?.count == 2)
-    }
-
+@Suite("ServerTimestamp y MessageCursor")
+struct ServerTimestampTests {
     @Test("ServerTimestamp ida y vuelta con Date")
     func timestamp() {
         let stamp = ServerTimestamp(seconds: 1_765_152_000, nanos: 500_000_000)
         #expect(ServerTimestamp(stamp.date) == stamp)
         #expect(ServerTimestamp(seconds: 1, nanos: 0) < ServerTimestamp(seconds: 1, nanos: 1))
+    }
+
+    @Test("El cursor ordena por hora y, a igual hora, por ID")
+    func cursorOrder() throws {
+        let t = ServerTimestamp(seconds: 10, nanos: 0)
+        let low = try #require(MessageID("01JF0000000000000000000001")), high = try #require(MessageID("01JF0000000000000000000002"))
+        #expect(MessageCursor(serverCreatedAt: t, messageID: low) < MessageCursor(serverCreatedAt: t, messageID: high))
+        #expect(MessageCursor(serverCreatedAt: t, messageID: high) < MessageCursor(serverCreatedAt: ServerTimestamp(seconds: 10, nanos: 1), messageID: low))
     }
 }

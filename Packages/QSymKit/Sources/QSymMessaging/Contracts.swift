@@ -4,8 +4,8 @@ import QSymIdentity
 
 // Contratos de mensajería de SPEC-001-C rev. 3 (§3), validados en C0. Ningún tipo de Firebase.
 //
-// En C1 solo se implementa `ConversationRepository`. `MessageRepository`, `OutboxStore` y
-// `MessageCache` quedan definidos para C2 y C3.
+// C1 implementa `ConversationRepository`; C2, `MessageRepository`. `OutboxStore` y `MessageCache`
+// quedan definidos para C3.
 
 /// Conversaciones directas.
 public protocol ConversationRepository: Sendable {
@@ -55,26 +55,29 @@ public struct MessageCursor: Hashable, Comparable, Sendable, Codable {
 
     public static func < (l: MessageCursor, r: MessageCursor) -> Bool {
         if l.serverCreatedAt != r.serverCreatedAt { return l.serverCreatedAt < r.serverCreatedAt }
-        return l.messageID.rawValue.utf8.lexicographicallyPrecedes(r.messageID.rawValue.utf8)
+        return l.messageID < r.messageID
     }
 }
 
-/// Mensaje pendiente de enviar.
+/// Mensaje pendiente de enviar. El emisor genera el ID una sola vez; los reintentos lo reutilizan.
 public struct OutgoingMessage: Hashable, Sendable, Codable {
     public let id: MessageID
     public let conversationID: ConversationID
     public let senderID: QSymID
-    public let body: String
+    public let body: MessageBody
+    /// Hora del dispositivo al escribirlo: solo informativa y para ordenar los pendientes.
+    public let clientCreatedAt: Date
 
-    public init(id: MessageID, conversationID: ConversationID, senderID: QSymID, body: String) {
+    public init(id: MessageID, conversationID: ConversationID, senderID: QSymID, body: MessageBody, clientCreatedAt: Date = Date()) {
         self.id = id
         self.conversationID = conversationID
         self.senderID = senderID
         self.body = body
+        self.clientCreatedAt = clientCreatedAt
     }
 }
 
-/// Mensaje confirmado por el servidor.
+/// Mensaje confirmado por el servidor. `body` conserva los bytes exactos guardados.
 public struct ServerMessage: Hashable, Sendable {
     public let id: MessageID
     public let conversationID: ConversationID
@@ -93,6 +96,7 @@ public struct ServerMessage: Hashable, Sendable {
     public var cursor: MessageCursor { MessageCursor(serverCreatedAt: serverCreatedAt, messageID: id) }
 }
 
+/// Página en orden ascendente. `isComplete`: no queda nada más en ese sentido.
 public struct MessagePage: Sendable {
     public let messages: [ServerMessage]
     public let isComplete: Bool
@@ -118,9 +122,17 @@ public struct StoreReceipt: Equatable, Sendable {
 /// Mensajes de una conversación (C2).
 public protocol MessageRepository: Sendable {
     /// Transacción del servidor; nunca se encola sin conexión. Devuelve la hora confirmada (§6.1).
+    /// - Throws: `.idCollision` si el ID existe con otro contenido (bytes UTF-8, §15 P4) o
+    ///   `.notAllowed` (definitivos); `.offline`, `.transient` u `.outcomeUnknown` (reintentables
+    ///   con el mismo ID: el reintento reconcilia y no duplica).
     func store(_ message: OutgoingMessage) async throws(MessagingError) -> StoreReceipt
+    /// Hacia delante, estrictamente después del cursor (`nil` = desde el principio).
     func page(in id: ConversationID, after: MessageCursor?, limit: Int) async throws(MessagingError) -> MessagePage
-    func page(in id: ConversationID, before: MessageCursor, limit: Int) async throws(MessagingError) -> MessagePage
+    /// Hacia atrás, estrictamente antes del cursor (`nil` = los más recientes). Orden ascendente.
+    func page(in id: ConversationID, before: MessageCursor?, limit: Int) async throws(MessagingError) -> MessagePage
+    /// En vivo: cada emisión trae los mensajes confirmados por el servidor posteriores al cursor
+    /// que conoce en ese momento. Se fusionan por ID (idempotente). Nunca incluye datos que solo
+    /// estén en la caché del SDK.
     func live(in id: ConversationID, after: MessageCursor?) -> MessagingStream<[ServerMessage]>
 }
 

@@ -44,7 +44,7 @@ private func conversation() -> DirectConversation {
 @Suite("C1 · ConversationViewModel")
 struct ConversationViewModelTests {
     private func context(_ repo: StubConversationRepository, identities: StubIdentityRepository = StubIdentityRepository(restore: [.success(.noSession)])) -> ConversationsContext {
-        ConversationsContext(me: me, conversations: repo, identities: identities)
+        ConversationsContext(me: me, conversations: repo, messages: StubMessageRepository(), identities: identities)
     }
 
     @Test("Abre la conversación y conserva el perfil conocido")
@@ -99,7 +99,7 @@ struct ConversationListViewModelTests {
         let identities = StubIdentityRepository(restore: [.success(.noSession)])
         await identities.setLookup(.success(other))
         let repo = StubConversationRepository(open: .success(conversation()), lists: [.success([]), .success([conversation()])])
-        let vm = ConversationsContext(me: me, conversations: repo, identities: identities).makeList()
+        let vm = ConversationsContext(me: me, conversations: repo, messages: StubMessageRepository(), identities: identities).makeList()
         await vm.observe()
         guard case .loaded(let rows) = vm.phase else { Issue.record("Estado: \(vm.phase)"); return }
         #expect(rows.count == 1)
@@ -110,7 +110,7 @@ struct ConversationListViewModelTests {
     @Test("Un error del flujo se muestra con su clasificación")
     func failure() async {
         let repo = StubConversationRepository(open: .success(conversation()), lists: [.failure(.offline)])
-        let vm = ConversationsContext(me: me, conversations: repo, identities: StubIdentityRepository(restore: [.success(.noSession)])).makeList()
+        let vm = ConversationsContext(me: me, conversations: repo, messages: StubMessageRepository(), identities: StubIdentityRepository(restore: [.success(.noSession)])).makeList()
         await vm.observe()
         #expect(vm.phase == .failed(message: MessagingError.offline.errorDescription!, retryable: true))
     }

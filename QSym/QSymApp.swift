@@ -56,6 +56,7 @@ struct QSymApp: App {
                             ConversationsContext(
                                 me: profile,
                                 conversations: environment.conversations,
+                                messages: environment.messages,
                                 identities: environment.identityRepository
                             )
                         }

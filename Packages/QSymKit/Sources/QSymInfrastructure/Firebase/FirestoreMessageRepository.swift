@@ -1,0 +1,266 @@
+@preconcurrency import FirebaseFirestore
+import Foundation
+import os
+import QSymCore
+import QSymIdentity
+import QSymMessaging
+
+/// Esquema de `conversations/{cid}/messages/{mid}` (SPEC-001-C §5.1). Debe coincidir con el
+/// borrador de reglas `firebase/drafts/001-c/firestore.rules`.
+///
+/// | Campo | Tipo | Regla |
+/// | --- | --- | --- |
+/// | ID del documento | ULID | `^[0-7][0-9A-HJKMNP-TV-Z]{25}$` |
+/// | `senderId` | string | QSym ID del remitente (= el de la sesión) |
+/// | `body` | string | 1…16 384 bytes UTF-8, sin U+0000, guardado byte a byte |
+/// | `clientCreatedAt` | timestamp | Informativo |
+/// | `createdAt` | timestamp | `request.time`: la hora que ordena |
+public enum FirestoreMessageSchema {
+    public static let messages = "messages"
+    static let fields: Set<String> = ["senderId", "body", "clientCreatedAt", "createdAt"]
+
+    /// Mensaje confirmado, o `nil` si el documento no cumple el esquema o aún no tiene hora del servidor.
+    static func message(id: String, conversationID: ConversationID, data: [String: Any]?) -> ServerMessage? {
+        guard let data, Set(data.keys) == fields,
+              let messageID = MessageID(id),
+              let members = DirectConversationID.members(of: conversationID),
+              let rawSender = data["senderId"] as? String, let sender = QSymID(rawSender), sender.rawValue == rawSender,
+              sender == members.0 || sender == members.1,
+              let body = data["body"] as? String, MessageBody.isStorable(body),
+              data["clientCreatedAt"] is Timestamp,
+              let createdAt = data["createdAt"] as? Timestamp
+        else { return nil }
+        return ServerMessage(id: messageID, conversationID: conversationID, senderID: sender, body: body, serverCreatedAt: ServerTimestamp(createdAt))
+    }
+
+    /// Qué hacer con cada instantánea del listener. **Una única función** decide (§15 P3 y §16.2).
+    enum SnapshotDisposition: Equatable {
+        /// Del servidor y sin escrituras pendientes: se emite.
+        case accept
+        /// Servida desde la caché del SDK: no se emite (la interfaz no lee la caché del SDK).
+        case ignoreFromCache
+        /// Con escrituras pendientes: imposible, la mensajería no usa escrituras encolables (§6.1).
+        case ignorePendingWrites
+    }
+
+    static func disposition(isFromCache: Bool, hasPendingWrites: Bool) -> SnapshotDisposition {
+        if hasPendingWrites { return .ignorePendingWrites }
+        if isFromCache { return .ignoreFromCache }
+        return .accept
+    }
+}
+
+extension ServerTimestamp {
+    init(_ timestamp: Timestamp) { self.init(seconds: timestamp.seconds, nanos: timestamp.nanoseconds) }
+    var firestoreTimestamp: Timestamp { Timestamp(seconds: seconds, nanoseconds: nanos) }
+}
+
+/// `MessageRepository` sobre Cloud Firestore (C2).
+///
+/// - `store` es **siempre una transacción** (§6.1): Firestore no la encola sin conexión, así que el
+///   SDK nunca tiene mensajes pendientes. Lee antes de crear:
+///   - si el ID existe con el mismo remitente y los mismos **bytes UTF-8** → `alreadyStored`;
+///   - si existe con otro contenido → `idCollision` (definitivo);
+///   - si no existe, lo crea con `createdAt = serverTimestamp()`.
+///   Después relee del servidor para obtener la hora confirmada: sin ella no hay recibo.
+/// - Las páginas leen con `source: .server` y el orden `(createdAt, __name__)`.
+/// - `live` solo emite instantáneas del servidor (`isFromCache == false`).
+public final class FirestoreMessageRepository: MessageRepository, @unchecked Sendable {
+    /// Tiempo límite por intento (§6.2).
+    public static let defaultStoreTimeout: Duration = .seconds(20)
+    /// Reintentos de la transacción ante contención (§15 P2).
+    static let maxTransactionAttempts = 5
+
+    private static let log = Logger(subsystem: "com.lfaz.qsym", category: "messaging")
+
+    private let db: Firestore
+    private let storeTimeout: Duration
+    private let readTimeout: Duration
+    private let network: any NetworkPathStatusProviding
+
+    public convenience init(
+        services: FirebaseServices,
+        storeTimeout: Duration = FirestoreMessageRepository.defaultStoreTimeout,
+        readTimeout: Duration = FirebaseIdentityRepository.defaultOperationTimeout,
+        network: any NetworkPathStatusProviding = NetworkPathStatus.shared
+    ) {
+        self.init(firestore: services.firestore, storeTimeout: storeTimeout, readTimeout: readTimeout, network: network)
+    }
+
+    init(firestore: Firestore, storeTimeout: Duration, readTimeout: Duration, network: any NetworkPathStatusProviding) {
+        self.db = firestore
+        self.storeTimeout = storeTimeout
+        self.readTimeout = readTimeout
+        self.network = network
+    }
+
+    private func collection(_ id: ConversationID) -> CollectionReference {
+        db.collection(FirestoreConversationSchema.conversations).document(id.rawValue).collection(FirestoreMessageSchema.messages)
+    }
+
+    // MARK: Envío
+
+    public func store(_ message: OutgoingMessage) async throws(MessagingError) -> StoreReceipt {
+        // Comprobación local previa: el remitente debe ser miembro de la conversación canónica.
+        guard let members = DirectConversationID.members(of: message.conversationID),
+              message.senderID == members.0 || message.senderID == members.1
+        else { throw .notAllowed }
+
+        let ref = collection(message.conversationID).document(message.id.rawValue)
+        let database = db
+        let sender = message.senderID.rawValue
+        let body = message.body.text
+        let bodyBytes = message.body.utf8Bytes
+        let clientCreatedAt = Timestamp(date: message.clientCreatedAt)
+
+        // 1–2. Transacción: leer y, solo si no existe, crear. Ejecutarla varias veces no cambia nada.
+        let alreadyStored: Bool = try await withTimeout(storeTimeout, onTimeout: .outcomeUnknown) {
+            let options = TransactionOptions()
+            options.maxAttempts = Self.maxTransactionAttempts
+            return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Bool, any Error>) in
+                database.runTransaction(with: options, block: { transaction, errorPointer -> Any? in
+                    do {
+                        let snapshot = try transaction.getDocument(ref)
+                        if snapshot.exists {
+                            // §15 P4: comparación EXACTA de bytes UTF-8, nunca `==` entre String.
+                            guard let data = snapshot.data(),
+                                  data["senderId"] as? String == sender,
+                                  let stored = data["body"] as? String, Array(stored.utf8) == bodyBytes
+                            else {
+                                errorPointer?.pointee = ConversationTransactionFailure.idCollision.nsError
+                                return nil
+                            }
+                            return NSNumber(value: true)
+                        }
+                        transaction.setData(
+                            ["senderId": sender, "body": body, "clientCreatedAt": clientCreatedAt, "createdAt": FieldValue.serverTimestamp()],
+                            forDocument: ref
+                        )
+                        return NSNumber(value: false)
+                    } catch let error as NSError {
+                        errorPointer?.pointee = error
+                        return nil
+                    }
+                }, completion: { result, error in
+                    if let error { continuation.resume(throwing: error) } else { continuation.resume(returning: (result as? NSNumber)?.boolValue ?? false) }
+                })
+            }
+        }
+
+        // 3. Hora confirmada, leída del servidor. 4. Si falla, el resultado es desconocido: el
+        //    siguiente intento con el mismo ID lo resuelve por el paso 1.
+        let stored: StoredFields
+        do throws(MessagingError) {
+            stored = try await withTimeout(readTimeout, onTimeout: .outcomeUnknown) {
+                let snapshot = try await ref.getDocument(source: .server)
+                guard snapshot.exists, let data = snapshot.data() else { return StoredFields(sender: nil, bytes: [], createdAt: nil) }
+                return StoredFields(
+                    sender: data["senderId"] as? String,
+                    bytes: Array(((data["body"] as? String) ?? "").utf8),
+                    createdAt: (data["createdAt"] as? Timestamp).map(ServerTimestamp.init)
+                )
+            }
+        } catch {
+            throw error == .notAllowed ? .notAllowed : .outcomeUnknown
+        }
+        guard let createdAt = stored.createdAt else { throw .outcomeUnknown }
+        guard stored.sender == sender, stored.bytes == bodyBytes else { throw .idCollision }
+        return StoreReceipt(outcome: alreadyStored ? .alreadyStored : .stored, serverCreatedAt: createdAt)
+    }
+
+    private struct StoredFields: Sendable {
+        let sender: String?
+        let bytes: [UInt8]
+        let createdAt: ServerTimestamp?
+    }
+
+    // MARK: Páginas
+
+    public func page(in id: ConversationID, after: MessageCursor?, limit: Int) async throws(MessagingError) -> MessagePage {
+        var query = collection(id).order(by: "createdAt").order(by: FieldPath.documentID())
+        if let after { query = query.start(after: [after.serverCreatedAt.firestoreTimestamp, after.messageID.rawValue]) }
+        return try await fetch(query.limit(to: limit + 1), in: id, limit: limit, reversed: false)
+    }
+
+    public func page(in id: ConversationID, before: MessageCursor?, limit: Int) async throws(MessagingError) -> MessagePage {
+        var query = collection(id).order(by: "createdAt", descending: true).order(by: FieldPath.documentID(), descending: true)
+        if let before { query = query.start(after: [before.serverCreatedAt.firestoreTimestamp, before.messageID.rawValue]) }
+        return try await fetch(query.limit(to: limit + 1), in: id, limit: limit, reversed: true)
+    }
+
+    private func fetch(_ query: Query, in id: ConversationID, limit: Int, reversed: Bool) async throws(MessagingError) -> MessagePage {
+        let (messages, rawCount): ([ServerMessage], Int) = try await withTimeout(readTimeout, onTimeout: .transient) {
+            let snapshot = try await query.getDocuments(source: .server)
+            let documents = snapshot.documents.prefix(limit)
+            let parsed = documents.compactMap { FirestoreMessageSchema.message(id: $0.documentID, conversationID: id, data: $0.data()) }
+            return (parsed, snapshot.documents.count)
+        }
+        return MessagePage(messages: reversed ? messages.reversed() : messages, isComplete: rawCount <= limit)
+    }
+
+    // MARK: En vivo
+
+    public func live(in id: ConversationID, after: MessageCursor?) -> MessagingStream<[ServerMessage]> {
+        let (stream, continuation) = MessagingStream<[ServerMessage]>.makeStream()
+        let network = self.network
+        var query = collection(id).order(by: "createdAt").order(by: FieldPath.documentID())
+        if let after { query = query.start(after: [after.serverCreatedAt.firestoreTimestamp, after.messageID.rawValue]) }
+        // Con cambios de metadatos: si la caché del SDK coincide con el servidor, la confirmación
+        // del servidor solo cambia `isFromCache`, y sin esta opción no llegaría nunca.
+        let registration = query.addSnapshotListener(includeMetadataChanges: true) { snapshot, error in
+            if let error {
+                continuation.yield(.failure(FirestoreConversationRepository.map(error, networkAvailable: network.isSatisfied)))
+                continuation.finish()
+                return
+            }
+            guard let snapshot else { return }
+            switch FirestoreMessageSchema.disposition(isFromCache: snapshot.metadata.isFromCache, hasPendingWrites: snapshot.metadata.hasPendingWrites) {
+            case .accept:
+                let messages = snapshot.documents.compactMap {
+                    FirestoreMessageSchema.message(id: $0.documentID, conversationID: id, data: $0.data())
+                }
+                continuation.yield(.success(messages))
+            case .ignoreFromCache:
+                break
+            case .ignorePendingWrites:
+                Self.log.error("Instantánea de mensajes con escrituras pendientes: la mensajería no debe encolar escrituras")
+            }
+        }
+        let box = MessageRegistrationBox(registration)
+        continuation.onTermination = { _ in box.registration.remove() }
+        return stream
+    }
+
+    // MARK: Auxiliares
+
+    private func withTimeout<T: Sendable>(
+        _ timeout: Duration,
+        onTimeout: MessagingError,
+        _ operation: @escaping @Sendable () async throws -> T
+    ) async throws(MessagingError) -> T {
+        do {
+            return try await withThrowingTaskGroup(of: T.self) { group in
+                group.addTask { try await operation() }
+                group.addTask {
+                    try await Task.sleep(for: timeout)
+                    throw MessageTimeout()
+                }
+                defer { group.cancelAll() }
+                guard let first = try await group.next() else { throw MessageTimeout() }
+                return first
+            }
+        } catch is MessageTimeout {
+            throw onTimeout
+        } catch {
+            throw FirestoreConversationRepository.map(error, networkAvailable: network.isSatisfied)
+        }
+    }
+}
+
+private struct MessageTimeout: Error {}
+
+/// `ListenerRegistration` no es `Sendable`; solo se usa para retirarlo al terminar el flujo.
+private final class MessageRegistrationBox: @unchecked Sendable {
+    let registration: any ListenerRegistration
+    init(_ registration: any ListenerRegistration) { self.registration = registration }
+}
