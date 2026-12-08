@@ -131,7 +131,7 @@ final class QSymUITests: XCTestCase {
 
     /// Datos de la identidad creada en test01a que usan las siguientes (se ejecutan en orden alfabético
     /// en el mismo simulador).
-    private struct CreatedIdentity {
+    private struct CreatedIdentity: Codable {
         let qsymID: String
         let username: String
         let uid: String
@@ -139,7 +139,20 @@ final class QSymUITests: XCTestCase {
         let suffix: String
     }
 
-    @MainActor private static var created: CreatedIdentity?
+    /// Se guarda también en un archivo del runner: si XCTest reinicia el runner tras un tiempo agotado
+    /// de XCUITest, las pruebas siguientes no pierden la identidad (antes fallaban en cadena).
+    private static let createdFile = FileManager.default.temporaryDirectory.appendingPathComponent("qsym-uitest-created-identity.json")
+
+    @MainActor private static var created: CreatedIdentity? {
+        get { (try? Data(contentsOf: createdFile)).flatMap { try? JSONDecoder().decode(CreatedIdentity.self, from: $0) } }
+        set {
+            if let newValue, let data = try? JSONEncoder().encode(newValue) {
+                try? data.write(to: createdFile, options: .atomic)
+            } else {
+                try? FileManager.default.removeItem(at: createdFile)
+            }
+        }
+    }
 
     /// Cronómetro por fases: imprime cada fase al terminarla (si una prueba falla, quedan las anteriores).
     @MainActor
@@ -171,6 +184,7 @@ final class QSymUITests: XCTestCase {
 
     @MainActor
     func test01a_CreateIdentityAndRelaunch() async throws {
+        Self.created = nil // nunca se reutiliza una identidad de otra ejecución
         let laps = Laps("test01a")
         let suffix = String(UUID().uuidString.lowercased().filter(\.isLetter).prefix(6))
         let username = "ada_demo_\(suffix)"
