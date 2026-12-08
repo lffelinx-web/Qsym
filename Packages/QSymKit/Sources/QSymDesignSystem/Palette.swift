@@ -7,11 +7,14 @@ public enum QSymPalette {
     public static let tealHex: UInt32 = 0x00A7C6
     public static let silverHex: UInt32 = 0xC8D1E0
     public static let whiteHex: UInt32 = 0xFFFFFF
+    /// Color funcional para errores (no forma parte de la paleta de marca).
+    public static let errorRedHex: UInt32 = 0xFF8A80
 
     public static let midnightBlue = Color(hex: midnightBlueHex)
     public static let teal = Color(hex: tealHex)
     public static let silver = Color(hex: silverHex)
     public static let white = Color(hex: whiteHex)
+    public static let errorRed = Color(hex: errorRedHex)
 }
 
 /// Componentes RGB normalizados (0…1) de un color hexadecimal 0xRRGGBB.

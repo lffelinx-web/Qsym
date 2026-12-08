@@ -24,12 +24,13 @@ struct InfrastructureTests {
         )
     }
 
-    @Test("El entorno local usa backend local y Firebase no está disponible")
+    @Test("El entorno local usa backend local y Firebase requiere configuración")
     func localEnvironment() async {
         let env = QSymEnvironment.local()
         #expect(env.backend == .local)
-        #expect(BackendKind.local.isAvailable)
-        #expect(BackendKind.firebase.isAvailable == false)
+        #expect(env.connectivity == nil)
+        #expect(BackendKind.local.requiresConfiguration == false)
+        #expect(BackendKind.firebase.requiresConfiguration)
         #expect(await env.identity.authenticationState() == .signedOut)
     }
 

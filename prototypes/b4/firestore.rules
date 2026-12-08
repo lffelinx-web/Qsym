@@ -1,0 +1,166 @@
+rules_version = '2';
+
+// PROTOTIPO 001-B4.0 — SOLO EMULADOR (demo-qsym-b4). No son las reglas del producto.
+// Cada bloque comprueba una capacidad concreta del lenguaje de reglas (ver capabilities.test.mjs).
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function signedIn() { return request.auth != null; }
+    function ownsId(id) { return get(/databases/$(db)/documents/owners/$(id)).data.uid == request.auth.uid; }
+
+    // Sembrado solo por el administrador del emulador («Bearer owner» omite las reglas).
+    match /owners/{id} { allow read, write: if false; }
+    match /hidden/{id} { allow read, write: if false; }
+    match /g/{id} { allow read, write: if false; }
+
+    // C1 · hashing.sha256 disponible y comparable en hexadecimal.
+    match /hashProbe/{id} {
+      allow create: if signedIn()
+        && hashing.sha256(request.resource.data.s).toHexString().lower() == request.resource.data.h;
+    }
+
+    // C2 · get() dentro de las reglas no está sujeto a las reglas de lectura (hidden es ilegible).
+    match /refsHidden/{id} {
+      allow create: if signedIn()
+        && get(/databases/$(db)/documents/hidden/$(request.resource.data.ref)).data.flag == true;
+    }
+
+    // C3 · Límite de consulta impuesto por la regla.
+    match /directory/{id} {
+      allow get: if signedIn();
+      allow list: if signedIn() && request.query.limit <= 20;
+    }
+
+    // C4 · Límite de accesos (get/exists) por operación y por lote.
+    match /tenGets/{id} {
+      allow create: if signedIn()
+        && !exists(/databases/$(db)/documents/g/a1) && !exists(/databases/$(db)/documents/g/a2)
+        && !exists(/databases/$(db)/documents/g/a3) && !exists(/databases/$(db)/documents/g/a4)
+        && !exists(/databases/$(db)/documents/g/a5) && !exists(/databases/$(db)/documents/g/a6)
+        && !exists(/databases/$(db)/documents/g/a7) && !exists(/databases/$(db)/documents/g/a8)
+        && !exists(/databases/$(db)/documents/g/a9) && !exists(/databases/$(db)/documents/g/a10);
+    }
+    match /elevenGets/{id} {
+      allow create: if signedIn()
+        && !exists(/databases/$(db)/documents/g/e1) && !exists(/databases/$(db)/documents/g/e2)
+        && !exists(/databases/$(db)/documents/g/e3) && !exists(/databases/$(db)/documents/g/e4)
+        && !exists(/databases/$(db)/documents/g/e5) && !exists(/databases/$(db)/documents/g/e6)
+        && !exists(/databases/$(db)/documents/g/e7) && !exists(/databases/$(db)/documents/g/e8)
+        && !exists(/databases/$(db)/documents/g/e9) && !exists(/databases/$(db)/documents/g/e10)
+        && !exists(/databases/$(db)/documents/g/e11);
+    }
+    match /tenGetsB/{id} {
+      allow create: if signedIn()
+        && !exists(/databases/$(db)/documents/g/b1) && !exists(/databases/$(db)/documents/g/b2)
+        && !exists(/databases/$(db)/documents/g/b3) && !exists(/databases/$(db)/documents/g/b4)
+        && !exists(/databases/$(db)/documents/g/b5) && !exists(/databases/$(db)/documents/g/b6)
+        && !exists(/databases/$(db)/documents/g/b7) && !exists(/databases/$(db)/documents/g/b8)
+        && !exists(/databases/$(db)/documents/g/b9) && !exists(/databases/$(db)/documents/g/b10);
+    }
+    match /tenGetsC/{id} {
+      allow create: if signedIn()
+        && !exists(/databases/$(db)/documents/g/c1) && !exists(/databases/$(db)/documents/g/c2)
+        && !exists(/databases/$(db)/documents/g/c3) && !exists(/databases/$(db)/documents/g/c4)
+        && !exists(/databases/$(db)/documents/g/c5) && !exists(/databases/$(db)/documents/g/c6)
+        && !exists(/databases/$(db)/documents/g/c7) && !exists(/databases/$(db)/documents/g/c8)
+        && !exists(/databases/$(db)/documents/g/c9) && !exists(/databases/$(db)/documents/g/c10);
+    }
+
+    // C5–C7 · Claves de vinculación: canje atómico, secreto no persistido en solicitudes,
+    // destinatario obligatorio, caducidad y revocación.
+    function keyAt(keyId) { return get(/databases/$(db)/documents/linkKeys/$(keyId)).data; }
+
+    match /linkKeys/{keyId} {
+      allow read: if signedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create, delete: if false;  // sembradas por el administrador en el prototipo
+      // Canje: el único cambio es uses → uses + 1, en el mismo lote que la redención.
+      allow update: if signedIn()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['uses'])
+        && request.resource.data.uses == resource.data.uses + 1
+        && request.resource.data.uses <= resource.data.maxUses
+        && existsAfter(/databases/$(db)/documents/redemptions/$(keyId + '_' + request.auth.uid));
+    }
+
+    function redemptionOk(rid, d) {
+      let k = keyAt(d.keyId);
+      return d.keys().hasOnly(['keyId', 'proof', 'target', 'by'])
+        && d.by == request.auth.uid
+        && rid == d.keyId + '_' + request.auth.uid
+        && k.ownerQsymId == d.target
+        && k.revoked == false
+        && request.time < k.expiresAt
+        && k.uses < k.maxUses
+        && hashing.sha256('qsym-link-v1:' + d.keyId + ':' + d.proof).toHexString().lower() == k.secretHash
+        && getAfter(/databases/$(db)/documents/linkKeys/$(d.keyId)).data.uses == k.uses + 1
+        && existsAfter(/databases/$(db)/documents/linkRequests/$(rid));
+    }
+
+    // La prueba del secreto vive aquí, ilegible para todos, y el canjeante la borra a continuación.
+    match /redemptions/{rid} {
+      allow read, update: if false;
+      allow create: if signedIn() && redemptionOk(rid, request.resource.data);
+      allow delete: if signedIn() && resource.data.by == request.auth.uid;
+    }
+
+    // Throttle por uid: una solicitud «via request» cada 10 s.
+    function throttleOk() {
+      let t = /databases/$(db)/documents/throttle/$(request.auth.uid);
+      return getAfter(t).data.last == request.time
+        && (!exists(t) || get(t).data.last + duration.value(10, 's') < request.time);
+    }
+    match /throttle/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['last']) && request.resource.data.last == request.time;
+    }
+
+    match /linkRequests/{rid} {
+      allow read: if signedIn() && (resource.data.fromUid == request.auth.uid || ownsId(resource.data.to));
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['fromUid', 'to', 'via', 'keyId', 'createdAt'])
+        && request.resource.data.fromUid == request.auth.uid
+        && (
+          (request.resource.data.via == 'key'
+            && rid == request.resource.data.keyId + '_' + request.auth.uid
+            && existsAfter(/databases/$(db)/documents/redemptions/$(rid)))
+          || (request.resource.data.via == 'request' && throttleOk())
+        );
+    }
+
+    // C8 · Proyecciones obsoletas: pasar a privado exige borrar cards y lookup en el mismo lote.
+    match /privacy/{id} {
+      allow read: if signedIn() && ownsId(id);
+      allow write: if signedIn() && ownsId(id)
+        && request.resource.data.keys().hasOnly(['visibility', 'username'])
+        && (request.resource.data.visibility != 'private'
+            || (!existsAfter(/databases/$(db)/documents/cards/$(id))
+                && !existsAfter(/databases/$(db)/documents/lookup/$(request.resource.data.username))));
+    }
+    match /cards/{id} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create, update: if signedIn() && ownsId(id)
+        && getAfter(/databases/$(db)/documents/privacy/$(id)).data.visibility != 'private';
+      allow delete: if signedIn() && ownsId(id);
+    }
+    match /lookup/{username} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create, update: if signedIn() && ownsId(request.resource.data.qsymId)
+        && getAfter(/databases/$(db)/documents/privacy/$(request.resource.data.qsymId)).data.visibility != 'private';
+      allow delete: if signedIn() && ownsId(resource.data.qsymId);
+    }
+
+    // C9 · Reserva de nombres: totalmente ilegible frente a «solo existencia».
+    match /usernamesHidden/{name} {
+      allow read: if false;
+      allow create: if signedIn() && request.resource.data.keys().size() == 0;
+    }
+    match /usernamesExistence/{name} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create: if signedIn() && request.resource.data.keys().size() == 0;
+    }
+
+    match /{document=**} { allow read, write: if false; }
+  }
+}

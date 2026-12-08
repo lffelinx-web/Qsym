@@ -40,7 +40,10 @@ public struct WelcomeView: View {
                 VStack(spacing: QSymSpacing.s) {
                     StatusBadge(title: "Backend", value: viewModel.backendName)
                     StatusBadge(title: "Identidad", value: sessionText)
-                    StatusBadge(title: "Fase", value: "Sprint 001-A · Fundación")
+                    if viewModel.connection != .notApplicable {
+                        StatusBadge(title: "Conexión", value: connectionText)
+                    }
+                    StatusBadge(title: "Fase", value: "Sprint 001-B1 · Infraestructura")
                 }
 
                 Button("Comenzar") {}
@@ -55,6 +58,15 @@ public struct WelcomeView: View {
             .padding(.bottom, QSymSpacing.l)
         }
         .task { await viewModel.load() }
+    }
+
+    private var connectionText: String {
+        switch viewModel.connection {
+        case .notApplicable: "No aplica"
+        case .checking: "Comprobando…"
+        case .reachable: "Servidor accesible"
+        case .unreachable(let reason): "Sin conexión · \(reason)"
+        }
     }
 
     private var sessionText: String {

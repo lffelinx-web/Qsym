@@ -4,7 +4,7 @@
 
 QSym es la plataforma de comunicación de LF’AZ. Su primera implementación será la mensajería instantánea para iOS.
 
-> Estado: **Sprint 001-A — Fundación del proyecto.** Aún no hay mensajería ni autenticación reales.
+> Estado: **Sprint 001-B3 — QSym Identity**, validada en el emulador y el simulador (persistencia, resiliencia y reglas auditadas). El despliegue remoto de reglas está pendiente de aprobación. Ya funciona la identidad anónima con nombre de usuario único, QSym ID, código QR personal y búsqueda exacta. Todavía no hay mensajería.
 
 [![CI](https://github.com/lffelinx-web/Qsym/actions/workflows/ci.yml/badge.svg)](https://github.com/lffelinx-web/Qsym/actions/workflows/ci.yml)
 
@@ -14,12 +14,21 @@ QSym es la plataforma de comunicación de LF’AZ. Su primera implementación se
 | --- | --- |
 | Xcode | 26.x · **probado: 26.6 (17F113)** |
 | Swift: versión mínima declarada | **6.2** (`swift-tools-version: 6.2`, modo de lenguaje Swift 6) |
+| Swift: mínimo efectivo con las dependencias actuales | **6.2.3** (lo exige Firebase 13.2.0; equivale a Xcode 26.2 o posterior) |
 | Swift: versión probada | **6.3.3** (la incluida en Xcode 26.6, en el ejecutor `macos-26` de la CI) |
 | iOS (mínimo) | 26.0 |
 | Gestor de dependencias | Swift Package Manager |
 | Bundle ID (provisional) | `com.lfaz.qsym` |
+| Firebase iOS SDK | 13.2.0, exacto (FirebaseCore, FirebaseAuth y FirebaseFirestore) |
+| Emulator Suite (opcional) | firebase-tools 15.38.1 · Node.js 20+ · Java 21+ |
 
-> **Mínima declarada y probada.** El paquete exige Swift 6.2 como mínimo y la CI lo comprueba. El toolchain validado oficialmente es **Xcode 26.6 con Swift 6.3.3**: con esa combinación pasan la compilación y las pruebas. Las versiones entre 6.2 y 6.3.3 deberían funcionar, pero no se prueban en la CI.
+> **Tres versiones de Swift, cada una con su papel:**
+>
+> - **6.2, mínimo declarado:** `swift-tools-version` de `Packages/QSymKit`.
+> - **6.2.3, mínimo efectivo:** lo exige Firebase 13.2.0, que no compila con versiones anteriores.
+> - **6.3.3, probada:** Xcode 26.6 en la CI; es el toolchain validado oficialmente.
+>
+> Las versiones entre 6.2.3 y 6.3.3 deberían funcionar, pero la CI no las prueba.
 
 ## Estructura
 
@@ -57,7 +66,8 @@ scripts/ci/verify-toolchain.sh               # comprueba Xcode 26+ y Swift 6.2+
 scripts/ci/xcodebuild.sh resolve             # resuelve dependencias
 UDID=$(scripts/ci/select-simulator.sh)       # elige un iPhone con iOS 26
 scripts/ci/xcodebuild.sh build "$UDID"       # compila para simulador, sin firma
-scripts/ci/xcodebuild.sh test  "$UDID"       # ejecuta las pruebas unitarias
+scripts/ci/xcodebuild.sh test  "$UDID"       # pruebas unitarias (las de integración se omiten)
+scripts/ci/test-with-emulators.sh "$UDID"    # todas las pruebas, con Firebase Emulator Suite
 scripts/ci/summarize-tests.sh                # resume build/ci/Test.xcresult
 ```
 
@@ -65,8 +75,9 @@ Los registros y los `.xcresult` quedan en `build/ci/`.
 
 ## Configuración
 
-- **Backend:** la app arranca con `QSymEnvironment.local()`: implementaciones en memoria, sin red y sin credenciales.
-- **Firebase:** no está integrado. Cuando se integre, `GoogleService-Info.plist` se inyectará fuera del repositorio (ver [SECURITY.md](SECURITY.md)).
+- **Backend:** se elige con `QSYM_BACKEND` = `local` (por defecto), `emulator` o `remote`. Detalle en [docs/FIREBASE-SETUP.md](docs/FIREBASE-SETUP.md).
+- **Credenciales:** `GoogleService-Info.plist` nunca se versiona. Solo se necesita para `remote`.
+- **Errores:** si falta configuración, la app muestra «Configuración incompleta». Nunca simula una conexión.
 - **Firma:** `DEVELOPMENT_TEAM` está vacío. Para instalar en un dispositivo, asigna tu equipo localmente sin confirmar ese cambio.
 
 ## Validación
@@ -74,11 +85,13 @@ Los registros y los `.xcresult` quedan en `build/ci/`.
 Cada push a `main` o a `sprint/**`, y cada pull request, ejecuta el workflow [CI](.github/workflows/ci.yml):
 
 1. Verifica las versiones de Xcode y Swift.
-2. Comprueba que no se han versionado credenciales y que Firebase no se importa fuera de Infrastructure.
-3. Resuelve las dependencias.
-4. Compila para el simulador iOS sin firma.
-5. Ejecuta las pruebas unitarias.
-6. Publica el resumen en la ejecución y conserva registros y `.xcresult` como artefacto (30 días).
+2. Guardrails: comprueba que no hay credenciales versionadas, que Firebase no se usa fuera de Infrastructure y que las reglas no son permisivas.
+3. Resuelve las dependencias **solo** desde el `Package.resolved` versionado.
+4. Verifica las dependencias autorizadas: productos, targets y versión.
+5. Compila para el simulador iOS sin firma.
+6. Inspecciona el binario para confirmar que solo están enlazados Core, Auth y Firestore.
+7. Ejecuta las pruebas unitarias y de integración con Firebase Emulator Suite. Una prueba omitida hace fallar el job.
+8. Publica el resumen en la ejecución y conserva registros y `.xcresult` como artefacto (30 días).
 
 ## Documentación
 
@@ -86,6 +99,11 @@ Cada push a `main` o a `sprint/**`, y cada pull request, ejecuta el workflow [CI
 - [ROADMAP.md](ROADMAP.md): fases previstas
 - [SECURITY.md](SECURITY.md): política de seguridad y gestión de secretos
 - [CHANGELOG.md](CHANGELOG.md): historial de cambios
-- [docs/SPRINT-001-A-REPORT.md](docs/SPRINT-001-A-REPORT.md): informe del sprint actual
+- [docs/SPRINT-001-A-REPORT.md](docs/SPRINT-001-A-REPORT.md): informe del Sprint 001-A
+- [docs/SPRINT-001-B1-REPORT.md](docs/SPRINT-001-B1-REPORT.md): informe del Sprint 001-B1
+- [docs/SPRINT-001-B2-REPORT.md](docs/SPRINT-001-B2-REPORT.md): informe del Sprint 001-B2
+- [docs/SPRINT-001-B3-REPORT.md](docs/SPRINT-001-B3-REPORT.md): informe del Sprint 001-B3
+- [docs/DEPLOYMENT-RULES-PLAN.md](docs/DEPLOYMENT-RULES-PLAN.md): despliegue y reversión de reglas (preparado, no ejecutado)
+- [docs/FIREBASE-SETUP.md](docs/FIREBASE-SETUP.md): configuración de Firebase (emulador y proyecto remoto)
 
 © LF’AZ

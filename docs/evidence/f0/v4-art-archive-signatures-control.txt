@@ -1,0 +1,32 @@
+Binarios Mach-O en QSym.app: 6 · modo report
+ 1. QSym
+    firma: sin firma · equipo: ninguno · cadena: — · verificación estricta: NO válida
+    requisito designado (DR): ninguno
+    directorio de código: —
+    motivo de la verificación estricta: /Users/runner/work/_temp/qsym-sign.tbMI53kR/control/QSym.xcarchive/Products/Applications/QSym.app: code object is not signed at all In architecture: arm64 
+ 2. Frameworks/grpcpp.framework/grpcpp
+    firma: ad hoc (linker-signed) · equipo: not set · cadena: — · verificación estricta: NO válida
+    requisito designado (DR): ninguno
+    directorio de código: CodeDirectory v=20400 size=260 flags=0x20002(adhoc,linker-signed) hashes=5+0 location=embedded;Hash type=sha256 size=32
+    motivo de la verificación estricta: /Users/runner/work/_temp/qsym-sign.tbMI53kR/control/QSym.xcarchive/Products/Applications/QSym.app/Frameworks/grpcpp.framework: code has no resources but signature indicates they must be present 
+ 3. Frameworks/FirebaseFirestoreInternal.framework/FirebaseFirestoreInternal
+    firma: ad hoc (linker-signed) · equipo: not set · cadena: — · verificación estricta: NO válida
+    requisito designado (DR): ninguno
+    directorio de código: CodeDirectory v=20400 size=260 flags=0x20002(adhoc,linker-signed) hashes=5+0 location=embedded;Hash type=sha256 size=32
+    motivo de la verificación estricta: /Users/runner/work/_temp/qsym-sign.tbMI53kR/control/QSym.xcarchive/Products/Applications/QSym.app/Frameworks/FirebaseFirestoreInternal.framework: code has no resources but signature indicates they must be present 
+ 4. Frameworks/grpc.framework/grpc
+    firma: ad hoc (linker-signed) · equipo: not set · cadena: — · verificación estricta: NO válida
+    requisito designado (DR): ninguno
+    directorio de código: CodeDirectory v=20400 size=260 flags=0x20002(adhoc,linker-signed) hashes=5+0 location=embedded;Hash type=sha256 size=32
+    motivo de la verificación estricta: /Users/runner/work/_temp/qsym-sign.tbMI53kR/control/QSym.xcarchive/Products/Applications/QSym.app/Frameworks/grpc.framework: code has no resources but signature indicates they must be present 
+ 5. Frameworks/openssl_grpc.framework/openssl_grpc
+    firma: ad hoc (linker-signed) · equipo: not set · cadena: — · verificación estricta: NO válida
+    requisito designado (DR): ninguno
+    directorio de código: CodeDirectory v=20400 size=260 flags=0x20002(adhoc,linker-signed) hashes=5+0 location=embedded;Hash type=sha256 size=32
+    motivo de la verificación estricta: /Users/runner/work/_temp/qsym-sign.tbMI53kR/control/QSym.xcarchive/Products/Applications/QSym.app/Frameworks/openssl_grpc.framework: code has no resources but signature indicates they must be present 
+ 6. Frameworks/absl.framework/absl
+    firma: ad hoc (linker-signed) · equipo: not set · cadena: — · verificación estricta: NO válida
+    requisito designado (DR): ninguno
+    directorio de código: CodeDirectory v=20400 size=260 flags=0x20002(adhoc,linker-signed) hashes=5+0 location=embedded;Hash type=sha256 size=32
+    motivo de la verificación estricta: /Users/runner/work/_temp/qsym-sign.tbMI53kR/control/QSym.xcarchive/Products/Applications/QSym.app/Frameworks/absl.framework: code has no resources but signature indicates they must be present 
+Resultado: 6 binarios inspeccionados (solo informe, sin exigencias)

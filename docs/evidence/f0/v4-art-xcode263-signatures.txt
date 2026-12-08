@@ -1,0 +1,52 @@
+Binarios Mach-O en QSym.app: 6 · modo report
+ 1. QSym
+    firma: certificado · equipo: DQ8GKWMTSV · cadena: Apple Distribution → Apple Worldwide Developer Relations Certification Authority → Apple Root CA · verificación estricta: NO válida
+    requisito designado (DR): anchor apple generic and identifier "com.lfaz.qsym" and certificate leaf[subject.CN] = 0x[oculto] and certificate 1[field.1.2.840.113635.100.6.2.1] /* exists */
+    directorio de código: CodeDirectory v=20400 size=28465 flags=0x0(none) hashes=879+7 location=embedded;Hash type=sha256 size=32;Signed Time=Dec 7, 2026 at 4:22:26 AM
+    motivo de la verificación estricta: /Users/runner/work/_temp/qsym-sign.tbMI53kR/xcode263/ipa/Payload/QSym.app: valid on disk /Users/runner/work/_temp/qsym-sign.tbMI53kR/xcode263/ipa/Payload/QSym.app: does not satisfy its designated Requirement 
+    CN certificado vs CN del DR: bytes idénticos: no · equivalentes tras normalizar: sí
+      certificado: NFC sí / NFD no · 1 car. no ASCII · 0 marcas combinantes
+      DR:          NFC no / NFD sí · 1 car. no ASCII · 1 marcas combinantes
+ 2. Frameworks/grpcpp.framework/grpcpp
+    firma: certificado · equipo: DQ8GKWMTSV · cadena: Apple Distribution → Apple Worldwide Developer Relations Certification Authority → Apple Root CA · verificación estricta: NO válida
+    requisito designado (DR): anchor apple generic and identifier "org.cocoapods.grpcpp" and certificate leaf[subject.CN] = 0x[oculto] and certificate 1[field.1.2.840.113635.100.6.2.1] /* exists */
+    directorio de código: CodeDirectory v=20400 size=280 flags=0x0(none) hashes=2+3 location=embedded;Hash type=sha256 size=32;Signed Time=Dec 7, 2026 at 4:22:24 AM
+    motivo de la verificación estricta: /Users/runner/work/_temp/qsym-sign.tbMI53kR/xcode263/ipa/Payload/QSym.app/Frameworks/grpcpp.framework: valid on disk /Users/runner/work/_temp/qsym-sign.tbMI53kR/xcode263/ipa/Payload/QSym.app/Frameworks/grpcpp.framework: does not satisfy its designated Requirement 
+    CN certificado vs CN del DR: bytes idénticos: no · equivalentes tras normalizar: sí
+      certificado: NFC sí / NFD no · 1 car. no ASCII · 0 marcas combinantes
+      DR:          NFC no / NFD sí · 1 car. no ASCII · 1 marcas combinantes
+ 3. Frameworks/FirebaseFirestoreInternal.framework/FirebaseFirestoreInternal
+    firma: certificado · equipo: DQ8GKWMTSV · cadena: Apple Distribution → Apple Worldwide Developer Relations Certification Authority → Apple Root CA · verificación estricta: NO válida
+    requisito designado (DR): anchor apple generic and identifier "com.google.firebase.FirebaseFirestoreInternal" and certificate leaf[subject.CN] = 0x[oculto] and certificate 1[field.1.2.840.113635.100.6.2.1] /* exists */
+    directorio de código: CodeDirectory v=20400 size=305 flags=0x0(none) hashes=2+3 location=embedded;Hash type=sha256 size=32;Signed Time=Dec 7, 2026 at 4:22:21 AM
+    motivo de la verificación estricta: /Users/runner/work/_temp/qsym-sign.tbMI53kR/xcode263/ipa/Payload/QSym.app/Frameworks/FirebaseFirestoreInternal.framework: valid on disk /Users/runner/work/_temp/qsym-sign.tbMI53kR/xcode263/ipa/Payload/QSym.app/Frameworks/FirebaseFirestoreInternal.framework: does not satisfy its designated Requirement 
+    CN certificado vs CN del DR: bytes idénticos: no · equivalentes tras normalizar: sí
+      certificado: NFC sí / NFD no · 1 car. no ASCII · 0 marcas combinantes
+      DR:          NFC no / NFD sí · 1 car. no ASCII · 1 marcas combinantes
+ 4. Frameworks/grpc.framework/grpc
+    firma: certificado · equipo: DQ8GKWMTSV · cadena: Apple Distribution → Apple Worldwide Developer Relations Certification Authority → Apple Root CA · verificación estricta: NO válida
+    requisito designado (DR): anchor apple generic and identifier "org.cocoapods.grpc" and certificate leaf[subject.CN] = 0x[oculto] and certificate 1[field.1.2.840.113635.100.6.2.1] /* exists */
+    directorio de código: CodeDirectory v=20400 size=278 flags=0x0(none) hashes=2+3 location=embedded;Hash type=sha256 size=32;Signed Time=Dec 7, 2026 at 4:22:23 AM
+    motivo de la verificación estricta: /Users/runner/work/_temp/qsym-sign.tbMI53kR/xcode263/ipa/Payload/QSym.app/Frameworks/grpc.framework: valid on disk /Users/runner/work/_temp/qsym-sign.tbMI53kR/xcode263/ipa/Payload/QSym.app/Frameworks/grpc.framework: does not satisfy its designated Requirement 
+    CN certificado vs CN del DR: bytes idénticos: no · equivalentes tras normalizar: sí
+      certificado: NFC sí / NFD no · 1 car. no ASCII · 0 marcas combinantes
+      DR:          NFC no / NFD sí · 1 car. no ASCII · 1 marcas combinantes
+ 5. Frameworks/openssl_grpc.framework/openssl_grpc
+    firma: certificado · equipo: DQ8GKWMTSV · cadena: Apple Distribution → Apple Worldwide Developer Relations Certification Authority → Apple Root CA · verificación estricta: NO válida
+    requisito designado (DR): anchor apple generic and identifier "org.cocoapods.openssl-grpc" and certificate leaf[subject.CN] = 0x[oculto] and certificate 1[field.1.2.840.113635.100.6.2.1] /* exists */
+    directorio de código: CodeDirectory v=20400 size=286 flags=0x0(none) hashes=2+3 location=embedded;Hash type=sha256 size=32;Signed Time=Dec 7, 2026 at 4:22:25 AM
+    motivo de la verificación estricta: /Users/runner/work/_temp/qsym-sign.tbMI53kR/xcode263/ipa/Payload/QSym.app/Frameworks/openssl_grpc.framework: valid on disk /Users/runner/work/_temp/qsym-sign.tbMI53kR/xcode263/ipa/Payload/QSym.app/Frameworks/openssl_grpc.framework: does not satisfy its designated Requirement 
+    CN certificado vs CN del DR: bytes idénticos: no · equivalentes tras normalizar: sí
+      certificado: NFC sí / NFD no · 1 car. no ASCII · 0 marcas combinantes
+      DR:          NFC no / NFD sí · 1 car. no ASCII · 1 marcas combinantes
+ 6. Frameworks/absl.framework/absl
+    firma: certificado · equipo: DQ8GKWMTSV · cadena: Apple Distribution → Apple Worldwide Developer Relations Certification Authority → Apple Root CA · verificación estricta: NO válida
+    requisito designado (DR): anchor apple generic and identifier "org.cocoapods.absl" and certificate leaf[subject.CN] = 0x[oculto] and certificate 1[field.1.2.840.113635.100.6.2.1] /* exists */
+    directorio de código: CodeDirectory v=20400 size=278 flags=0x0(none) hashes=2+3 location=embedded;Hash type=sha256 size=32;Signed Time=Dec 7, 2026 at 4:22:22 AM
+    motivo de la verificación estricta: /Users/runner/work/_temp/qsym-sign.tbMI53kR/xcode263/ipa/Payload/QSym.app/Frameworks/absl.framework: valid on disk /Users/runner/work/_temp/qsym-sign.tbMI53kR/xcode263/ipa/Payload/QSym.app/Frameworks/absl.framework: does not satisfy its designated Requirement 
+    CN certificado vs CN del DR: bytes idénticos: no · equivalentes tras normalizar: sí
+      certificado: NFC sí / NFD no · 1 car. no ASCII · 0 marcas combinantes
+      DR:          NFC no / NFD sí · 1 car. no ASCII · 1 marcas combinantes
+Normalización CN/DR: 6 de 6 binarios con CN del certificado en NFC y DR en NFD · veredictos: 6×nfc-cert-nfd-dr 
+⇒ Discrepancia NFC/NFD presente en TODOS los binarios firmados (hipótesis del foro 855975 / FB24633162).
+Resultado: 6 binarios inspeccionados (solo informe, sin exigencias)

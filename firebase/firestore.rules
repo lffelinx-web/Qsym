@@ -1,0 +1,119 @@
+rules_version = '2';
+
+// QSym — reglas de Cloud Firestore.
+//
+// Reglas de identidad PROPUESTAS (001-B2) y auditadas en el 001-B3. Probadas solo en el
+// Firebase Emulator Suite. NO se despliegan en remoto sin aprobación explícita de LF’AZ
+// (docs/DEPLOYMENT-RULES-PLAN.md). La CI comprueba que este archivo coincide con la huella
+// aprobada (firestore.rules.sha256), que compila y que se conserva la denegación final.
+//
+// Modelo:
+//   profiles/{qsymId}     perfil público (qsymId, username, displayName, createdAt)
+//   usernames/{username}  reserva única del nombre de usuario (qsymId)
+//   accounts/{uid}        asociación PRIVADA uid → qsymId (solo la lee su propietario)
+// Los tres documentos se crean en la misma transacción; cada regla comprueba el estado
+// final de los otros dos con getAfter(). No hay list, update (salvo displayName) ni delete.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function accountPath(uid) {
+      return /databases/$(database)/documents/accounts/$(uid);
+    }
+
+    function profilePath(qsymId) {
+      return /databases/$(database)/documents/profiles/$(qsymId);
+    }
+
+    function usernamePath(username) {
+      return /databases/$(database)/documents/usernames/$(username);
+    }
+
+    // 16 caracteres Crockford Base32 (sin I, L, O ni U).
+    function validQSymId(id) {
+      return id is string && id.matches('^[0-9A-HJKMNP-TV-Z]{16}$');
+    }
+
+    function reservedUsernames() {
+      return ['admin', 'administrator', 'qsym', 'lfaz', 'support', 'soporte', 'root', 'system',
+              'sistema', 'official', 'oficial', 'security', 'seguridad', 'help', 'ayuda',
+              'moderator', 'staff', 'null', 'undefined', 'me'];
+    }
+
+    function validUsername(username) {
+      return username is string
+        && username.matches('^[a-z][a-z0-9_]{2,19}$')
+        && !(username in reservedUsernames());
+    }
+
+    // Política Unicode del nombre visible (docs/UNICODE-POLICY.md), aplicable en el servidor:
+    //  - 1 a 160 bytes UTF-8 (toUtf8().size(): unidad inequívoca). El cliente añade además
+    //    un límite de 40 grafemas, que las reglas no pueden medir.
+    //  - El único espacio permitido es U+0020, nunca al inicio ni al final ni repetido.
+    //  - Sin otros espacios Unicode (White_Space), sin controles Cc y sin controles
+    //    bidireccionales (U+061C, U+200E, U+200F, U+202A–U+202E, U+2066–U+2069).
+    function validDisplayName(name) {
+      return name is string
+        && name.size() >= 1
+        && name.toUtf8().size() <= 160
+        && !name.matches('(?s) .*')
+        && !name.matches('(?s).* ')
+        && !name.matches('(?s).*  .*')
+        && !name.matches('(?s).*[\\t\\n\\r\\x{0B}\\x{0C}\\x{85}\\x{A0}\\x{1680}\\x{2000}-\\x{200A}\\x{2028}\\x{2029}\\x{202F}\\x{205F}\\x{3000}].*')
+        && !name.matches('(?s).*[\\p{Cc}\\x{061C}\\x{200E}\\x{200F}\\x{202A}-\\x{202E}\\x{2066}-\\x{2069}].*');
+    }
+
+    // Asociación privada: solo su propietario la lee. Se crea una sola vez y nunca cambia.
+    match /accounts/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow create: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['qsymId', 'createdAt'])
+        && request.resource.data.keys().hasAll(['qsymId', 'createdAt'])
+        && validQSymId(request.resource.data.qsymId)
+        && request.resource.data.createdAt == request.time
+        && !exists(profilePath(request.resource.data.qsymId))
+        && existsAfter(profilePath(request.resource.data.qsymId));
+    }
+
+    // Perfil público: cualquier usuario autenticado puede leerlo por ID exacto.
+    match /profiles/{qsymId} {
+      allow get: if signedIn();
+      allow create: if signedIn()
+        && validQSymId(qsymId)
+        && request.resource.data.keys().hasOnly(['qsymId', 'username', 'displayName', 'createdAt'])
+        && request.resource.data.keys().hasAll(['qsymId', 'username', 'displayName', 'createdAt'])
+        && request.resource.data.qsymId == qsymId
+        && validUsername(request.resource.data.username)
+        && validDisplayName(request.resource.data.displayName)
+        && request.resource.data.createdAt == request.time
+        && !exists(accountPath(request.auth.uid))
+        && getAfter(accountPath(request.auth.uid)).data.qsymId == qsymId
+        && getAfter(usernamePath(request.resource.data.username)).data.qsymId == qsymId;
+      allow update: if signedIn()
+        && get(accountPath(request.auth.uid)).data.qsymId == qsymId
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName'])
+        && validDisplayName(request.resource.data.displayName);
+    }
+
+    // Reserva del nombre de usuario: única, inmutable y ligada al perfil creado en la misma transacción.
+    match /usernames/{username} {
+      allow get: if signedIn();
+      allow create: if signedIn()
+        && validUsername(username)
+        && request.resource.data.keys().hasOnly(['qsymId'])
+        && request.resource.data.keys().hasAll(['qsymId'])
+        && !exists(accountPath(request.auth.uid))
+        && getAfter(accountPath(request.auth.uid)).data.qsymId == request.resource.data.qsymId
+        && getAfter(profilePath(request.resource.data.qsymId)).data.username == username;
+    }
+
+    // Denegación por defecto: todo lo que no se ha permitido arriba queda prohibido.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

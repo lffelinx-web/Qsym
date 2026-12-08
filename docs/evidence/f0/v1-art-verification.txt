@@ -1,0 +1,21 @@
+QSym 0.1.0 — Identity Preview · variante diagnostics · compilación 1 · commit 7fa68addc99d6bf388b7f533ff31f3e542294195
+✅ CFBundleIdentifier = com.lfaz.qsym
+✅ CFBundleShortVersionString = 0.1.0
+✅ CFBundleVersion = 1
+✅ MinimumOSVersion = 26.0
+✅ QSymBackend = remote
+✅ QSymBackendOverridable = NO
+✅ QSymExpectedFirebaseProject = lfaz-qsym-dev
+✅ QSymDiagnostics = YES
+✅ PROJECT_ID = lfaz-qsym-dev
+✅ BUNDLE_ID = com.lfaz.qsym
+✅ application-identifier = DQ8GKWMTSV.com.lfaz.qsym
+✅ com.apple.developer.team-identifier = DQ8GKWMTSV
+✅ Sin get-task-allow
+✅ Grupo de llavero propio de la app
+✅ Firma válida
+✅ Firmado con Apple Distribution: [titular oculto] (DQ8GKWMTSV)
+✅ Entitlements:application-identifier = DQ8GKWMTSV.com.lfaz.qsym
+✅ Perfil de App Store (sin dispositivos)
+Perfil: iOS Team Store Provisioning Profile: com.lfaz.qsym · caduca Sun Oct 31 01:07:44 UTC 2027
+✅ Catálogo de recursos (icono V2) incluido

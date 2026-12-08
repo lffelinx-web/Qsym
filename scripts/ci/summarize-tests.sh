@@ -20,6 +20,7 @@ xcrun xcresulttool get test-results tests --path "$bundle" > build/ci/test-cases
          "| --- | --- | --- | --- | --- |",
          "| \(.result) | \(.totalTestCount) | \(.passedTests) | \(.failedTests) | \(.skippedTests) |"' \
     build/ci/test-summary.json 2>/dev/null || echo "No se pudo leer el resumen."
+  skipped=$(jq -r ".skippedTests // 0" build/ci/test-summary.json 2>/dev/null || echo 0)
   failures=$(jq -r '.testFailures[]? | "- \(.testName): \(.failureText)"' build/ci/test-summary.json 2>/dev/null)
   if [[ -n "$failures" ]]; then
     echo
@@ -27,3 +28,8 @@ xcrun xcresulttool get test-results tests --path "$bundle" > build/ci/test-cases
     echo "$failures"
   fi
 } >> "$summary_file"
+
+if [[ "${QSYM_REQUIRE_NO_SKIPS:-0}" == "1" && "${skipped:-0}" != "0" ]]; then
+  echo "::error::Hay $skipped pruebas omitidas; en CI todas deben ejecutarse (¿falta el emulador?)."
+  exit 1
+fi

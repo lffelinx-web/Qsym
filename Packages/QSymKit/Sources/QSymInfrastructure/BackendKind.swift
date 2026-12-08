@@ -2,7 +2,7 @@
 public enum BackendKind: String, Sendable, CaseIterable {
     /// Implementaciones locales en memoria. No persisten ni transmiten datos.
     case local
-    /// Firebase. Previsto; no integrado en el Sprint 001-A.
+    /// Firebase: Emulator Suite (`.emulator`) o proyecto remoto (`.remote`).
     case firebase
 
     public var displayName: String {
@@ -12,11 +12,11 @@ public enum BackendKind: String, Sendable, CaseIterable {
         }
     }
 
-    /// Indica si este backend está disponible en la compilación actual.
-    public var isAvailable: Bool {
+    /// Indica si el backend necesita configuración externa para arrancar.
+    public var requiresConfiguration: Bool {
         switch self {
-        case .local: true
-        case .firebase: false
+        case .local: false
+        case .firebase: true
         }
     }
 }

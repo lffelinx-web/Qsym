@@ -1,0 +1,50 @@
+# Sprint 001-B4.0 — prototipo aislado de reglas (solo emulador, proyecto demo-qsym-b4).
+# No toca las reglas del producto ni ningún proyecto remoto. Sin secretos.
+name: B4.0 prototipo (emulador)
+
+on:
+  push:
+    branches: [main, "sprint/**"]
+    paths: ["prototypes/b4/**", ".github/workflows/b4-prototype.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: b4-prototype-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  capabilities:
+    name: Capacidades de reglas (emulador)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Obtener el código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Ejecutar pruebas de capacidades
+        env:
+          FIREBASE_TOOLS_VERSION: 15.38.1
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="${JAVA_HOME_21_X64:-$JAVA_HOME}"; export PATH="$JAVA_HOME/bin:$PATH"
+          java -version 2>&1 | head -1; node --version
+          mkdir -p build/b4
+          # Las reglas del producto no cambian: su huella debe seguir siendo la aprobada.
+          [[ "$(sha256sum firebase/firestore.rules | cut -d' ' -f1)" == "$(tr -d '[:space:]' < firebase/firestore.rules.sha256)" ]]
+          npx --yes "firebase-tools@${FIREBASE_TOOLS_VERSION}" emulators:exec \
+            --config prototypes/b4/firebase.json --only auth,firestore --project demo-qsym-b4 \
+            "node --test --test-reporter=spec prototypes/b4/capabilities.test.mjs" 2>&1 | tee build/b4/capabilities.log
+          grep "EVIDENCIA B4.0" build/b4/capabilities.log | sed 's/^.*EVIDENCIA/EVIDENCIA/' >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Conservar registro
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qsym-b4-prototype-${{ github.run_id }}
+          path: build/b4/
+          retention-days: 30

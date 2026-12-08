@@ -4,8 +4,13 @@ Cada fase requiere aprobación explícita antes de comenzar.
 
 | Fase | Alcance | Estado |
 | --- | --- | --- |
-| **001-A · Fundación** | Proyecto Xcode, paquete modular, contratos, pantalla provisional, pruebas, CI y documentación | CI aprobada · pendiente de aprobación de LF’AZ |
-| 001-B | Por definir por LF’AZ. Propuesta: integración de Firebase en Infrastructure (configuración fuera del repositorio) | Bloqueada hasta aprobar 001-A |
+| **001-A · Fundación** | Proyecto Xcode, paquete modular, contratos, pantalla provisional, pruebas, CI y documentación | **Aprobado y fusionado** (PR #1) |
+| **001-B1 · Infraestructura** | Firebase (Core, Auth y Firestore) en Infrastructure, entornos local, emulador y remoto, Emulator Suite, reglas de denegación total y CI con dependencias fijadas | ✅ Aprobado técnicamente (`4dad052`) |
+| **001-B2 · Identidad** | Nombre visible, nombre de usuario único y normalizado, QSym ID seguro, asociación privada con el UID, sesión anónima persistente, código QR y búsqueda exacta | ✅ Aprobado técnicamente (`b782aee`) |
+| **001-B3 · Seguridad** | Reglas de Firestore con denegación por defecto y la batería de pruebas negativas, de concurrencia y de resiliencia. Incluye la validación formal de las reglas antes de su despliegue remoto | ✅ Validado en el emulador y **desplegado en `lfaz-qsym-dev`** el 2026-12-07 a las 23:08 UTC (F1 · P1) |
+| **F0 · Distribución de diagnóstico** | Firma local, TestFlight interno y seis pruebas físicas de sesión y conectividad en el iPhone 15 Pro y el iPhone 11 (0.1.0 (3)) | ✅ Cerrado satisfactoriamente (7-dic-2026) |
+| **F1 · Identidades reales** | Despliegue controlado de reglas, pruebas de humo remotas, 0.1.0 (4) `identity` y validación física de 13 pruebas ([plan](docs/PLAN-001-F1-IDENTITY-PREVIEW.md)) | ✅ Validado (P1–P4) e integridad por consola 15/15 · cierre con reservas documentadas, pendiente de integrar el PR #2 ([informe](docs/F1-CLOSURE-REPORT.md)) |
+| **001-C · First Connection** | Mensajería individual en tiempo real entre dos identidades (C1–C5) ([especificación](docs/SPEC-001-C-FIRST-CONNECTION.md)) | Especificación rev. 3 con dictamen técnico favorable · C0 tras integrar Identity Preview en `main` · implementación no iniciada |
 | Posteriores (propuesta) | Autenticación real, lista de conversaciones, envío y recepción en tiempo real, cifrado de extremo a extremo con primitivas auditadas, notificaciones push, distribución por TestFlight | No iniciadas |
 
 ## Decisiones tomadas (resolución del Sprint 001-A)
