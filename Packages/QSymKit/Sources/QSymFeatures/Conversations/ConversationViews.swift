@@ -1,3 +1,4 @@
+import QSymCore
 import QSymDesignSystem
 import QSymIdentity
 import QSymMessaging
