@@ -263,6 +263,8 @@ struct ConversationMessagingTests {
         let running = Task { await vm.run() }
         await waitUntil { messages.liveAfter.count == 1 }
         #expect(messages.liveAfter == [recent[1].cursor])
+        // La escucha empieza antes de que la publicación de la caché llegue al view model (tareas paralelas).
+        await waitUntil { vm.items.count == 2 }
         #expect(vm.items.map(\.body) == ["uno", "dos"])
         let third = incoming("tres", second: 12)
         messages.emit([third])
