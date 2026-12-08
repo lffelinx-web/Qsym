@@ -1,7 +1,8 @@
 # Especificación técnica · QSym 0.2.0 «First Connection» (Sprint 001-C)
 
-> **Estado: REVISIÓN 2, PARA APROBACIÓN.** Incorpora las 10 correcciones de LF’AZ (§13). No se ha
-> implementado nada. C1 no empieza sin autorización.
+> **Estado: REVISIÓN 3.** La revisión 2 recibió dictamen técnico favorable de LF’AZ (2026-12-07); esta
+> revisión incorpora sus 7 precisiones (§15). No se ha implementado nada. C0 se prepara después de
+> integrar Identity Preview en `main`; C1 no empieza sin autorización.
 >
 > **Requieren autorización aparte:** cada despliegue de reglas o índices, cada distribución, cada
 > fusión y cualquier cambio en GitHub.
@@ -43,7 +44,7 @@
 | --- | --- | --- |
 | Participante | `QSymID` | 16 caracteres Crockford Base32 en mayúsculas, el ID de la identidad |
 | Conversación directa | `ConversationID` | **Canónica**: `dm1_<menor>_<mayor>`, con los dos QSym ID ordenados por bytes ASCII. Función pura `DirectConversationID.make(_:_:)`. Falla con dos ID iguales. Mide 37 caracteres |
-| Mensaje | `MessageID` | **ULID monótono** de 26 caracteres Crockford en mayúsculas: 48 bits de milisegundos y 80 bits de `SecRandomCopyBytes`. Dentro del mismo milisegundo, la parte aleatoria se incrementa. Lo genera el emisor una sola vez |
+| Mensaje | `MessageID` | **ULID monótono** de 26 caracteres Crockford en mayúsculas: 48 bits de milisegundos y 80 bits de `SecRandomCopyBytes`. Dentro del mismo milisegundo, la parte aleatoria se incrementa. Lo genera el emisor una sola vez. Validación completa de 128 bits en §15 (P1) |
 | Texto | `MessageBody` | Lo que escribe el usuario, recortado en los extremos. Admite saltos de línea, emoji y controles bidireccionales (necesarios para escritura RTL). Prohíbe U+0000. Límites en §5.3 |
 | Hora del servidor | `ServerTimestamp` | Solo existe tras confirmarse. Es la que ordena |
 | Estado | `OutgoingState` | `pending` → `sent` (terminal). `pending` → `failed` → (`Reintentar`) → `pending`. **Nunca** se vuelve de `sent` a otro estado |
@@ -203,7 +204,7 @@ function isMember(cid) {
 match /messages/{mid} {
   allow get, list: if isMember(cid);
   allow create: if isMember(cid)
-    && mid.matches('^[0-9A-HJKMNP-TV-Z]{26}$')
+    && mid.matches('^[0-7][0-9A-HJKMNP-TV-Z]{25}$')      // 128 bits exactos (§15 P1)
     && request.resource.data.keys().hasOnly(['senderId', 'body', 'clientCreatedAt', 'createdAt'])
     && request.resource.data.keys().hasAll(['senderId', 'body', 'clientCreatedAt', 'createdAt'])
     && request.resource.data.senderId == myQsymId()
@@ -400,19 +401,19 @@ por etapa** y **autorización** para pasar a la siguiente.
 
 | Etapa | Entregables | Criterios de aceptación |
 | --- | --- | --- |
-| **C0 · Bloqueo previo** | Ensayo en el emulador de las reglas de §4.2 y §5.2 y de los índices de §7 | `<` y la concatenación funcionan; `dm1_B_A` → 403. Si no, C1 no empieza |
+| **C0 · Bloqueo previo** (desde `main`, tras integrar Identity Preview) | Ensayo en el emulador de las reglas de §4.2 y §5.2 y de los índices de §7 · **compilación temprana** de los contratos de §3 con errores tipados (§15 P7) | `<` y la concatenación funcionan; `dm1_B_A` → 403; la regla del ULID acepta `7ZZ…Z` y rechaza `8000…0` · los contratos compilan en la CI con Swift 6 estricto y un doble mínimo los implementa. Si algo falla, C1 no empieza |
 | **C1 · Conversaciones** | `DirectConversationID`, `ConversationRepository`, reglas de `conversations`, «Enviar mensaje» desde la búsqueda o el perfil, y la lista | Simetría A/B → mismo `cid` · 10 aperturas concurrentes → 1 documento · creaciones prohibidas → 403 · lectura propia inexistente → «no existe» · lectura ajena → 403 · la lista solo muestra las propias |
 | **C2 · Tiempo real** | `store` transaccional, `live` con cursor y vista de conversación | p95 ≤ 2 s en el emulador y ≤ 3 s en los iPhone · orden idéntico en los dos lados con envíos alternos y simultáneos · `sent` solo con `serverCreatedAt` |
 | **C3 · Persistencia y recuperación** | Outbox, caché, cursores, paginación, motor de envío único y clasificación de errores | 50 mensajes sin red → entregados en orden y una sola vez · cierre con pendientes → reenvío exacto · confirmación perdida → `alreadyStored` sin duplicado · resultado tardío tras tiempo agotado → no altera `sent` ni produce `failed` · 300 mensajes acumulados sin conexión → la puesta al día no deja huecos (comparación con el servidor) · historial sin red desde la caché |
 | **C4 · Reglas y pruebas negativas** | Reglas finales y su huella, índices, batería negativa, `smoke-test.sh` ampliado y plan de despliegue y reversión | Todos los casos de §4.3 y §5.2 denegados (ajeno, suplantación, update/delete, ID no válido, campos de más o de menos, `createdAt` del cliente, cuerpo vacío o > 16 384 bytes, U+0000) · **regresión de identidad: P2 12/12** · reversión a la identidad sola y a la denegación total ensayadas |
-| **C5 · Distribución y validación física** | Con autorización: reglas e índices en la consola, pruebas de humo de mensajería, build 0.2.0 por el procedimiento de referencia, protocolo físico | Cero duplicados y cero pérdidas (comprobación de solo lectura en la consola) · mismo orden en los dos iPhone · recuperación tras modo avión, cierre y reinicio · 4G y Wi-Fi · uso de cuota anotado |
+| **C5 · Distribución y validación física** | Con autorización: reglas e índices en la consola, pruebas de humo de mensajería, build 0.2.0 por el procedimiento de referencia, protocolo físico | Índices compuestos en estado «Habilitado» en el proyecto remoto y consultas de §7 ejercidas por las pruebas de humo sin `FAILED_PRECONDITION` (§15 P6) · cero duplicados y cero pérdidas (comprobación de solo lectura en la consola) · mismo orden en los dos iPhone · recuperación tras modo avión, cierre y reinicio · 4G y Wi-Fi · uso de cuota anotado |
 
 **Pruebas añadidas (corrección 7):**
 
 | Grupo | Casos mínimos |
 | --- | --- |
 | Límites Unicode | 1 byte; exactamente 16 384 bytes; 16 385 → rechazo; 4 096 grafemas con emoji ZWJ y banderas; marcas combinantes; NFC y NFD **se conservan byte a byte**; RTL con controles bidireccionales; solo espacios → rechazo en el cliente; U+0000 → rechazo en el cliente y el servidor |
-| ULID | Alfabeto y longitud; mayúsculas; monotonía dentro del mismo milisegundo (10 000 generados en 1 ms → ordenados y únicos); 10⁶ sin colisiones; la regla rechaza minúsculas, I, L, O, U y longitudes de 25 o 27 |
+| ULID | Alfabeto y longitud; mayúsculas; monotonía dentro del mismo milisegundo (10 000 generados en 1 ms → ordenados y únicos); 10⁶ sin colisiones; la regla rechaza minúsculas, I, L, O, U, longitudes de 25 o 27 y un primer carácter mayor que 7 (§15 P1) |
 | Orden determinista | El mismo conjunto en 100 órdenes de llegada distintos → la misma línea de tiempo; empates de `createdAt` resueltos por ID; los pendientes al final; cliente y servidor (`orderBy(createdAt, __name__)`) coinciden |
 | Caché por identidad | Dos identidades → espacios separados; cambio de identidad → no se ve ni se envía nada de la otra; un outbox con otro `senderId` → se ignora |
 | Concurrencia del motor | 100 `send` y 50 `flush` concurrentes → un solo envío en curso en todo momento, FIFO y cero duplicados; resultados tardíos, tiempos agotados y errores inyectados → transiciones válidas según §6.2 |
@@ -473,3 +474,77 @@ mecanismo que hoy):
 | Regresión de la identidad al cambiar reglas | Baja | Alto | Las reglas de identidad no cambian; P2 12/12 obligatorio en C4 y C5 | C4 y C5 |
 | Falta de runners macOS en GitHub | Media | Bajo | Relanzar; la cancelación no tiene efectos | Observado en F0 |
 | SDK de iOS 27 obligatorio desde abril de 2027 | Cierta (fecha) | Medio | Planificar Xcode 27 antes de abril de 2027 | Aviso 90725 |
+| Contratos con errores tipados que Swift 6 no compila como se diseñaron | Media | Medio | Compilación temprana en C0 con alternativa definida | C0 (§15 P7) |
+| La caché del SDK de Firebase retiene mensajes fuera del control de QSym | Baja | Medio | La interfaz solo lee de la caché propia; cursores solo con datos del servidor | C3 (§15 P5) |
+| Índice compuesto ausente o en construcción en el proyecto remoto | Media | Medio | Comprobación de su estado y pruebas de humo de las consultas | C5 (§15 P6) |
+
+## 15. Precisiones del dictamen técnico de LF’AZ (revisión 3)
+
+La revisión 2 recibió dictamen técnico favorable el 2026-12-07 con estas 7 precisiones, que pasan a
+ser requisitos.
+
+### P1 · Validación completa de ULID de 128 bits
+
+- 26 caracteres Crockford codifican 130 bits; un ULID tiene **128**. Por tanto, el **primer carácter va de `0` a `7`**: cualquier otro desbordaría los 128 bits.
+- **Regla del servidor:** `^[0-7][0-9A-HJKMNP-TV-Z]{25}$` (§5.2).
+- **Cliente** (`MessageID.init?(_:)`): decodifica a 128 bits y rechaza:
+  - longitud distinta de 26, minúsculas, `I`, `L`, `O`, `U` o cualquier carácter fuera del alfabeto;
+  - el primer carácter mayor que `7`.
+- **Generación monótona:** si la parte aleatoria de 80 bits se desborda dentro del mismo milisegundo, el generador **espera al milisegundo siguiente**; nunca vuelve a empezar desde cero ni repite un ID.
+- **Pruebas:** `00000000000000000000000000` y `7ZZZZZZZZZZZZZZZZZZZZZZZZZ` válidos; `80000000000000000000000000` rechazado por el cliente y por la regla; codificar y decodificar es la identidad en 10⁶ valores aleatorios; el desbordamiento de la parte aleatoria se prueba con un reloj y un generador inyectados.
+
+### P2 · Control de transacciones y confirmaciones tardías
+
+- **Transacción `store`:**
+  - `maxAttempts` explícito (5) en `TransactionOptions`. Agotados, el resultado es `transient`.
+  - El cuerpo de la transacción solo lee y crea; ejecutarlo varias veces no tiene efectos distintos.
+- **Un mensaje, una transacción viva a la vez.** Cancelar la `Task` de Swift no cancela la transacción de Firestore. Por eso, al agotarse los 20 s:
+  - el mensaje queda `pending` con `outcomeUnknown`;
+  - el motor **no** lanza otro intento de ese mensaje hasta que la transacción anterior termine o pasen 60 s más;
+  - mientras tanto el mensaje sigue al frente de la cola: **ningún mensaje posterior se envía antes** (orden causal).
+- **Resultados tardíos:**
+  - un recibo de cualquier intento se aplica si el mensaje sigue `pending` o `failed`;
+  - un error solo cuenta si viene del intento vigente (`attemptID`);
+  - nada saca a un mensaje de `sent`.
+- **Pruebas:** con dobles `Faulty…` que retrasan, duplican y reordenan respuestas: transacción que confirma después del tiempo límite, dos intentos solapados del mismo mensaje y recibo tardío tras un `failed`.
+
+### P3 · Persistencia del cursor solo con datos confirmados
+
+- `syncedThrough` solo avanza con mensajes que traen `createdAt` del servidor y que no vienen de la caché del SDK:
+  - en las páginas, lecturas con `source: .server`;
+  - en el listener, instantáneas con `metadata.isFromCache == false` y sin `hasPendingWrites`.
+- Una instantánea servida desde la caché del SDK puede mostrarse, pero **no mueve el cursor**.
+- **Orden de escritura:** primero se guardan los mensajes en la caché propia; después, el cursor. Si la app se cierra entre los dos pasos, la puesta al día los vuelve a pedir y la fusión por ID los ignora.
+- **Nunca** se escribe un cursor a partir de un mensaje pendiente del outbox.
+
+### P4 · Comparación exacta de bytes UTF-8
+
+- En Swift, `==` entre `String` usa **equivalencia canónica**: `"é"` en NFC y en NFD son iguales. Esa comparación **no sirve** para reconciliar.
+- La reconciliación de §6.1 paso 1 compara `Array(body.utf8)` del documento con el del outbox. Si difieren en un solo byte, es `idCollision`.
+- **Pruebas:** el mismo texto en NFC y en NFD con el mismo ID → `idCollision`; el texto recibido es igual, byte a byte, al enviado en el emulador y en los iPhone.
+
+### P5 · Aislamiento de la caché propia y la del SDK de Firebase
+
+- **Caché propia** (outbox, historial y cursores):
+  - en `Application Support/QSym/<QSymID>/`;
+  - protección `completeUntilFirstUserAuthentication`;
+  - excluida de la copia de seguridad.
+- **Caché del SDK:** es una por proyecto y no distingue identidades; la identidad la necesita para restaurarse sin conexión, así que se mantiene activa.
+  - La interfaz **nunca** lee mensajes de la caché del SDK; solo de la caché propia.
+  - Las lecturas que alimentan la caché propia siguen P3.
+  - En 0.2.0 no se puede cambiar de identidad sin perder la sesión. Si una versión futura añade cerrar sesión, deberá llamar a `terminate()` y `clearPersistence()` antes de abrir otra identidad.
+- **Pruebas:** con dos identidades, cada una solo ve sus propios archivos; un outbox con otro `senderId` se ignora; la interfaz sin red muestra la caché propia aunque la del SDK esté vacía.
+
+### P6 · Validación de los índices compuestos en el entorno remoto (C5)
+
+- Antes de las pruebas de humo de mensajería, LF’AZ comprueba en la consola que los índices de §7 están en estado **«Habilitado»**. El despliegue de índices requiere autorización.
+- Las pruebas de humo ejecutan **cada consulta** de §7 contra el proyecto remoto: la lista de conversaciones y las páginas hacia delante y hacia atrás.
+- Si alguna devuelve `FAILED_PRECONDITION` (falta un índice), C5 se detiene. El resultado se anota con el estado de cada índice.
+
+### P7 · Compilación temprana de los contratos asíncronos con errores tipados
+
+- En C0, antes de escribir lógica, se compilan en la CI (Swift 6, concurrencia estricta) los protocolos de §3 con `throws(MessagingError)` y un doble mínimo que los implementa.
+- **Punto que C0 debe confirmar:** los inicializadores de `AsyncThrowingStream` solo admiten `Failure == any Error`. Si se confirma:
+  - `live` y `conversations` devuelven un tipo propio `MessagingStream<Element>`: un `AsyncSequence` cuyo `Failure` es `MessagingError` (iOS 18 o posterior; QSym exige iOS 26);
+  - ninguna firma pública pierde el error tipado.
+- **Criterio:** los contratos compilan sin avisos, y una prueba consume cada flujo con `do throws(MessagingError)`.

@@ -1,10 +1,12 @@
 # Informe de cierre de F1: identidades reales (QSym 0.1.0 — Identity Preview)
 
-> **Propuesta: F1 cerrado con reservas.**
+> **Estado (2026-12-07): F1 propuesto para cierre con reservas documentadas (§8).**
 > - Validado en remoto y en los dos iPhone: el registro, la unicidad, la búsqueda y la persistencia.
-> - Quedan 4 pruebas físicas sin evidencia específica (§2) y la comprobación de integridad
->   completa (§3), que necesita autorización.
+> - Integridad referencial comprobada por consola: 15/15, cero discrepancias.
+> - Reservas: la prueba 4 sin validación física concluyente, la limitación del QR con la Cámara de iOS, la evidencia parcial del icono y el recuento de Firebase Authentication pendiente.
 > - Nada se ha fusionado, distribuido ni desplegado después de P3.
+>
+> Las secciones 2 a 7 recogen el estado anterior a la consolidación; la §8 lo actualiza.
 
 ## 1. Resumen de F1
 
@@ -129,3 +131,36 @@ lecturas de la cuota de Spark.
 - pasar el PR a «listo para revisión»;
 - la fusión (*merge commit*);
 - las pruebas de [F1-PENDING-TESTS-PROCEDURE.md](F1-PENDING-TESTS-PROCEDURE.md).
+
+## 8. Consolidación de la evidencia física y cierre (2026-12-07)
+
+Detalle completo en [PHYSICAL-RESULTS-001-B.md](PHYSICAL-RESULTS-001-B.md).
+
+**Integridad referencial (opción A, consola, LF’AZ):**
+- 3 documentos en `accounts`, 3 en `profiles` y 3 en `usernames`.
+- 15 de 15 comprobaciones de campos satisfactorias y cero discrepancias referenciales.
+- Sin perfiles ni reservas huérfanas entre los documentos inspeccionados.
+- Las 3 identidades son ficticias: `lfaz_prueba_a`, `lfaz_prueba_b` y `smoke_cq8v9opo`. Sus `displayName` (Prueba A, Prueba B y Smoke Test) coinciden.
+
+**Pruebas pendientes de §2:**
+
+| Prueba | Resultado |
+| --- | --- |
+| 6 · Cierre y reapertura | ✅ Confirmada, repetida |
+| 10 · QR | ✅ Contenido correcto, **con limitación**: la Cámara de iOS detecta el código pero no encuentra datos utilizables. Sin causa definitiva atribuida. Propuesta: lector de QR integrado en una etapa posterior |
+| 11 · Icono V2 | ✅ En Inicio y TestFlight del dispositivo fotografiado; el resto de la evidencia no se aportó |
+| 4 · Corte durante el registro | ⚠️ **Opción 4-B:** evidencia combinada (emulador, reglas, integridad remota y registro físico de B) con **reserva explícita** por falta de validación física concluyente |
+
+**Reservas con las que se cierra F1:**
+
+| # | Reserva | Cómo se levantaría |
+| --- | --- | --- |
+| R1 | Prueba 4 sin validación física concluyente | Opción 4-A en un tercer dispositivo |
+| R2 | El QR no es útil con la Cámara de iOS | Lector de QR integrado (etapa posterior, fuera de 001-C) |
+| R3 | Icono V2: falta el selector de apps y el segundo iPhone | Captura cuando convenga; no bloquea |
+| R4 | Recuento de usuarios en Firebase Authentication sin comprobar | Lectura en la consola. Puede haber más cuentas que identidades, nunca una cuenta con dos |
+
+**Integración:**
+- Se propone cerrar F1 con estas reservas e integrar el PR #2 en `main` con *merge commit*, **sujeto a la autorización expresa de LF’AZ**.
+- Antes de solicitar la fusión se verificó de nuevo la CI del último commit (resultado en el mensaje de cierre y en el PR).
+- Después de la integración, y solo entonces, se prepara C0 de 001-C desde `main`.
