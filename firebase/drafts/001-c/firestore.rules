@@ -178,7 +178,7 @@ service cloud.firestore {
           && request.resource.data.body is string
           && request.resource.data.body.toUtf8().size() >= 1
           && request.resource.data.body.toUtf8().size() <= 16384
-          && !request.resource.data.body.matches('(?s).*\x{0000}.*')
+          && !request.resource.data.body.matches('(?s).*\\x{0000}.*')
           && request.resource.data.clientCreatedAt is timestamp
           && request.resource.data.createdAt == request.time;
         // Sin update ni delete.
