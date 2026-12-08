@@ -1,6 +1,6 @@
 # Especificación técnica · QSym 0.2.0 «First Connection» (Sprint 001-C)
 
-> **Estado: REVISIÓN 3.** La revisión 2 recibió dictamen técnico favorable de LF’AZ (2026-12-07); esta
+> **Estado: REVISIÓN 3 (+ §16, observaciones para C3).** La revisión 2 recibió dictamen técnico favorable de LF’AZ (2026-12-07); esta
 > revisión incorpora sus 7 precisiones (§15). No se ha implementado nada. C0 se prepara después de
 > integrar Identity Preview en `main`; C1 no empieza sin autorización.
 >
@@ -548,3 +548,21 @@ ser requisitos.
   - `live` y `conversations` devuelven un tipo propio `MessagingStream<Element>`: un `AsyncSequence` cuyo `Failure` es `MessagingError` (iOS 18 o posterior; QSym exige iOS 26);
   - ninguna firma pública pierde el error tipado.
 - **Criterio:** los contratos compilan sin avisos, y una prueba consume cada flujo con `do throws(MessagingError)`.
+
+## 16. Observaciones de LF’AZ para C3 (2026-12-08)
+
+Se incorporan como requisitos de C3, además de §15 P2 y P3:
+
+1. **Transacciones solapadas tras un tiempo agotado.** Si un intento supera los 20 s, su transacción de Firestore puede seguir viva y confirmar más tarde. C3 debe garantizar que esto nunca produce un duplicado ni un estado incoherente:
+   - un mensaje nunca tiene dos transacciones vivas a la vez; el siguiente intento espera a que la anterior termine o a que pasen 60 s más (§15 P2);
+   - aun si se solaparan, las dos son idempotentes: leen antes de crear, el ID es la clave y las reglas prohíben `update`. La segunda acaba en `alreadyStored` con la hora de la primera;
+   - **prueba obligatoria:** dos transacciones del mismo mensaje lanzadas a propósito en paralelo en el emulador → un solo documento y los dos resultados son recibos con la misma `serverCreatedAt`.
+2. **Un único tratamiento de las instantáneas de la caché del SDK.** Una sola función decide qué hacer con cada instantánea y su relación con la caché propia:
+
+   | Instantánea | Se muestra | Entra en la caché propia | Mueve el cursor |
+   | --- | --- | --- | --- |
+   | Del servidor (`isFromCache == false`), sin escrituras pendientes | Sí | Sí, fusionada por ID | Sí, si es contigua (§6.3) |
+   | De la caché del SDK (`isFromCache == true`) | No: la interfaz usa la caché propia | No | No |
+   | Con `hasPendingWrites` | No aplica: la mensajería no usa escrituras encolables (§6.1); si aparece, es un error de programación y se registra | No | No |
+
+   - **Prueba obligatoria:** la misma secuencia de instantáneas (servidor, caché y servidor otra vez) produce la misma caché propia y el mismo cursor, sea cual sea el orden en que lleguen las de caché.

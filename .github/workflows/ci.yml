@@ -92,6 +92,10 @@ jobs:
         timeout-minutes: 15
         run: scripts/ci/check-deployment-procedure.sh
 
+      - name: C0 · Reglas de mensajería en borrador (emulador, sin despliegue)
+        timeout-minutes: 15
+        run: scripts/ci/check-c0-messaging-rules.sh
+
       - name: Capturas del simulador
         if: always()
         run: scripts/ci/export-screenshots.sh
