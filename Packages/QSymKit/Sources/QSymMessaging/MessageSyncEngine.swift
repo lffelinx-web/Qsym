@@ -295,6 +295,13 @@ public actor MessageSyncEngine {
 
     private static func key(_ id: MessageID, _ attempt: UInt64) -> String { "\(id.rawValue)#\(attempt)" }
 
+    private func applyReceipt(_ receipt: StoreReceipt, to id: MessageID) async {
+        metrics.receipts += 1
+        if receipt.outcome == .alreadyStored { metrics.alreadyStored += 1 }
+        try? await outbox.markSent(id, receipt: receipt)
+        await publish()
+    }
+
     /// Espera a que la transacción viva de un intento anterior termine (y su resultado se aplique)
     /// o a que pase el plazo de gracia (60 s). Después deja de bloquear la cola; si esa transacción
     /// confirma más tarde, su recibo se sigue aplicando. `false` si se canceló.
