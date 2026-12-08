@@ -49,7 +49,17 @@ struct QSymApp: App {
             Group {
                 switch root {
                 case .ready(let identity, let status, let environment):
-                    IdentityRootView(viewModel: identity, status: status) {
+                    IdentityRootView(
+                        viewModel: identity,
+                        status: status,
+                        makeConversations: { profile in
+                            ConversationsContext(
+                                me: profile,
+                                conversations: environment.conversations,
+                                identities: environment.identityRepository
+                            )
+                        }
+                    ) {
                         IdentitySearchViewModel(repository: environment.identityRepository)
                     }
                 case .diagnostics(let model):

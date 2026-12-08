@@ -35,8 +35,8 @@ let package = Package(
         .target(name: "QSymCore"),
         // Contratos de identidad.
         .target(name: "QSymIdentity", dependencies: ["QSymCore"]),
-        // Contratos de mensajería (sin mensajería real todavía).
-        .target(name: "QSymMessaging", dependencies: ["QSymCore"]),
+        // Contratos de mensajería (SPEC-001-C §3). Sin tipos de Firebase.
+        .target(name: "QSymMessaging", dependencies: ["QSymCore", "QSymIdentity"]),
         // Implementaciones sustituibles de los contratos. Único módulo que conoce Firebase.
         .target(
             name: "QSymInfrastructure",
@@ -52,7 +52,7 @@ let package = Package(
 
         .testTarget(name: "QSymCoreTests", dependencies: ["QSymCore"]),
         .testTarget(name: "QSymIdentityTests", dependencies: ["QSymIdentity"]),
-        .testTarget(name: "QSymMessagingTests", dependencies: ["QSymMessaging"]),
+        .testTarget(name: "QSymMessagingTests", dependencies: ["QSymMessaging", "QSymIdentity"]),
         .testTarget(
             name: "QSymInfrastructureTests",
             dependencies: ["QSymInfrastructure", "QSymIdentity", "QSymMessaging", "QSymCore"] + firebaseProducts
@@ -60,7 +60,7 @@ let package = Package(
         .testTarget(name: "QSymDesignSystemTests", dependencies: ["QSymDesignSystem"]),
         .testTarget(
             name: "QSymFeaturesTests",
-            dependencies: ["QSymFeatures", "QSymIdentity", "QSymCore"]
+            dependencies: ["QSymFeatures", "QSymIdentity", "QSymCore", "QSymMessaging"]
         ),
     ],
     swiftLanguageModes: [.v6]

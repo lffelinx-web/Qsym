@@ -16,8 +16,14 @@ export TEST_RUNNER_QSYM_EMULATOR_HOST=127.0.0.1
 # Arranque en frío de varios clientes simultáneos contra el emulador (ver FirebaseIdentityRepository).
 export TEST_RUNNER_QSYM_OPERATION_TIMEOUT_SECONDS=60
 
+# Sprint 001-C: las pruebas usan el BORRADOR de reglas (firebase.c0-draft.json) = reglas de identidad
+# aprobadas SIN CAMBIOS + bloque de mensajería. check-c0-messaging-rules.sh verifica esa equivalencia, y
+# check-deployment-procedure.sh sigue ensayando las reglas aprobadas (firebase.json) por separado.
+config="${QSYM_TEST_FIREBASE_CONFIG:-firebase.c0-draft.json}"
+echo "Configuración del emulador para las pruebas: $config"
+
 status=0
-npx --yes "firebase-tools@${FIREBASE_TOOLS_VERSION}" emulators:exec \
+npx --yes "firebase-tools@${FIREBASE_TOOLS_VERSION}" emulators:exec --config "$config" \
   --only auth,firestore --project demo-qsym \
   "scripts/ci/check-rules-compile.sh && scripts/ci/xcodebuild.sh test $udid" 2>&1 | tee build/ci/emulators.log || status=$?
 

@@ -8,6 +8,8 @@ struct ProfileView: View {
     let isConfirmedWithServer: Bool
     let status: WelcomeViewModel
     let makeSearch: () -> IdentitySearchViewModel
+    /// Conversaciones de la identidad activa (C1). `nil` si el entorno no las ofrece.
+    let conversations: ConversationsContext?
     let reconnect: () -> Void
 
     var body: some View {
@@ -63,12 +65,22 @@ struct ProfileView: View {
                 }
 
                 NavigationLink {
-                    IdentitySearchView(viewModel: makeSearch())
+                    IdentitySearchView(viewModel: makeSearch(), conversations: conversations)
                 } label: {
                     Label("Buscar una identidad", systemImage: "magnifyingglass")
                 }
                 .buttonStyle(QSymPrimaryButtonStyle())
                 .accessibilityIdentifier("openSearchButton")
+
+                if let conversations {
+                    NavigationLink {
+                        ConversationListView(context: conversations)
+                    } label: {
+                        Label("Conversaciones", systemImage: "bubble.left.and.bubble.right")
+                    }
+                    .buttonStyle(QSymPrimaryButtonStyle())
+                    .accessibilityIdentifier("openConversationsButton")
+                }
 
                 QSymCard {
                     Label("Identidad vinculada a este dispositivo", systemImage: "lock.shield")
