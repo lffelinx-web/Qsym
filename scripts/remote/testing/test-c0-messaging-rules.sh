@@ -127,7 +127,7 @@ check "N consulta su lista" 403 "$(conv_query "$TN" "$A")"
 section "Creaciones concurrentes de la misma pareja (§4.3)"
 for i in 1 2 3 4 5 6 7 8 9 10; do
   if (( i % 2 )); then t=$TB; by=$B; else t=$TC; by=$C; fi
-  ( curl -sS -g -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $t" \
+  ( curl -sS -g -o /dev/null -w '%{http_code}\n' -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $t" \
       --data-binary "{\"writes\":[{\"update\":{\"name\":\"$DB/documents/conversations/dm1_${B}_${C}\",\"fields\":{\"members\":{\"arrayValue\":{\"values\":[$(members_json "$B" "$C")]}},\"createdBy\":{\"stringValue\":\"$by\"}}},\"updateTransforms\":[{\"fieldPath\":\"createdAt\",\"setToServerValue\":\"REQUEST_TIME\"}],\"currentDocument\":{\"exists\":false}}]}" \
       "$BASE:commit" >"$WORK/conc.$i" 2>/dev/null || echo 000 >"$WORK/conc.$i" ) &
 done
@@ -206,8 +206,17 @@ check "C lee un mensaje de A–B" 403 "$(req "$TC" GET "$BASE/conversations/$AB/
 check "N lee un mensaje de A–B" 403 "$(req "$TN" GET "$BASE/conversations/$AB/messages/$M1")"
 # Tres mensajes en el MISMO commit comparten request.time: el empate se resuelve por ID.
 T1=$(mk 01JG 3); T2=$(mk 01JG 2); T3=$(mk 01JG 1)
-check "Tres mensajes con la misma hora del servidor (un commit)" 200 "$(req "$TA" POST "$BASE:commit" \
-  "{\"writes\":[$(msg_write "$TA" "$AB" "$T1" "$A" '"t3"'),$(msg_write "$TA" "$AB" "$T2" "$A" '"t2"'),$(msg_write "$TA" "$AB" "$T3" "$A" '"t1"')]}")"
+tie_code=$(req "$TA" POST "$BASE:commit" \
+  "{\"writes\":[$(msg_write "$TA" "$AB" "$T1" "$A" '"t3"'),$(msg_write "$TA" "$AB" "$T2" "$A" '"t2"'),$(msg_write "$TA" "$AB" "$T3" "$A" '"t1"')]}")
+check "Tres mensajes con la misma hora del servidor (un commit)" 200 "$tie_code"
+if [[ "$tie_code" != 200 ]]; then
+  echo "   respuesta: $(tr -d '\n' <"$WORK/body" | cut -c1-500)"
+  # Diagnóstico: el mismo lote como administrador DEL EMULADOR (sin reglas) distingue reglas de estructura.
+  T1=$(mk 01JH 3); T2=$(mk 01JH 2); T3=$(mk 01JH 1)
+  admin_tie=$(req owner POST "$BASE:commit" \
+    "{\"writes\":[$(msg_write - "$AB" "$T1" "$A" '"t3"'),$(msg_write - "$AB" "$T2" "$A" '"t2"'),$(msg_write - "$AB" "$T3" "$A" '"t1"')]}")
+  echo "   diagnóstico: el mismo lote sin reglas (administrador del emulador) → $admin_tie $(tr -d '\n' <"$WORK/body" | cut -c1-300)"
+fi
 msg_query() { # token [límite] [cursor JSON] → código; documentos en $WORK/body
   local lim="" cur=""
   [[ -n "${2:-}" ]] && lim=",\"limit\":$2"
@@ -220,7 +229,7 @@ check "B consulta los mensajes de A–B" 200 "$(msg_query "$TB")"
 jq -r '.[] | select(.document) | .document.name | split("/") | last' "$WORK/body" >"$WORK/all_b"
 check "C consulta los mensajes de A–B" 403 "$(msg_query "$TC")"
 check "A y B ven el mismo orden" yes "$(cmp -s "$WORK/all" "$WORK/all_b" && echo yes || echo no)"
-grep -n "" "$WORK/all" | grep -E "($T3|$T2|$T1)" | cut -d: -f2 | tr '\n' ' ' >"$WORK/tie"
+{ grep -E "^($T3|$T2|$T1)$" "$WORK/all" || true; } | tr '\n' ' ' >"$WORK/tie"
 check "Empate de hora resuelto por ID ascendente" "$T3 $T2 $T1 " "$(cat "$WORK/tie")"
 # Páginas de 2 con cursor (createdAt, __name__) estrictamente posterior: sin huecos ni repetidos.
 : >"$WORK/paged"; cursor=""; pages=0
