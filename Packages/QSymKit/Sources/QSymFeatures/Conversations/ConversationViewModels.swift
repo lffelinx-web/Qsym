@@ -249,6 +249,8 @@ public final class ConversationViewModel {
         defer { isLoadingOlder = false }
         do throws(MessagingError) {
             hasOlder = try await synchronizer.loadOlder()
+            confirmed = await synchronizer.cached()
+            rebuild()
         } catch {
             receiveStatus = .offline(error)
         }

@@ -79,11 +79,12 @@ public actor ConversationSynchronizer {
 
     public func hasOlder() async -> Bool { await cache.hasOlderOnServer(conversation) }
 
-    /// Cada vez que cambia la caché de la conversación, su contenido completo.
-    public func updates() -> AsyncStream<[ServerMessage]> {
+    /// El contenido actual de la caché al suscribirse y, después, cada cambio (contenido completo).
+    public func updates() async -> AsyncStream<[ServerMessage]> {
         let (stream, continuation) = AsyncStream<[ServerMessage]>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let token = UUID()
         subscribers[token] = continuation
+        continuation.yield(await cache.all(conversation))
         continuation.onTermination = { [weak self] _ in Task { await self?.removeSubscriber(token) } }
         return stream
     }

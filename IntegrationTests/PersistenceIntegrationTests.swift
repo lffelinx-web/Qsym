@@ -36,7 +36,21 @@ struct PersistenceIntegrationTests {
         } else {
             services = try Clients.make("c3\(name)\(UUID().uuidString.prefix(6))")
         }
-        let profile = try await FirebaseIdentityRepository(services: services).createIdentity(username: Clients.username("c3\(name.prefix(6))"), displayName: DisplayName("C3 \(name)"))
+        // A través del proxy, el arranque en frío puede rechazar la primera creación
+        // (`temporarilyUnavailable`, CI 48146234472): se reintenta y, si ya se creó, se restaura.
+        let identities = FirebaseIdentityRepository(services: services)
+        let username = try Clients.username("c3\(name.prefix(6))")
+        var created: IdentityProfile?
+        for attempt in 1...4 where created == nil {
+            do {
+                created = try await identities.createIdentity(username: username, displayName: DisplayName("C3 \(name)"))
+            } catch {
+                if attempt == 4 { throw error }
+                try await Task.sleep(for: .seconds(2))
+                if case .identity(let existing)? = try? await identities.restoreSession() { created = existing }
+            }
+        }
+        let profile = try #require(created)
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("qsym-c3-int-\(UUID().uuidString)", isDirectory: true)
         let directory = try LocalMessagingStorage.directory(for: profile.qsymID, root: root)
         return Peer(services: services, profile: profile, repository: FirestoreMessageRepository(services: services, storeTimeout: .seconds(8)),
@@ -225,8 +239,15 @@ struct PersistenceIntegrationTests {
         // B recibe (la caché del SDK de B y su caché propia tienen los 3 mensajes).
         let ownCache = FileMessageCache(identityDirectory: b.directory)
         try await ConversationSynchronizer(conversation: cid, repository: b.repository, cache: ownCache).catchUp()
-        var live = b.repository.live(in: cid, after: nil).makeAsyncIterator()
-        #expect(try await live.next()?.count == 3)
+        // Un listener que recibe y después se retira. Mientras un listener está activo y al día, uno
+        // nuevo recibe con razón datos ya confirmados por el servidor; aquí se prueba sin él.
+        let receiving = Inbox()
+        await receiving.start(b.repository, cid)
+        let expectedIDs = try await Self.serverTimeline(a.repository, cid).map(\.id)
+        let receivedAll = await receiving.waitFor(expectedIDs)
+        #expect(receivedAll && expectedIDs.count == 3)
+        await receiving.stop()
+        try await Task.sleep(for: .seconds(1))
 
         b.set(.refuse)
         // Con el servidor caído, un listener nuevo solo tendría instantáneas de la caché del SDK: no emite nada.

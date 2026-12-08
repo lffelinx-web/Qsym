@@ -1,6 +1,7 @@
 import Foundation
 import QSymCore
 import QSymIdentity
+import Synchronization
 
 /// Motor de envío **único** de una identidad (SPEC-001-C §6.2, §15 P2 y §16.1).
 ///
@@ -69,6 +70,8 @@ public actor MessageSyncEngine {
     private var inFlight: [MessageID: InFlight] = [:]
     /// Intentos a los que se dejó de esperar tras el plazo de gracia: su resultado, si llega, se aplica.
     private var abandoned: Set<String> = []
+    /// Resultados que llegaron mientras el bucle aún esperaba la carrera (se recogen al volver).
+    private var earlyResults: [String: Result<StoreReceipt, MessagingError>] = [:]
     private var subscribers: [UUID: AsyncStream<[OutboxEntry]>.Continuation] = [:]
     public private(set) var metrics = Metrics()
     /// Mayor número de envíos simultáneos observado (debe ser siempre 1).
@@ -241,19 +244,28 @@ public actor MessageSyncEngine {
             await self?.completed(message.id, attempt: attempt, result: result)
         }
 
+        // Carrera entre el resultado y el tiempo límite. No se usa un grupo de tareas: un grupo
+        // espera a TODAS sus tareas, y esperar el valor de la transacción no se puede cancelar, así
+        // que el tiempo agotado no se notaría hasta que la transacción terminara.
         let timeout = configuration.attemptTimeout
         let sleep = self.sleep
-        let outcome = await withTaskGroup(of: AttemptOutcome.self) { group in
-            group.addTask { .finished(await task.value) }
-            group.addTask {
-                do { try await sleep(timeout) } catch { return .finished(await task.value) }
-                return .timedOut
+        let once = ResumeOnce()
+        var outcome: AttemptOutcome = await withCheckedContinuation { continuation in
+            let timer = Task {
+                do { try await sleep(timeout) } catch { return }
+                if once.claim() { continuation.resume(returning: .timedOut) }
             }
-            let first = await group.next() ?? .timedOut
-            group.cancelAll()
-            return first
+            Task {
+                let result = await task.value
+                timer.cancel()
+                if once.claim() { continuation.resume(returning: .finished(result)) }
+            }
         }
         concurrentStores -= 1
+        // Si el resultado llegó justo al agotarse el tiempo, cuenta como a tiempo.
+        if let early = earlyResults.removeValue(forKey: Self.key(message.id, attempt)), case .timedOut = outcome {
+            outcome = .finished(early)
+        }
         if case .timedOut = outcome {
             inFlight[message.id]?.timedOut = true
         } else if inFlight[message.id]?.attempt == attempt {
@@ -271,7 +283,10 @@ public actor MessageSyncEngine {
     private func completed(_ id: MessageID, attempt: UInt64, result: Result<StoreReceipt, MessagingError>) async {
         let key = Self.key(id, attempt)
         let tracked = inFlight[id]?.attempt == attempt
-        if tracked, inFlight[id]?.timedOut == false { return } // a tiempo: el bucle lo gestiona
+        if tracked, inFlight[id]?.timedOut == false {
+            earlyResults[key] = result // a tiempo: el bucle lo recoge al volver de la carrera
+            return
+        }
         if !tracked, abandoned.remove(key) == nil { return } // ya gestionado por el bucle
         switch result {
         case .success(let receipt):
@@ -326,4 +341,10 @@ public actor MessageSyncEngine {
     }
 
     private func unsubscribe(_ token: UUID) { subscribers[token] = nil }
+}
+
+/// Garantiza que una continuación se reanude una sola vez (carrera resultado / tiempo límite).
+final class ResumeOnce: Sendable {
+    private let claimed = Mutex(false)
+    func claim() -> Bool { claimed.withLock { done in defer { done = true }; return !done } }
 }
