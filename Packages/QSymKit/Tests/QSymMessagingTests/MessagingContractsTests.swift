@@ -108,8 +108,12 @@ struct MessagingStreamTests {
 
     @Test("Reintentables frente a definitivos")
     func retryable() {
-        #expect([MessagingError.offline, .transient, .outcomeUnknown, .unauthenticated].allSatisfy(\.isRetryable))
-        #expect(![MessagingError.notAllowed, .invalidMessage, .idCollision, .selfConversation, .participantNotFound].contains(where: \.isRetryable))
+        let retryable: [MessagingError] = [.offline, .transient, .outcomeUnknown, .unauthenticated]
+        let definitive: [MessagingError] = [.notAllowed, .invalidMessage, .idCollision, .selfConversation, .participantNotFound]
+        let retryableFlags = retryable.map { $0.isRetryable }
+        let definitiveFlags = definitive.map { $0.isRetryable }
+        #expect(retryableFlags == [true, true, true, true])
+        #expect(definitiveFlags == [false, false, false, false, false])
     }
 }
 

@@ -52,7 +52,8 @@ struct ConversationIntegrationTests {
         #expect(opened.count == 10, "Fallos: \(failures)")
         #expect(Set(opened.map(\.id)).count == 1)
         let id = try DirectConversationID.make(a.id, b.id)
-        #expect(opened.allSatisfy { $0.id == id && $0.members.count == 2 && $0.createdAt != nil })
+        let allCanonical = opened.allSatisfy { $0.id == id && $0.members.count == 2 && $0.createdAt != nil }
+        #expect(allCanonical)
         #expect(Set(opened.map(\.createdAt)).count == 1, "Todas devuelven el mismo documento confirmado")
         #expect(try await Self.storedCount(id) == 1)
         print("EVIDENCIA C1 concurrencia: 10 aperturas → \(opened.count) éxitos, \(try await Self.storedCount(id)) documento \(id.rawValue.prefix(8))…")
