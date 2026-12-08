@@ -101,7 +101,7 @@ struct FirestoreMessageMappingTests {
     func schema() throws {
         let message = try #require(FirestoreMessageSchema.message(id: mid, conversationID: cid, data: good))
         #expect(message.senderID == alice && message.body == "Hola")
-        #expect(message.serverCreatedAt == ServerTimestamp(seconds: 10, nanos: 500))
+        #expect(message.serverCreatedAt == QSymMessaging.ServerTimestamp(seconds: 10, nanos: 500))
         #expect(message.id.rawValue == mid)
     }
 
@@ -136,7 +136,7 @@ struct FirestoreMessageMappingTests {
 
     @Test("ServerTimestamp ↔ Timestamp sin pérdida")
     func timestamps() {
-        let stamp = ServerTimestamp(seconds: 1_765_152_000, nanos: 123_456_000)
-        #expect(ServerTimestamp(stamp.firestoreTimestamp) == stamp)
+        let stamp = QSymMessaging.ServerTimestamp(seconds: 1_765_152_000, nanos: 123_456_000)
+        #expect(QSymMessaging.ServerTimestamp(stamp.firestoreTimestamp) == stamp)
     }
 }

@@ -30,7 +30,7 @@ public enum FirestoreMessageSchema {
               data["clientCreatedAt"] is Timestamp,
               let createdAt = data["createdAt"] as? Timestamp
         else { return nil }
-        return ServerMessage(id: messageID, conversationID: conversationID, senderID: sender, body: body, serverCreatedAt: ServerTimestamp(createdAt))
+        return ServerMessage(id: messageID, conversationID: conversationID, senderID: sender, body: body, serverCreatedAt: QSymMessaging.ServerTimestamp(createdAt))
     }
 
     /// Qué hacer con cada instantánea del listener. **Una única función** decide (§15 P3 y §16.2).
@@ -50,7 +50,7 @@ public enum FirestoreMessageSchema {
     }
 }
 
-extension ServerTimestamp {
+extension QSymMessaging.ServerTimestamp {
     init(_ timestamp: Timestamp) { self.init(seconds: timestamp.seconds, nanos: timestamp.nanoseconds) }
     var firestoreTimestamp: Timestamp { Timestamp(seconds: seconds, nanoseconds: nanos) }
 }
@@ -157,7 +157,7 @@ public final class FirestoreMessageRepository: MessageRepository, @unchecked Sen
                 return StoredFields(
                     sender: data["senderId"] as? String,
                     bytes: Array(((data["body"] as? String) ?? "").utf8),
-                    createdAt: (data["createdAt"] as? Timestamp).map(ServerTimestamp.init)
+                    createdAt: (data["createdAt"] as? Timestamp).map { QSymMessaging.ServerTimestamp($0) }
                 )
             }
         } catch {
@@ -171,7 +171,7 @@ public final class FirestoreMessageRepository: MessageRepository, @unchecked Sen
     private struct StoredFields: Sendable {
         let sender: String?
         let bytes: [UInt8]
-        let createdAt: ServerTimestamp?
+        let createdAt: QSymMessaging.ServerTimestamp?
     }
 
     // MARK: Páginas
