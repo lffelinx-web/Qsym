@@ -75,7 +75,9 @@ public final class FirestoreConversationRepository: ConversationRepository, @unc
             try await withTimeout {
                 let options = TransactionOptions()
                 options.maxAttempts = Self.maxTransactionAttempts
-                _ = try await database.runTransaction(with: options) { transaction, errorPointer -> Any? in
+                // El SDK solo ofrece `runTransaction(with:block:completion:)` con opciones: se adapta a async.
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                database.runTransaction(with: options, block: { transaction, errorPointer -> Any? in
                     do {
                         if try transaction.getDocument(conversationRef).exists { return nil }
                         guard try transaction.getDocument(otherProfileRef).exists else {
@@ -91,6 +93,9 @@ public final class FirestoreConversationRepository: ConversationRepository, @unc
                         errorPointer?.pointee = error
                         return nil
                     }
+                }, completion: { _, error in
+                    if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+                })
                 }
             }
         } catch {
