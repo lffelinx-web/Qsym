@@ -1,333 +1,475 @@
-# Especificación técnica · Sprint 001-C «First Connection»
+# Especificación técnica · QSym 0.2.0 «First Connection» (Sprint 001-C)
 
-> **Estado: PROPUESTA PARA REVISIÓN.** No se ha implementado nada.
-> - **Restricciones:** Firebase en Spark y sin facturación; reglas remotas sin cambios; sin QSYK ni criptografía experimental; sin tocar otras apps; sin datos ni conversaciones reales.
-> - **Autorizaciones aparte:** cada distribución, cada despliegue de reglas y cada fusión.
+> **Estado: REVISIÓN 2, PARA APROBACIÓN.** Incorpora las 10 correcciones de LF’AZ (§13). No se ha
+> implementado nada. C1 no empieza sin autorización.
+>
+> **Requieren autorización aparte:** cada despliegue de reglas o índices, cada distribución, cada
+> fusión y cualquier cambio en GitHub.
 
-**Objetivo:** una comunicación real, estable y verificable entre el iPhone 15 Pro y el iPhone 11:
-conversación individual entre dos identidades QSym, con mensajes de texto en tiempo real que
-sobreviven a cortes de red, cierres de la app y reinicios, sin duplicados ni pérdidas.
+## 0. Alcance
 
-**Fuera de alcance en 001-C:**
-- **Contenido y formato:** grupos, multimedia, edición y borrado de mensajes, reacciones.
-- **Avisos al usuario:** confirmaciones de lectura, notificaciones push y envío en segundo plano. El tiempo real funciona con la app en primer plano.
-- **Seguridad y control:** cifrado de extremo a extremo, bloqueo de contactos y moderación.
+**Incluido en 0.2.0:**
+- conversaciones individuales entre dos identidades QSym;
+- texto ficticio en tiempo real con la app en primer plano;
+- persistencia local y recuperación tras una desconexión.
+
+**Excluido:**
+- **Contenido y conversaciones:** grupos, multimedia, edición, borrado y reacciones.
+- **Avisos y entrega:** confirmaciones de lectura, notificaciones push y envío en segundo plano.
+- **Seguridad:** cifrado de extremo a extremo, QSYK y criptografía experimental.
+- **Contactos:** bloqueo y solicitudes de contacto.
+- **Perfil** (línea de producto aparte): refinamiento visual del registro, foto de perfil, descripción y modos de privacidad.
+
+**Restricciones:**
+- Firebase en Spark, sin facturación.
+- Reglas remotas sin cambios hasta C5, y entonces solo con autorización.
+- Ningún dato personal ni conversación real.
 
 ## 1. Principios
 
-1. **El dominio no conoce Firebase.**
-   - Los modelos, los contratos y el motor de sincronización viven en `QSymCore` y `QSymMessaging`.
-   - Firestore solo aparece en `QSymInfrastructure`, y la CI lo vigila con `check-guardrails.sh`.
-2. **Identificadores propios, no del proveedor.**
-   - Las conversaciones y los mensajes usan ID generados por QSym (§2).
-   - Los participantes son **QSym ID** públicos, nunca UID de Firebase.
-   - Un backend propio de LF’AZ podrá usar los mismos ID sin migrarlos.
-3. **El servidor es la autoridad del orden y de la pertenencia.**
-   - El orden lo fija la hora del servidor.
-   - La pertenencia a la conversación la comprueban las reglas.
-   - El cliente nunca confía en su reloj para ordenar.
-4. **Idempotencia por diseño.** Reenviar un mensaje nunca lo duplica: su ID es la clave del documento y las reglas prohíben sobrescribirlo.
-5. **Contratos asíncronos con `AsyncSequence`.** Ningún tipo de un SDK cruza la frontera de Infrastructure. Así se cumple ARCHITECTURE.md, «Contratos».
+1. **El dominio no conoce Firebase.** Los modelos, los contratos y el motor de sincronización viven en `QSymCore` y `QSymMessaging`. Firestore solo aparece en `QSymInfrastructure` (lo vigila `check-guardrails.sh`).
+2. **Identificadores de QSym, no del proveedor.**
+   - Las conversaciones y los mensajes llevan ID generados por QSym.
+   - Los participantes son QSym ID públicos, nunca UID de Firebase.
+3. **El servidor es la autoridad.**
+   - Un mensaje solo pasa a `sent` cuando el servidor lo ha confirmado y se conoce su `createdAt`.
+   - El orden lo fijan el servidor y el ID, nunca el reloj del dispositivo.
+4. **Un único dueño de los mensajes sin enviar: el outbox de QSym.** Firestore nunca guarda escrituras pendientes de mensajería (§6.1).
+5. **Contratos asíncronos sin tipos de SDK**, que se puedan sustituir por un backend propio de LF’AZ (§11).
 
 ## 2. Modelo de dominio
 
-| Concepto | Tipo (módulo) | Regla |
+| Concepto | Tipo | Regla |
 | --- | --- | --- |
-| Participante | `QSymID` (Identity) | El de `IdentityProfile`. `UserID` del Core se construye a partir de él |
-| Conversación directa | `ConversationID` (Core) | **Determinista**: `dm1_<menor>_<mayor>` con los dos QSym ID en orden lexicográfico (37 caracteres). Función pura `DirectConversationID.make(_:_:)`. Falla si los dos ID son iguales |
-| Mensaje | `MessageID` (Core) | **ULID** de 26 caracteres Crockford Base32: 48 bits de milisegundos y 80 bits de `SecRandomCopyBytes`. Lo genera el emisor una sola vez; es a la vez la clave de idempotencia y el desempate del orden |
-| Texto | `MessageDraft` (Messaging) | Ya existe: se recorta y debe tener entre 1 y 4 096 caracteres. El servidor añade un límite de 16 KiB en UTF-8 |
-| Estado | `DeliveryStatus` (Core) | En 001-C se usan `pending`, `sent` y `failed`. `delivered` y `read` quedan para más adelante |
-| Marcas de tiempo | `Message` | `clientCreatedAt`: reloj del emisor, solo para mostrar mientras está pendiente. `serverCreatedAt`: autoridad del orden |
+| Participante | `QSymID` | 16 caracteres Crockford Base32 en mayúsculas, el ID de la identidad |
+| Conversación directa | `ConversationID` | **Canónica**: `dm1_<menor>_<mayor>`, con los dos QSym ID ordenados por bytes ASCII. Función pura `DirectConversationID.make(_:_:)`. Falla con dos ID iguales. Mide 37 caracteres |
+| Mensaje | `MessageID` | **ULID monótono** de 26 caracteres Crockford en mayúsculas: 48 bits de milisegundos y 80 bits de `SecRandomCopyBytes`. Dentro del mismo milisegundo, la parte aleatoria se incrementa. Lo genera el emisor una sola vez |
+| Texto | `MessageBody` | Lo que escribe el usuario, recortado en los extremos. Admite saltos de línea, emoji y controles bidireccionales (necesarios para escritura RTL). Prohíbe U+0000. Límites en §5.3 |
+| Hora del servidor | `ServerTimestamp` | Solo existe tras confirmarse. Es la que ordena |
+| Estado | `OutgoingState` | `pending` → `sent` (terminal). `pending` → `failed` → (`Reintentar`) → `pending`. **Nunca** se vuelve de `sent` a otro estado |
 
-**Orden de una conversación:** `(serverCreatedAt ?? clientCreatedAt, id)`. Un mensaje pendiente se
-muestra al final, con su hora local, hasta que el servidor lo confirma.
+**Orden canónico de una línea de tiempo:**
+1. Primero los mensajes confirmados, por `(serverCreatedAt, messageID)` ascendente.
+2. Después los pendientes, por `(clientCreatedAt, messageID)`.
+
+El servidor usa la misma clave, `orderBy(createdAt).orderBy(__name__)`, donde `__name__` es el
+`messageID`. El resultado es **determinista** en los dos dispositivos.
 
 ## 3. Interfaces (Swift 6, `Sendable`, sin tipos de Firebase)
 
 ```swift
-// QSymMessaging — contratos
 public protocol ConversationRepository: Sendable {
-    /// Crea la conversación directa si no existe; si ya existe, la devuelve. Idempotente.
-    func openDirectConversation(me: QSymID, with other: QSymID) async throws -> Conversation
-    /// Conversaciones del usuario, en vivo (orden: creación descendente en 001-C).
-    func conversations(of me: QSymID) -> AsyncThrowingStream<[Conversation], Error>
+    /// Devuelve la conversación A–B; la crea si no existe. Idempotente y segura ante creaciones concurrentes (§4.3).
+    func openDirectConversation(me: QSymID, with other: QSymID) async throws(MessagingError) -> Conversation
+    func conversations(of me: QSymID) -> AsyncThrowingStream<[Conversation], MessagingError>
+}
+
+public struct MessageCursor: Hashable, Sendable, Codable {   // posición exacta en el orden del servidor
+    public let serverCreatedAt: ServerTimestamp
+    public let messageID: MessageID
+}
+
+public struct StoreReceipt: Sendable {
+    public enum Outcome: Sendable { case stored, alreadyStored }
+    public let outcome: Outcome
+    public let serverCreatedAt: ServerTimestamp            // obligatoria: sin ella no hay recibo
 }
 
 public protocol MessageRepository: Sendable {
-    /// Ventana de los últimos `limit` mensajes, en vivo. Cada elemento es el estado completo.
-    func messages(in id: ConversationID, limit: Int) -> AsyncThrowingStream<[Message], Error>
-    /// Escribe el mensaje con su ID. Idempotente: si ya existe con el mismo contenido → .alreadyStored.
-    func store(_ message: OutgoingMessage) async throws -> StoreOutcome   // .stored | .alreadyStored
+    /// Escribe el mensaje con una TRANSACCIÓN del servidor (nunca se encola sin conexión) y devuelve
+    /// la hora confirmada. Si ya existe con el mismo contenido → .alreadyStored con su hora.
+    func store(_ message: OutgoingMessage) async throws(MessagingError) -> StoreReceipt
+    /// Página hacia delante, estrictamente después del cursor (nil = desde el principio).
+    func page(in id: ConversationID, after: MessageCursor?, limit: Int) async throws(MessagingError) -> MessagePage
+    /// Página hacia atrás, estrictamente antes del cursor (historial antiguo).
+    func page(in id: ConversationID, before: MessageCursor, limit: Int) async throws(MessagingError) -> MessagePage
+    /// Mensajes confirmados posteriores al cursor, en vivo (sin límite de ventana; §6.3).
+    func live(in id: ConversationID, after: MessageCursor?) -> AsyncThrowingStream<[ServerMessage], MessagingError>
 }
 
-public protocol OutboxStore: Sendable {               // cola local persistente (C3)
+public protocol OutboxStore: Sendable {          // persistente y con espacio de nombres por identidad (§6.5)
     func enqueue(_ message: OutgoingMessage) async throws
-    func pending(in id: ConversationID?) async throws -> [OutgoingMessage]   // FIFO por conversación
-    func markSent(_ id: MessageID, serverCreatedAt: Date) async throws
-    func markFailed(_ id: MessageID, reason: SendFailure) async throws
+    func next() async throws -> OutgoingMessage?  // el más antiguo en estado pending, FIFO global
+    func markSent(_ id: MessageID, receipt: StoreReceipt) async throws
+    func markFailed(_ id: MessageID, _ error: MessagingError) async throws
+    func retry(_ id: MessageID) async throws      // failed → pending (acción del usuario)
 }
 
-public protocol MessageCache: Sendable {              // historial local para abrir sin red (C3)
-    func load(_ id: ConversationID, limit: Int) async throws -> [Message]
-    func merge(_ messages: [Message], into id: ConversationID) async throws   // deduplica por MessageID
+public protocol MessageCache: Sendable {         // historial confirmado y cursor de continuidad
+    func timeline(_ id: ConversationID, limit: Int) async throws -> [ServerMessage]
+    func merge(_ messages: [ServerMessage], in id: ConversationID) async throws   // idempotente por MessageID
+    func syncedThrough(_ id: ConversationID) async throws -> MessageCursor?       // §6.3
+    func setSyncedThrough(_ cursor: MessageCursor, in id: ConversationID) async throws
 }
 
-// QSymMessaging — dominio (actor). Orquesta: borrador → outbox → repositorio → caché.
-public actor MessageSyncEngine {
-    public init(repository: MessageRepository, outbox: OutboxStore, cache: MessageCache,
-                connectivity: ConnectivityChecking, retry: RetryPolicy, ids: MessageIDGenerating, clock: Clock)
-    public func send(_ draft: MessageDraft, in id: ConversationID, from me: QSymID) async throws -> Message  // devuelve .pending al instante
-    public func flush() async                          // al reconectar y al volver a primer plano
-    public func timeline(_ id: ConversationID) -> AsyncStream<[Message]>   // caché + servidor + pendientes
-}
+public actor MessageSyncEngine { /* §6.2 */ }
 ```
 
-| Implementación (Infrastructure) | Notas |
+**Implementaciones en Infrastructure:**
+- `FirestoreConversationRepository` y `FirestoreMessageRepository`;
+- `FileOutboxStore` y `FileMessageCache`: archivos JSON, escritura atómica, protección `completeUntilFirstUserAuthentication` y ninguna dependencia nueva;
+- dobles `InMemory…` y `Faulty…` para las pruebas, con retardos, tiempos agotados y confirmaciones tardías inyectables.
+
+Los contratos provisionales actuales de `QSymMessaging` se sustituyen. Hoy solo los usan los dobles locales.
+
+## 4. Conversaciones
+
+### 4.1 Datos
+
+```
+conversations/{cid}            cid = dm1_<m0>_<m1>
+  members:   [m0, m1]          m0 < m1 (bytes ASCII), QSym ID con perfil existente
+  createdBy: m0 | m1           el QSym ID de quien la crea
+  createdAt: timestamp         = request.time
+```
+
+### 4.2 Orden canónico obligatorio en el servidor (corrección 1)
+
+La regla de creación exige **todas** estas condiciones. No hay ninguna alternativa más laxa:
+- `members[0] < members[1]`, por comparación de cadenas;
+- `cid == 'dm1_' + members[0] + '_' + members[1]`;
+- `createdBy == myQsymId()`, y ese ID es uno de los miembros;
+- los dos miembros son QSym ID válidos con perfil.
+
+**Consecuencias:**
+- Con las mismas dos identidades solo existe **un** `cid` posible.
+- `dm1_B_A` se rechaza aunque `dm1_A_B` no exista.
+- Una conversación A–A es imposible, porque `<` es estricto.
+
+**Prueba de bloqueo antes de C1:** el ensayo en el emulador **debe** demostrar que funcionan la
+comparación `<` entre cadenas y la concatenación en las reglas. Si no funcionaran, **C1 no
+empieza** y se lleva a LF’AZ una alternativa igual de estricta. No se acepta ninguna regla que
+permita A–B y B–A por separado.
+
+### 4.3 Lectura, creación y concurrencia (corrección 2)
+
+```
+allow get: if hasIdentity() && (
+      (resource == null && myQsymId() in cid.split('_'))   // inexistente: solo si me incluye → "no existe"
+   || (resource != null && myQsymId() in resource.data.members));
+allow list: if hasIdentity() && myQsymId() in resource.data.members;   // exige array-contains del propio ID
+allow create: if <§4.2> && exists(profilePath(m0)) && exists(profilePath(m1))
+              && request.resource.data.createdAt == request.time;
+// sin update ni delete
+```
+
+| Caso | Resultado |
 | --- | --- |
-| `FirestoreConversationRepository` | Crea con `create` condicionado y lista con `whereField("members", arrayContains:)` |
-| `FirestoreMessageRepository` | `setData` sobre `messages/{id}`. Escucha con `order(by: "createdAt").limit(toLast:)` y `includeMetadataChanges` |
-| `FileOutboxStore`, `FileMessageCache` | JSON por conversación en *Application Support*. Escritura atómica. Protección `completeUntilFirstUserAuthentication`. Sin dependencias nuevas |
-| `InMemory…` | Dobles de prueba para las pruebas unitarias del motor |
+| Leer `dm1_` de una conversación **propia que aún no existe** | «no existe» (no es un error de permisos). El cliente sabe que debe crearla |
+| Leer una conversación **ajena**, exista o no | 403 en los dos casos. No se filtra si existe |
 
-Los contratos actuales (`conversations(for:)`, `messages(in:)`, `send`) se **sustituyen** por estos.
-Hoy solo los usan los dobles locales.
+**Apertura (`openDirectConversation`):** es una **transacción** de Firestore que lee la conversación
+y solo la crea si no existe. Las transacciones requieren servidor y se reintentan solas ante
+contención.
 
-## 4. Modelo de datos en Firestore
+**Dos iPhone que la abren a la vez:**
+1. Las dos transacciones leen «no existe».
+2. La primera confirma.
+3. La segunda falla por contención y la reintenta el SDK.
+4. En el reintento lee «existe» y no escribe.
+
+Resultado: **un solo documento** y los dos clientes reciben la misma conversación.
+
+**Si aun así llegara un 403 al crear** (por ejemplo, otra creación entre medias fuera de una
+transacción):
+1. Se vuelve a leer desde el servidor.
+2. Si existe y me incluye, éxito.
+3. Si no, error definitivo `notAllowed`.
+
+**Pruebas obligatorias (emulador):**
+- lectura de una propia inexistente → «no existe»;
+- lectura de una ajena, exista o no → 403;
+- 10 aperturas concurrentes de la misma pareja desde 2 clientes → 1 documento, 10 éxitos y el mismo `cid`;
+- intentos de crear con B–A, A–A, un `cid` falso, un tercero, un miembro sin perfil, `createdBy` de otro o campos extra → todos 403.
+
+## 5. Mensajes
+
+### 5.1 Datos
 
 ```
-conversations/{cid}                      cid = dm1_<qA>_<qB>, qA < qB
-  members:   [qA, qB]                    QSym ID públicos, ordenados
-  createdBy: qX                          uno de los dos
-  createdAt: timestamp                   = request.time
-conversations/{cid}/messages/{mid}       mid = ULID del emisor
-  senderId:        qX                    miembro; debe ser el QSym ID de la sesión
-  body:            string                1–4 096 caracteres; ≤ 16 KiB UTF-8
-  clientCreatedAt: timestamp             reloj del emisor (informativo)
-  createdAt:       timestamp             = request.time (orden)
+conversations/{cid}/messages/{mid}     mid = ULID (26, Crockford mayúsculas)
+  senderId:        string              = myQsymId()
+  body:            string              §5.3
+  clientCreatedAt: timestamp           informativo
+  createdAt:       timestamp           = request.time (orden)
 ```
 
-- **Sin UID de Firebase** en ninguna conversación. La pertenencia se resuelve con la asociación privada `accounts/{uid}` que ya existe.
-- **Sin `lastMessageAt` en 001-C:** costaría una segunda escritura por mensaje y una regla de actualización. La lista se ordena por creación; se reconsiderará en 001-D.
-- **Identidad intacta:** las colecciones `accounts`, `profiles` y `usernames` y sus reglas no cambian.
-
-## 5. Reglas de Firestore (borrador para C4; solo emulador hasta autorizar su despliegue)
-
-Se **añaden** antes de la denegación final de `firebase/firestore.rules`:
+### 5.2 Reglas
 
 ```
-function myQsymId() { return get(accountPath(request.auth.uid)).data.qsymId; }
-function hasIdentity() { return signedIn() && exists(accountPath(request.auth.uid)); }
-function convPath(cid) { return /databases/$(database)/documents/conversations/$(cid); }
-function isMember(cid) { return hasIdentity() && myQsymId() in get(convPath(cid)).data.members; }
-function validMessageId(id) { return id is string && id.matches('^[0-9A-HJKMNP-TV-Z]{26}$'); }
-
-match /conversations/{cid} {
-  allow get:  if isMember(cid);
-  allow list: if hasIdentity() && myQsymId() in resource.data.members;   // exige array-contains del propio ID
-  allow create: if hasIdentity()
-    && request.resource.data.keys().hasOnly(['members', 'createdBy', 'createdAt'])
-    && request.resource.data.keys().hasAll(['members', 'createdBy', 'createdAt'])
-    && request.resource.data.members is list && request.resource.data.members.size() == 2
-    && validQSymId(request.resource.data.members[0]) && validQSymId(request.resource.data.members[1])
-    && request.resource.data.members[0] < request.resource.data.members[1]          // ordenados, distintos
-    && cid == 'dm1_' + request.resource.data.members[0] + '_' + request.resource.data.members[1]
-    && request.resource.data.createdBy == myQsymId()
-    && myQsymId() in request.resource.data.members
-    && exists(profilePath(request.resource.data.members[0]))
-    && exists(profilePath(request.resource.data.members[1]))
+function isMember(cid) {
+  return hasIdentity() && exists(convPath(cid)) && myQsymId() in get(convPath(cid)).data.members;
+}
+match /messages/{mid} {
+  allow get, list: if isMember(cid);
+  allow create: if isMember(cid)
+    && mid.matches('^[0-9A-HJKMNP-TV-Z]{26}$')
+    && request.resource.data.keys().hasOnly(['senderId', 'body', 'clientCreatedAt', 'createdAt'])
+    && request.resource.data.keys().hasAll(['senderId', 'body', 'clientCreatedAt', 'createdAt'])
+    && request.resource.data.senderId == myQsymId()
+    && request.resource.data.body is string
+    && request.resource.data.body.toUtf8().size() >= 1
+    && request.resource.data.body.toUtf8().size() <= 16384
+    && !request.resource.data.body.matches('(?s).*\\x{0000}.*')
+    && request.resource.data.clientCreatedAt is timestamp
     && request.resource.data.createdAt == request.time;
-  // Sin update ni delete.
-
-  match /messages/{mid} {
-    allow get, list: if isMember(cid);
-    allow create: if isMember(cid)
-      && validMessageId(mid)
-      && request.resource.data.keys().hasOnly(['senderId', 'body', 'clientCreatedAt', 'createdAt'])
-      && request.resource.data.keys().hasAll(['senderId', 'body', 'clientCreatedAt', 'createdAt'])
-      && request.resource.data.senderId == myQsymId()
-      && request.resource.data.body is string
-      && request.resource.data.body.size() >= 1 && request.resource.data.body.size() <= 4096
-      && request.resource.data.body.toUtf8().size() <= 16384
-      && request.resource.data.clientCreatedAt is timestamp
-      && request.resource.data.createdAt == request.time;
-    // Sin update ni delete: un reenvío del mismo ID es un update → denegado (base de la idempotencia).
-  }
+  // sin update ni delete
 }
 ```
 
-**Por verificar en el emulador durante C4:**
-- comparación lexicográfica `<` entre cadenas en las reglas;
-- concatenación en la comparación del `cid`;
-- la consulta `array-contains` frente a una regla `list` que usa `get()`.
+### 5.3 Límites de texto: una única unidad medible en el servidor
 
-Si alguna no funciona, la alternativa equivalente es validar `cid` con `matches()` y el orden con
-`members[0] != members[1]` más la comprobación del `cid` construido.
+- **Servidor:** de 1 a **16 384 bytes UTF-8**, sin U+0000. Es la única medida que el servidor puede
+  calcular sin ambigüedad; el mismo criterio que el nombre visible en la política Unicode.
+- **Cliente:**
+  - recorta los extremos;
+  - exige al menos un carácter visible;
+  - aplica **≤ 4 096 grafemas** (por comodidad) **y** ≤ 16 384 bytes UTF-8 (el límite del servidor).
+- **Se elimina** el límite de «4 096» en las reglas: `size()` del servidor no cuenta grafemas y causaría discrepancias.
+- **El texto se guarda tal cual, byte a byte:** sin normalizar NFC ni NFD. Las pruebas exigen igualdad exacta de bytes de extremo a extremo.
 
-**Cambio de huella:**
-- Las reglas nuevas tendrán otra huella SHA-256, que habrá que aprobar.
-- La reversión sigue siendo `firestore.rules.deny-all`.
-- Las reglas de identidad actuales (`e5bd7ff5…c35d`) son la vuelta atrás intermedia: identidad sin mensajería.
+## 6. Sincronización
 
-## 6. Estrategia de sincronización
+### 6.1 Outbox de QSym frente a escrituras pendientes de Firebase (corrección 3)
 
-**Envío** (siempre por el motor, nunca directo desde la vista):
-1. `send` genera un ULID, crea el `Message` en estado `.pending`, lo guarda en el **outbox**, que es persistente y escribe en disco antes de seguir, y lo muestra.
-2. Si hay red, el motor procesa la cola **en orden FIFO por conversación**. Hasta que el servidor confirma un mensaje no envía el siguiente, así que el orden de confirmación es el orden de envío.
-3. `store` termina cuando el servidor confirma la escritura, con un límite de 15 s. Si se agota el tiempo, el mensaje sigue en `.pending` y se reintenta con `RetryPolicy`, que ya existe (espera exponencial con variación aleatoria).
-4. **Si se pierde la confirmación**, el reintento del mismo ID es un *update* y las reglas lo deniegan (403). El motor lo trata así:
-   - lee `messages/{id}` del servidor;
-   - si existe con el mismo `senderId` y `body`, el mensaje pasa a `.sent`, sin duplicado;
-   - si no existe, reintenta;
-   - si existe con otro contenido (prácticamente imposible con 80 bits aleatorios), pasa a `.failed`.
-5. **Errores definitivos** (validación, conversación inexistente, 403 sin documento): `.failed`, con la acción «Reintentar» y sin bucles.
+- **Regla:** la mensajería **nunca** usa escrituras de Firestore que el SDK pueda encolar.
+  - `store` es **siempre una transacción**. Firestore no encola las transacciones sin conexión: fallan de inmediato con `unavailable`.
+  - Por tanto, **el SDK nunca tiene mensajes pendientes**. El único registro de lo no enviado es el outbox de QSym.
+  - La caché persistente de Firestore sigue activa: la identidad la necesita para restaurarse sin conexión. Pero en mensajería solo almacena **lecturas**.
+- **Transacción `store(m)`:**
+  1. Leer `messages/{m.id}`.
+     - Si existe con el mismo `senderId` y `body` → recibo `.alreadyStored` con su `createdAt`.
+     - Si existe con otro contenido → `MessagingError.idCollision` (definitivo).
+  2. Si no existe, escribirlo con `createdAt = serverTimestamp()` y confirmar.
+  3. Tras confirmar, leer `messages/{m.id}` **del servidor** (`source: .server`) para obtener `createdAt`. Devolver `.stored` con esa hora.
+  4. Si esa lectura falla, el resultado es `outcomeUnknown`: el mensaje sigue `pending` y el siguiente intento lo resuelve por el paso 1.
 
-**Recepción:**
-- Un listener por conversación abierta: `order(by: createdAt).limit(toLast: 100)`.
-- Los cambios se **fusionan por ID** en la caché local, así que las entregas repetidas del listener no duplican nada.
-- Un documento con `hasPendingWrites` es eco local del propio envío: no cambia el estado del outbox.
+### 6.2 Motor de sincronización: sin envíos concurrentes (corrección 3)
 
-**Reconexión y ciclo de vida:**
-- `ConnectivityChecking` (NWPathMonitor), al volver a primer plano y al recuperar la red, llama a `flush()`.
-- Firestore reanuda sus listeners solo. Al abrir la app sin red, se muestra la caché.
-- **Persistencia de Firestore:**
-  - la caché persistente del SDK puede quedarse activa como optimización, pero **no es la fuente de verdad**: lo son el outbox y la caché propios, que el SDK no ve;
-  - las escrituras que el SDK guarde por su cuenta no pueden duplicar un mensaje, porque el ID es fijo.
-- **Al cerrar la app con mensajes pendientes:** al reabrirla, el outbox los reenvía en orden y la idempotencia evita los duplicados.
+- **Un solo envío en curso, para toda la app.** `MessageSyncEngine` es un `actor` con un único bucle de vaciado. Llamar a `flush()` varias veces solo **despierta** ese bucle; nunca abre otro.
+  - El orden FIFO global implica FIFO por conversación.
+  - Con 2 dispositivos y uso interno, el rendimiento no es una limitación.
+- **Cada intento lleva un número.** Por cada envío se guarda en el outbox un `attemptID` creciente.
+  - Un resultado que llega tarde, de un intento al que ya se le agotó el tiempo:
+    - si confirma (`StoreReceipt`), se **aplica**, porque `pending` → `sent` siempre es válido;
+    - si es un error, se **descarta**: el mensaje solo pasa a `failed` por el intento vigente.
+  - Ningún resultado puede sacar a un mensaje de `sent`.
+- **Tiempo límite:** 20 s por intento. Al agotarse, el mensaje sigue `pending` con `outcomeUnknown` y se reintenta con `RetryPolicy`.
+  - La reconciliación de §6.1 paso 1 garantiza que el reintento no duplica.
+  - La tarea de Firestore que siguiera viva puede terminar después; solo se acepta si confirma.
+- **Cuándo se envía:**
+  - al llamar a `send` con red;
+  - al recuperar la red (`ConnectivityChecking`);
+  - al volver a primer plano;
+  - cada `RetryPolicy.delay` mientras queden pendientes.
 
-## 7. Costos operativos estimados (Spark: 0 €)
+### 6.3 Recepción sin huecos: cursores y paginación (corrección 4)
 
-| Cuota diaria de Spark (Firestore) | Límite |
+- **Cursor** = `(serverCreatedAt, messageID)`, la misma clave del orden.
+- **Invariante de la caché:** `syncedThrough(cid)` = el último cursor tras el cual la caché tiene **todos** los mensajes del servidor. Solo avanza cuando una página o un evento en vivo es contiguo.
+
+**Al abrir una conversación:**
+1. **Mostrar la caché** al instante, más los pendientes del outbox.
+2. **Ponerse al día hacia delante:** páginas `after: syncedThrough, limit: 200` hasta que una vuelva incompleta. Cada página se fusiona por ID y avanza el cursor. Así, por muchos mensajes que se acumulen sin conexión, **no quedan huecos**.
+3. **En vivo:** el listener `live(after: syncedThrough)` usa `orderBy(createdAt).orderBy(__name__).startAfter(cursor)`, **sin ventana de 100**. Cada evento confirmado avanza el cursor.
+4. **Historial antiguo, bajo demanda** (al desplazarse hacia arriba): `page(before: oldestCached, limit: 50)`, en orden descendente.
+5. **Al reconectar:** se repite el paso 2 desde `syncedThrough` antes de reanudar el paso 3. Si el listener cayó, ningún evento se pierde.
+
+**Primera apertura (caché vacía):** `page(before: ∞, limit: 50)` da los 50 más recientes. Desde ahí, el
+paso 3 y el historial antiguo por el paso 4. El cursor de continuidad empieza en el más reciente
+recibido.
+
+### 6.4 Clasificación única de errores (corrección 5)
+
+`MessagingError` es el único tipo que sale de Infrastructure.
+
+| Error del dominio | Origen (Firestore o cliente) | Efecto en el outbox |
+| --- | --- | --- |
+| `offline` | `unavailable` sin conexión; el motor no intenta sin red | sigue `pending`; se reintenta al reconectar |
+| `transient` | `unavailable` con red, `deadline-exceeded`, `aborted`, `internal`, `resource-exhausted` (cuota de Spark; espera hasta 15 min) | sigue `pending`; se reintenta con `RetryPolicy` |
+| `outcomeUnknown` | tiempo agotado tras enviar, o falla la lectura posterior a la confirmación | sigue `pending`; el siguiente intento reconcilia (§6.1 paso 1) |
+| `notAllowed` | `permission-denied`: no soy miembro, la conversación no existe, sesión sin identidad o regla incumplida | **`failed`** definitivo; «Reintentar» solo tras volver a validar |
+| `invalidMessage` | el cliente rechaza el texto (§5.3) antes de encolarlo | no se encola |
+| `idCollision` | el ID existe con otro contenido | **`failed`** definitivo; «Reintentar» genera un **ID nuevo** |
+| `unauthenticated` | sin sesión de Auth | sigue `pending`; se avisa en la interfaz |
+
+**Contradicción eliminada:**
+- Como `store` lee antes de escribir, un reenvío **nunca** produce 403 por «el documento ya existe».
+- Por tanto, **un 403 siempre es `notAllowed`, definitivo**: no hay ningún caso de «403 sin documento → reintentar».
+
+### 6.5 Estado `sent` y caché por identidad (correcciones 6 y 7)
+
+- **Cuándo un mensaje está enviado:**
+  - Solo `markSent(id, receipt)` lo pasa a `sent`, y el recibo **exige** `serverCreatedAt`.
+  - El eco local de Firestore y el tiempo agotado nunca bastan.
+  - En la interfaz, «Enviado» significa «confirmado por el servidor».
+- **Datos locales separados por identidad:** el outbox y la caché viven en `Application Support/QSym/<QSymID>/…`.
+  - Al cambiar o restaurar la identidad, solo se abre su propio espacio.
+  - Un outbox de otra identidad **no se envía nunca**: el motor comprueba que el `senderId` coincide con la identidad activa.
+
+## 7. Índices de Firestore (corrección 8)
+
+| Consulta | Índice |
 | --- | --- |
-| Lecturas de documentos | 50 000 |
+| `conversations` donde `members array-contains me`, `orderBy(createdAt desc)` | **Compuesto**: colección `conversations`, `members` ARRAY_CONTAINS + `createdAt` DESC |
+| `messages`: `orderBy(createdAt).orderBy(__name__)`, `startAfter` (en los dos sentidos) | Índice simple automático de `createdAt`, ascendente y descendente |
+| `messages.body` | **Exención** del índice simple: nunca se consulta, y así se ahorran almacenamiento y escrituras de índice |
+
+Propuesta para `firebase/firestore.indexes.json`. Se ensaya en el emulador y **no se despliega**
+sin autorización.
+
+```json
+{
+  "indexes": [
+    { "collectionGroup": "conversations", "queryScope": "COLLECTION",
+      "fields": [ { "fieldPath": "members", "arrayConfig": "CONTAINS" },
+                  { "fieldPath": "createdAt", "order": "DESCENDING" } ] }
+  ],
+  "fieldOverrides": [
+    { "collectionGroup": "messages", "fieldPath": "body", "indexes": [] }
+  ]
+}
+```
+
+## 8. Cuotas de Spark (corrección 9)
+
+**Cuotas diarias:**
+
+| Recurso | Límite |
+| --- | --- |
+| Lecturas | 50 000 |
 | Escrituras | 20 000 |
 | Borrados | 20 000 |
-| Almacenamiento | 1 GiB en total |
-| Transferencia de salida | 10 GiB al mes |
+| Almacenamiento total | 1 GiB |
+| Salida de datos | 10 GiB al mes |
 
-**Coste por operación:**
-- **Enviar un mensaje:**
-  - 1 escritura;
-  - unas 2 lecturas en las reglas (`accounts/{uid}` y la conversación; las lecturas repetidas al mismo documento dentro de una petición cuentan una vez);
-  - 1 lectura por cada listener que lo recibe (2 con los dos iPhone abiertos).
-  - En total, **1 escritura y unas 4 lecturas**.
-- **Abrir una conversación:** hasta 100 lecturas (la ventana) más 1–2 de las reglas.
-- **Reconexión:** si un listener estuvo desconectado más de 30 minutos, Firestore vuelve a cobrar la ventana completa.
+Si una cuota se agota, Spark **rechaza** las operaciones (`resource-exhausted` → `transient`) y no cobra nada.
 
-**Escenario de prueba intensivo** (2 iPhone, 300 mensajes al día y 40 aperturas de conversación):
+**Cómo se cuenta:**
+- Cada `get()` o `exists()` de las reglas cuenta como una lectura. Dentro de una misma petición, las repetidas sobre el mismo documento cuentan una vez.
+- Para un `list` o un listener, las reglas se evalúan **una vez por consulta**, no por documento.
+- Una consulta sin resultados cuenta 1 lectura.
 
-| Recurso | Uso diario | % de la cuota |
+| Operación | Lecturas | Escrituras |
 | --- | --- | --- |
-| Escrituras | ~300 | 1,5 % |
-| Lecturas | 300 × 4 + 40 × 102 ≈ **5 300** | 10,6 % |
-| Almacenamiento | ~0,5 KB por mensaje → ~150 KB | despreciable |
+| **Enviar** (transacción: lectura del mensaje + `get` de las reglas: `accounts` y la conversación) | 1 + 2 | — |
+| · confirmación (las reglas de `create`: `accounts` y la conversación) | 2 | 1 |
+| · lectura posterior del servidor (`createdAt`) | 1 + 2 | — |
+| · entrega a los listeners (emisor y receptor) | 2 | — |
+| **Total por mensaje enviado** | **≈ 10** | **1** |
+| Reconciliación (`outcomeUnknown`) | ≈ 3 por reintento | 0 |
+| Ponerse al día (por página de hasta 200) | n + 2 (n = mensajes nuevos; mín. 1) | — |
+| Página de historial (50) | 50 + 2 | — |
+| Abrir el listener en vivo (sin novedades) | 1 + 2 | — |
+| Lista de conversaciones (listener) | k + 2 (k conversaciones) + 1 por cambio | — |
+| Apertura y creación de conversación (transacción) | 1 + 3 a 5 (reglas: `accounts` y 2 perfiles) | 1 solo la primera vez |
+| Restaurar la identidad al arrancar (ya existe) | ≈ 3 | — |
 
-Si una cuota diaria se agota, Spark **rechaza** las operaciones hasta el reinicio de la cuota y
-**no cobra nada**. Esas operaciones se verán como `.pending` y se reenviarán después.
+Los listeners caídos más de 30 minutos no se vuelven a cobrar enteros: la reconexión empieza en el
+cursor, así que solo cuesta lo nuevo más el mínimo.
 
-**Vigilancia:** las pruebas de C5 anotan el uso en *Firebase → Uso y facturación* antes y después.
+**Escenarios diarios con 2 iPhone:**
 
-## 8. Seguridad y privacidad en 001-C
+| Escenario | Lecturas | Escrituras | % de lecturas | % de escrituras |
+| --- | --- | --- | --- | --- |
+| Validación de C5 (≈ 200 mensajes, 30 aperturas, 10 páginas de historial, 10 reconexiones y 20 arranques) | 2 000 + 30×(3+10) + 10×52 + 10×5 + 20×3 + lista ≈ **3 100** | ≈ 200 | ≈ 6 % | ≈ 1 % |
+| Intensivo (1 000 mensajes, 100 aperturas, 50 páginas, 50 reconexiones, 50 arranques) | 10 000 + 1 300 + 2 600 + 250 + 150 + lista ≈ **14 500** | ≈ 1 000 | ≈ 29 % | ≈ 5 % |
+| Fallos repetidos (100 reconciliaciones más) | + 300 | — | + 0,6 % | — |
 
-- **Los mensajes viajan cifrados (TLS) y Google los guarda cifrados, pero no son de extremo a extremo.** Quien administre `lfaz-qsym-dev` puede leerlos. Por eso **solo se usan textos ficticios**. El cifrado de extremo a extremo llegará con bibliotecas auditadas en un sprint propio, sin QSYK ni criptografía experimental.
+**Almacenamiento:** ≈ 0,6 KB por mensaje con metadatos, gracias a la exención de `body`. 10 000
+mensajes ocupan unos 6 MB, el 0,6 % del límite.
+
+**Vigilancia:** en C5 se anota el uso de *Firebase → Uso* antes y después de las pruebas.
+
+## 9. Seguridad y privacidad
+
+- **Sin cifrado de extremo a extremo.** Los mensajes viajan con TLS y Google los guarda cifrados, pero quien administre `lfaz-qsym-dev` puede leerlos. **Solo textos ficticios.** El cifrado de extremo a extremo vendrá en un sprint propio, con bibliotecas auditadas.
 - **Aislamiento:**
-  - solo los miembros leen una conversación y sus mensajes;
-  - nadie puede escribir como otro remitente;
-  - los mensajes son inmutables;
-  - sin un `array-contains` del propio QSym ID no se pueden listar las conversaciones ajenas.
-- **Sin UID de Firebase** en los datos de mensajería; los registros y los informes nunca incluyen el texto de los mensajes.
-- **Riesgo aceptado para la fase interna:** cualquier identidad que conozca un QSym ID puede abrirle una conversación. Las solicitudes de contacto y el bloqueo quedan para más adelante.
+  - solo los miembros leen la conversación y sus mensajes;
+  - nadie escribe como otro;
+  - los mensajes y las conversaciones son inmutables;
+  - nadie lista conversaciones ajenas;
+  - leer una conversación inexistente no revela si existe una ajena (§4.3).
+- **Sin UID de Firebase** en los datos de mensajería. Los registros y los informes **nunca** incluyen el texto de los mensajes.
+- **Identidades de prueba:** las pruebas físicas usan solo `@lfaz_prueba_a` y `@lfaz_prueba_b`. Las identidades actuales no se tocan.
 
-## 9. Etapas y criterios de aceptación
+## 10. Etapas y criterios de aceptación
 
-Cada etapa termina con CI en verde (unitarias, emulador y reglas) y un informe. **C5 requiere
-autorizaciones aparte** para desplegar reglas y para distribuir.
+Común a todas las etapas: **CI en verde** (unitarias, emulador, reglas y guardrails), **un informe
+por etapa** y **autorización** para pasar a la siguiente.
 
-### C1 · Creación e identificación única de conversaciones
-- **Entregables:**
-  - `DirectConversationID`;
-  - los contratos y `FirestoreConversationRepository`;
-  - las reglas de `conversations`;
-  - en la interfaz, «Enviar mensaje» desde el resultado de la búsqueda o desde el perfil, y la lista de conversaciones.
-- **Criterios:**
-  - el mismo par de identidades da el mismo `cid` desde los dos lados (prueba de simetría);
-  - **dos iPhone que abren a la vez la misma conversación terminan con 1 documento** (emulador: creaciones concurrentes → 1 `create` gana y el otro lee la existente);
-  - no se puede crear una conversación consigo mismo, con un QSym ID sin perfil, como un tercero ni con miembros desordenados o un `cid` falso;
-  - la lista muestra solo las conversaciones propias.
+| Etapa | Entregables | Criterios de aceptación |
+| --- | --- | --- |
+| **C0 · Bloqueo previo** | Ensayo en el emulador de las reglas de §4.2 y §5.2 y de los índices de §7 | `<` y la concatenación funcionan; `dm1_B_A` → 403. Si no, C1 no empieza |
+| **C1 · Conversaciones** | `DirectConversationID`, `ConversationRepository`, reglas de `conversations`, «Enviar mensaje» desde la búsqueda o el perfil, y la lista | Simetría A/B → mismo `cid` · 10 aperturas concurrentes → 1 documento · creaciones prohibidas → 403 · lectura propia inexistente → «no existe» · lectura ajena → 403 · la lista solo muestra las propias |
+| **C2 · Tiempo real** | `store` transaccional, `live` con cursor y vista de conversación | p95 ≤ 2 s en el emulador y ≤ 3 s en los iPhone · orden idéntico en los dos lados con envíos alternos y simultáneos · `sent` solo con `serverCreatedAt` |
+| **C3 · Persistencia y recuperación** | Outbox, caché, cursores, paginación, motor de envío único y clasificación de errores | 50 mensajes sin red → entregados en orden y una sola vez · cierre con pendientes → reenvío exacto · confirmación perdida → `alreadyStored` sin duplicado · resultado tardío tras tiempo agotado → no altera `sent` ni produce `failed` · 300 mensajes acumulados sin conexión → la puesta al día no deja huecos (comparación con el servidor) · historial sin red desde la caché |
+| **C4 · Reglas y pruebas negativas** | Reglas finales y su huella, índices, batería negativa, `smoke-test.sh` ampliado y plan de despliegue y reversión | Todos los casos de §4.3 y §5.2 denegados (ajeno, suplantación, update/delete, ID no válido, campos de más o de menos, `createdAt` del cliente, cuerpo vacío o > 16 384 bytes, U+0000) · **regresión de identidad: P2 12/12** · reversión a la identidad sola y a la denegación total ensayadas |
+| **C5 · Distribución y validación física** | Con autorización: reglas e índices en la consola, pruebas de humo de mensajería, build 0.2.0 por el procedimiento de referencia, protocolo físico | Cero duplicados y cero pérdidas (comprobación de solo lectura en la consola) · mismo orden en los dos iPhone · recuperación tras modo avión, cierre y reinicio · 4G y Wi-Fi · uso de cuota anotado |
 
-### C2 · Envío y recepción de texto en tiempo real
-- **Entregables:**
-  - `FirestoreMessageRepository`;
-  - la primera versión de `MessageSyncEngine`, sin persistencia;
-  - la vista de conversación, con estados «Enviando…», «Enviado» y «No enviado».
-- **Criterios:**
-  - un mensaje aparece en el otro cliente en **≤ 2 s (p95) en el emulador** y ≤ 3 s en los iPhone con buena red;
-  - el orden es idéntico en los dos lados con envíos alternos y simultáneos;
-  - los límites de 1–4 096 caracteres se respetan en el cliente y en el servidor;
-  - los emoji y los textos multilínea llegan intactos.
+**Pruebas añadidas (corrección 7):**
 
-### C3 · Persistencia, cola local, reconexión e idempotencia
-- **Entregables:** `FileOutboxStore`, `FileMessageCache`, `flush` al reconectar o volver a primer plano y la recuperación tras perder la confirmación.
-- **Criterios** (pruebas automáticas con fallos inyectados):
-  - 10 mensajes escritos sin red se entregan al reconectar, **en orden y una sola vez**;
-  - al cerrar la app con mensajes pendientes, se reenvían al reabrir, una sola vez;
-  - confirmación perdida (el servidor escribe y el cliente no se entera): el reintento acaba en `.sent` sin duplicar;
-  - el historial se abre sin red desde la caché;
-  - una entrega repetida del listener no duplica nada.
-
-### C4 · Reglas, aislamiento y pruebas negativas
-- **Entregables:** reglas finales y su huella; la batería del emulador; la ampliación de `smoke-test.sh` para mensajería; el plan de despliegue y reversión.
-- **Criterios:** en el emulador, todas estas operaciones se deniegan:
-  - leer, listar o escribir siendo ajeno a la conversación;
-  - suplantar `senderId`;
-  - actualizar o borrar un mensaje o una conversación;
-  - un `mid` inválido;
-  - campos de más o de menos;
-  - un `createdAt` del cliente;
-  - un cuerpo vacío o de más de 4 096 caracteres;
-  - una conversación con un `cid` incoherente;
-  - listar sin `array-contains` del propio ID.
-
-  Además:
-  - **regresión de identidad:** las 12 comprobaciones de P2 siguen pasando con las reglas nuevas;
-  - la reversión a denegación total está ensayada.
-
-### C5 · Distribución interna y validación física
-- **Requiere autorización de LF’AZ para:**
-  - desplegar las reglas nuevas (consola, mismo procedimiento que P1);
-  - las pruebas de humo de mensajería;
-  - la build `0.2.0 (N)` por el procedimiento de firma de referencia.
-- **Protocolo físico** con `@lfaz_prueba_a` y `@lfaz_prueba_b`:
-  1. conversación A↔B;
-  2. 20 mensajes alternos y una ráfaga simultánea;
-  3. A por 4G y B por Wi-Fi;
-  4. modo avión con 5 mensajes en cola;
-  5. cerrar la app con mensajes pendientes;
-  6. reiniciar los dos iPhone;
-  7. emoji y textos largos;
-  8. comprobación del uso de cuota.
-- **Criterios:**
-  - cero duplicados;
-  - cero pérdidas;
-  - el mismo orden en los dos iPhone;
-  - la recuperación de la cola tras el corte, el cierre y el reinicio;
-  - integridad de las conversaciones comprobada en solo lectura (ampliación de `Test-QSymIdentityIntegrity.ps1`).
-
-## 10. Sustitución futura por infraestructura de LF’AZ
-
-| Pieza | Por qué es portable |
+| Grupo | Casos mínimos |
 | --- | --- |
-| `ConversationID` y `MessageID` | Los genera QSym y no dependen del proveedor. Un servidor propio usa las mismas claves |
-| Contratos de §3 | Sin tipos de Firebase. Basta con otra implementación de `ConversationRepository` y `MessageRepository` (por ejemplo, WebSocket o HTTP) |
-| Reglas | Son una especificación de autorización que se puede verificar. Se trasladan como comprobaciones del servidor, con las mismas pruebas negativas |
-| Outbox, caché e idempotencia | Están en el dominio y el cliente; sirven igual con otro transporte |
-| Orden por hora del servidor | Lo exige cualquier backend: es un requisito del contrato, no de Firestore |
+| Límites Unicode | 1 byte; exactamente 16 384 bytes; 16 385 → rechazo; 4 096 grafemas con emoji ZWJ y banderas; marcas combinantes; NFC y NFD **se conservan byte a byte**; RTL con controles bidireccionales; solo espacios → rechazo en el cliente; U+0000 → rechazo en el cliente y el servidor |
+| ULID | Alfabeto y longitud; mayúsculas; monotonía dentro del mismo milisegundo (10 000 generados en 1 ms → ordenados y únicos); 10⁶ sin colisiones; la regla rechaza minúsculas, I, L, O, U y longitudes de 25 o 27 |
+| Orden determinista | El mismo conjunto en 100 órdenes de llegada distintos → la misma línea de tiempo; empates de `createdAt` resueltos por ID; los pendientes al final; cliente y servidor (`orderBy(createdAt, __name__)`) coinciden |
+| Caché por identidad | Dos identidades → espacios separados; cambio de identidad → no se ve ni se envía nada de la otra; un outbox con otro `senderId` → se ignora |
+| Concurrencia del motor | 100 `send` y 50 `flush` concurrentes → un solo envío en curso en todo momento, FIFO y cero duplicados; resultados tardíos, tiempos agotados y errores inyectados → transiciones válidas según §6.2 |
 
-## 11. Decisiones que se piden a LF’AZ
+## 11. Sustitución futura por infraestructura de LF’AZ
 
-1. Aceptar mensajes **sin cifrado de extremo a extremo** en 001-C, solo con datos ficticios.
-2. Aceptar el **tiempo real solo en primer plano**, sin push ni envío en segundo plano.
-3. Aceptar que **cualquier identidad que conozca un QSym ID** pueda abrir una conversación (fase interna).
-4. Versión de la primera build con mensajería: **0.2.0**.
-5. Conservar los mensajes de prueba; no se borran sin autorización.
-6. Trabajar en una rama nueva `sprint/001-c-first-connection`, que parte de `main` cuando se fusione el PR #2, con una revisión por etapa (C1→C5).
+- **Identificadores:** `cid` y ULID son de QSym, así que un backend propio puede usar las mismas claves y cursores.
+- **Contratos:** los de §3 no tienen tipos de Firebase. Basta con otra implementación de `ConversationRepository` y `MessageRepository` (WebSocket, HTTP o una cola propia).
+- **Reglas:** son una especificación de autorización verificable. Se trasladan como comprobaciones del servidor, con la misma batería negativa.
+- **Requisitos portables al contrato del servidor:** escritura confirmada con hora del servidor, orden `(hora, ID)` y paginación por cursor.
+
+## 12. Propuesta futura de etiquetas protegidas (sin cambios en GitHub)
+
+**Etiqueta para las builds de First Connection:** `first-connection/vN`.
+
+**Cambios en GitHub y en el repositorio** (todos con autorización y aplicados con el mismo
+mecanismo que hoy):
+1. **Conjuntos de reglas:** añadir `refs/tags/first-connection/v*` a los dos existentes:
+   - inmutables: sin borrado, actualización ni *force push*;
+   - creación restringida, con bypass solo para Admin.
+2. **Entorno `testflight`:** añadir `first-connection/v*` a su política de etiquetas. Revisor obligatorio y sin bypass, como ahora.
+3. **Workflow:** en `distribute.yml` y `verify-ref.sh`, aceptar `identity-preview/v*` **o** `first-connection/v*`, siempre con CI en verde para el commit de la etiqueta.
+4. **Verificación:** ampliar `verify-protections.sh` y las comprobaciones de la CI (`check-distribution.sh`) con el patrón nuevo.
+5. **Procedimiento de firma:** sin cambios (INTERNAL-DISTRIBUTION-PLAN §0).
+
+## 13. Correcciones de LF’AZ incorporadas (revisión 2)
+
+| # | Corrección | Dónde |
+| --- | --- | --- |
+| 1 | Orden canónico obligatorio en el servidor, sin alternativa laxa | §4.2 y C0 |
+| 2 | Lectura y creación de conversaciones inexistentes y concurrencia | §4.3 |
+| 3 | Outbox como único dueño de lo no enviado (transacciones) y motor con un solo envío en curso, que gestiona confirmaciones tardías | §6.1 y §6.2 |
+| 4 | Cursores y paginación sin huecos | §6.3 |
+| 5 | Clasificación única de errores; 403 siempre definitivo | §6.4 |
+| 6 | `sent` solo con confirmación y hora del servidor | §3 (`StoreReceipt`) y §6.5 |
+| 7 | Pruebas de Unicode, ULID, orden, caché por identidad y concurrencia | §10 |
+| 8 | Índices | §7 |
+| 9 | Cuotas revisadas, con reconciliación, listeners, paginación y reglas | §8 |
+| 10 | Etiquetas protegidas (propuesta) | §12 |
+
+## 14. Matriz de riesgos
+
+| Riesgo | Prob. | Impacto | Mitigación | Verificación |
+| --- | --- | --- | --- | --- |
+| Conversaciones duplicadas A–B y B–A | Baja | Alto | `cid` canónico + `<` estricto en las reglas, sin alternativa | C0 y C1: `dm1_B_A` → 403; 10 aperturas concurrentes → 1 documento |
+| Mensajes duplicados por reintento | Media | Alto | ULID como clave, transacción que reconcilia, sin update | C3: confirmación perdida y reinicio con pendientes |
+| Mensajes perdidos sin conexión o al cerrar la app | Media | Alto | Outbox persistente en disco antes de mostrar; el SDK nunca guarda pendientes | C3 y C5: modo avión, cierre y reinicio |
+| Huecos en el historial | Media | Medio | Cursor `syncedThrough`, puesta al día paginada, listener sin ventana | C3: 300 mensajes sin conexión comparados con el servidor |
+| Orden distinto en cada iPhone | Baja | Medio | Orden `(createdAt, ID)` del servidor; FIFO de envío | C2 y C5 |
+| Estado «Enviado» falso | Baja | Alto | `sent` solo con `StoreReceipt` y hora del servidor | Prueba unitaria del motor y C2 |
+| Envíos concurrentes y carreras | Media | Medio | Actor con un solo envío en curso y `attemptID` | C3: prueba de concurrencia |
+| Fuga de metadatos (existencia de conversaciones ajenas) | Baja | Medio | Lectura de inexistentes solo si el `cid` incluye mi ID; el resto → 403 | C1 y C4 |
+| Mezcla de datos entre identidades en el dispositivo | Baja | Alto | Espacio de nombres por QSym ID y comprobación del `senderId` | C3: prueba de aislamiento |
+| Discrepancia de límites de texto cliente/servidor | Media | Bajo | Un único límite medible (bytes UTF-8) | C4: límites exactos |
+| Agotamiento de la cuota de Spark | Baja | Medio | Estimación ≤ 30 % en el escenario intensivo; `resource-exhausted` → pendiente; sin facturación | C5: uso anotado |
+| Mensajes legibles por la administración del proyecto (sin cifrado de extremo a extremo) | Cierta | Medio | Solo textos ficticios; cifrado auditado en un sprint posterior | Revisión de datos en C5 |
+| Spam (cualquiera con un QSym ID abre conversación) | Media | Bajo (interno) | Fase interna; solicitudes de contacto y bloqueo en el futuro | — |
+| Regresión de la identidad al cambiar reglas | Baja | Alto | Las reglas de identidad no cambian; P2 12/12 obligatorio en C4 y C5 | C4 y C5 |
+| Falta de runners macOS en GitHub | Media | Bajo | Relanzar; la cancelación no tiene efectos | Observado en F0 |
+| SDK de iOS 27 obligatorio desde abril de 2027 | Cierta (fecha) | Medio | Planificar Xcode 27 antes de abril de 2027 | Aviso 90725 |

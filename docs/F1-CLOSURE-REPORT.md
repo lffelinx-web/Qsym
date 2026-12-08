@@ -105,7 +105,27 @@ lecturas de la cuota de Spark.
 
 | # | Acción | Efecto |
 | --- | --- | --- |
-| 1 | Completar las pruebas 4, 6, 10 y 11 (§2) | Pruebas en los dos iPhone con `@lfaz_prueba_c`, identidad nueva y ficticia |
-| 2 | Comprobación de integridad: opción A (consola) **o** B (script con credenciales nuevas) | Solo lectura |
-| 3 | Pasos 1–3 de §5: resolver el conflicto en la rama, CI y PR listo para revisión | Sin fusionar |
+| 1 | Completar las pruebas 4, 6, 10 y 11 (§2) | Según [F1-PENDING-TESTS-PROCEDURE.md](F1-PENDING-TESTS-PROCEDURE.md): 6, 10 y 11 en A y B sin tocar sus identidades; la 4 en un tercer dispositivo (4-A) o con evidencia combinada (4-B) |
+| 2 | Comprobación de integridad: **opción A (consola), elegida por LF’AZ**. La B queda descartada: no se generan credenciales ni tokens | Solo lectura |
+| 3 | Pasos 1–3 de §5 | **Hechos los pasos 1 y 2** (§7). El PR sigue en borrador hasta autorizar el cambio a «listo para revisión» |
 | 4 | Paso 4 de §5: fusión con *merge commit* | Requiere una autorización aparte, al final |
+
+## 7. Revisión de LF’AZ y preparación del PR #2 (2026-12-08)
+
+**Decisiones de LF’AZ:**
+- Integridad: **opción A (consola)**. No se generan credenciales ni tokens OAuth.
+- Pruebas pendientes sin comprometer las identidades de A y B: [F1-PENDING-TESTS-PROCEDURE.md](F1-PENDING-TESTS-PROCEDURE.md).
+
+**Preparación del PR #2** (solo en `sprint/001-b-identity`; nada fusionado):
+
+| Paso | Resultado |
+| --- | --- |
+| Conflicto de `distribute.yml` | Resuelto en la rama con el merge `32eaeab` (`main` → rama), conservando la versión de la rama |
+| Equivalencia con `identity-preview/v7` | **Idéntico**. `distribute.yml` es el mismo blob (`ba8d9b8…`) y también lo son `archive.sh`, `signing.sh`, `asc-profile.py`, `cn-normalization.py`, `inspect-signatures.sh`, `redact.sh`, `upload.sh`, `verify-ref.sh`, `firebase-config.sh` y `Export-QSymDistributionCertificate.ps1`. Desde v7 tampoco cambian la app, las reglas ni los paquetes. Lo único añadido son la comprobación de integridad y su ensayo en la CI |
+| CI de `32eaeab` ([47967557026](https://github.com/lffelinx-web/Qsym/actions/runs/47967557026)) | ✅ Build & Test y ✅ herramienta de Windows · paquetes y unitarias: 48 + 30 + 24 + 13 + 6 + 3 pruebas · integración en el emulador: 36 pruebas en 5 suites · ensayo de reglas: 16/16 (identidad) y 11/11 (reversión) · comprobación de integridad ensayada · guardrails OK |
+| Estado del PR | `MERGEABLE`, sigue en **borrador** (`BLOCKED` solo por serlo). Descripción actualizada para la revisión |
+
+**Pendiente de autorización:**
+- pasar el PR a «listo para revisión»;
+- la fusión (*merge commit*);
+- las pruebas de [F1-PENDING-TESTS-PROCEDURE.md](F1-PENDING-TESTS-PROCEDURE.md).
