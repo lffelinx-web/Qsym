@@ -256,8 +256,12 @@ else
   if [[ "$expect" == "identity" ]]; then
     # 6. Reglas de identidad solas: la mensajería NO está habilitada (reversión de 001-C).
     check "Mensajería no habilitada: lectura de conversación propia inexistente" 403 "$(http -H @"$AUTH_H" "$BASE/conversations/$OWN_CID")"
-    check "Mensajería no habilitada: listado de conversaciones propias" 403 "$(http -H @"$AUTH_H" -X POST -H 'Content-Type: application/json' \
-      -d "{\"structuredQuery\":{\"from\":[{\"collectionId\":\"conversations\"}],\"where\":{\"fieldFilter\":{\"field\":{\"fieldPath\":\"members\"},\"op\":\"ARRAY_CONTAINS\",\"value\":{\"stringValue\":\"$ID\"}}}}}" "$BASE:runQuery")"
+    # Una consulta que ninguna regla permite se rechaza con 403 (o 400 en el emulador); nunca devuelve documentos.
+    code=$(http -H @"$AUTH_H" -X POST -H 'Content-Type: application/json' \
+      -d "{\"structuredQuery\":{\"from\":[{\"collectionId\":\"conversations\"}],\"where\":{\"fieldFilter\":{\"field\":{\"fieldPath\":\"members\"},\"op\":\"ARRAY_CONTAINS\",\"value\":{\"stringValue\":\"$ID\"}}}}}" "$BASE:runQuery")
+    grep -q '"document"' "$RESP" && code="$code-con-datos"
+    [[ "$code" == 400 ]] && code="400 ($(sed -nE 's/.*"status": *"([A-Z_]+)".*/\1/p' "$RESP" | head -1))"
+    check "Mensajería no habilitada: listado de conversaciones propias" "403|400 \([A-Z_]*\)" "$code"
     if [[ -n "${QSYM_SMOKE_KNOWN_CONVERSATION:-}" ]]; then
       check "Mensajería no habilitada: conversación creada antes de la reversión" 403 \
         "$(http -H @"$AUTH_H" "$BASE/conversations/$QSYM_SMOKE_KNOWN_CONVERSATION")"
