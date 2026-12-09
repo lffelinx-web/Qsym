@@ -106,7 +106,7 @@ validación y se aplica Q-R.
 - *Firestore → Datos* (solo lectura): número de mensajes de la conversación A–B igual al enviado,
   sin duplicados por ID.
 - *Firebase → Uso*: captura después de las pruebas, comparada con Q0 y con la proyección de C4
-  (≈ 10 lecturas por mensaje; la validación completa ≈ 6 % de la cuota diaria de lecturas).
+  (≈ 10 lecturas por mensaje, estimadas: ≈ 4 % solo la mensajería; ≈ 6 % la validación completa con humo, paginación, arranques y consola; ver Q0-RESULTS-001-C5.md §8.4).
 
 ## Decisiones previas para LF’AZ
 
