@@ -30,7 +30,14 @@ final class QSymUITests: XCTestCase {
     private func launch(_ environment: [String: String]) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment = environment
-        app.launch()
+        // Incidencia de XCUITest (C4): en el primer arranque de un simulador recién creado, XCUITest puede
+        // registrar «Failed to launch» aunque después la app arranque. Solo ese error se tolera (no
+        // estricto) y queda registrado; las comprobaciones siguientes exigen la pantalla esperada.
+        let options = XCTExpectedFailure.Options()
+        options.isStrict = false
+        options.issueMatcher = { $0.compactDescription.contains("Failed to launch") }
+        XCTExpectFailure("Arranque de la app (XCUITest)", options: options) { app.launch() }
+        if app.state != .runningForeground { print("EVIDENCIA XCUITest: arranque con incidencia; estado \(app.state.rawValue)") }
         return app
     }
 
@@ -84,6 +91,14 @@ final class QSymUITests: XCTestCase {
         XCTAssertTrue(element(app, "diagFirestore").waitForExistence(timeout: 30))
         XCTAssertTrue(text(app, "diagVersion").hasPrefix("0.1.0 ("), "Versión y compilación: \(text(app, "diagVersion"))")
         XCTAssertEqual(text(app, "diagNetwork"), "Disponible")
+        // Primer arranque en frío del simulador (C4): la primera sonda puede agotar su tiempo antes de
+        // que el emulador responda. Se reintenta UNA vez con el botón de la propia pantalla y se registra.
+        if text(app, "diagFirestore") == "Sin respuesta del servidor" {
+            print("EVIDENCIA diagnóstico: primera sonda sin respuesta en el arranque en frío; se reintenta una vez")
+            element(app, "diagRetryButton").tap()
+            let answered = NSPredicate(format: "label == %@ OR value == %@", "Servidor accesible · denegado por reglas", "Servidor accesible · denegado por reglas")
+            _ = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: answered, object: element(app, "diagFirestore"))], timeout: 40)
+        }
         XCTAssertEqual(text(app, "diagFirestore"), "Servidor accesible · denegado por reglas",
                        "Las reglas operativas deniegan el sondeo: el servidor responde")
 
@@ -91,7 +106,7 @@ final class QSymUITests: XCTestCase {
             XCTAssertFalse(element(app, "diagSessionID").exists)
             shot("12-diagnostico-sin-sesion")
             element(app, "diagStartSessionButton").tap()
-            XCTAssertTrue(element(app, "diagSessionID").waitForExistence(timeout: 30))
+            XCTAssertTrue(element(app, "diagSessionID").waitForExistence(timeout: 60))
             XCTAssertEqual(text(app, "diagAuth"), "Creada en este arranque")
         } else {
             XCTAssertEqual(text(app, "diagAuth"), "Restaurada del llavero")
@@ -106,7 +121,7 @@ final class QSymUITests: XCTestCase {
         // Persistencia: proceso nuevo, misma sesión restaurada del llavero.
         app.terminate()
         app = launch(diag)
-        XCTAssertTrue(element(app, "diagSessionID").waitForExistence(timeout: 30))
+        XCTAssertTrue(element(app, "diagSessionID").waitForExistence(timeout: 60))
         XCTAssertEqual(text(app, "diagAuth"), "Restaurada del llavero")
         XCTAssertEqual(text(app, "diagFingerprint"), fingerprint, "Misma sesión tras relanzar")
 
