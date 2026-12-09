@@ -53,5 +53,13 @@ if git grep -nE 'AIza[0-9A-Za-z_-]{35}' -- . ':!*.md' >/dev/null; then
   echo "::error::Posible clave de API de Google versionada."; git grep -nE 'AIza[0-9A-Za-z_-]{35}' -- . ':!*.md'; fail=1
 fi
 
+# Bash 3.2 (macOS) lee un byte UTF-8 pegado a una variable como parte de su nombre (comillas
+# angulares tras $nombre → variable inexistente). En los .sh debe ir entre llaves: ${nombre}.
+# Con perl y no con grep -P, que el grep de macOS no tiene.
+utf8vars=$(git ls-files -z -- '*.sh' | xargs -0 perl -ne 'print "$ARGV:$.: $_" if /\$[A-Za-z_]\w*[^\x00-\x7F]/; close ARGV if eof' || true)
+if [[ -n "$utf8vars" ]]; then
+  echo "::error::Variable pegada a un carácter no ASCII (usa \${var}; bash 3.2 la lee mal):"; echo "$utf8vars"; fail=1
+fi
+
 [[ $fail -eq 0 ]] && echo "Guardrails OK: sin credenciales, Firebase confinado a Infrastructure y reglas sin accesos incondicionales."
 exit $fail

@@ -10,8 +10,9 @@ wf=.github/workflows/distribute.yml
 triggers=$(awk '/^on:/{f=1;next} f&&/^[^ ]/{f=0} f&&/^  [a-z_]+:/{gsub(/[ :]/,"");print}' "$wf")
 [[ "$triggers" == "workflow_dispatch" ]] && ok "distribute.yml solo se lanza a mano" || bad "distribute.yml tiene disparadores: $triggers"
 grep -q '^    environment: testflight$' "$wf" && ok "Secretos solo en el entorno protegido «testflight»" || bad "Falta environment: testflight"
-grep -q "if: github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/identity-preview/v')" "$wf" \
-  && ok "Solo se ejecuta desde etiquetas identity-preview/v*" || bad "El workflow admite referencias que no son etiquetas autorizadas"
+grep -q "if: github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/first-connection/v')" "$wf" \
+  && ! grep -q 'refs/tags/identity-preview' "$wf" \
+  && ok "Solo se ejecuta desde etiquetas first-connection/v*" || bad "El workflow admite referencias que no son etiquetas autorizadas"
 grep -q 'run: scripts/dist/verify-ref.sh' "$wf" && ok "Comprueba etiqueta y CI en verde antes de firmar" || bad "Falta verify-ref.sh"
 perms=$(awk '/^permissions:/{f=1;next} f&&/^[^ ]/{f=0} f&&/^  [a-z-]+:/{print $1 $2}' "$wf" | tr '\n' ' ')
 [[ "$perms" == "contents:read actions:read " ]] && ok "Permisos mínimos: $perms" || bad "Permisos inesperados: $perms"
@@ -41,11 +42,18 @@ for s in scripts/dist/*.sh; do bash -n "$s" && ok "Sintaxis: $s" || bad "Sintaxi
 vr() { GITHUB_REF="$1" GITHUB_REF_TYPE="$2" GITHUB_SHA=0000000 GITHUB_REPOSITORY=x/y scripts/dist/verify-ref.sh >/dev/null 2>&1; }
 vr refs/heads/main branch && bad "verify-ref acepta una rama" || ok "verify-ref rechaza ramas"
 vr refs/tags/v1 tag && bad "verify-ref acepta una etiqueta ajena" || ok "verify-ref rechaza etiquetas no autorizadas"
-vr "refs/tags/identity-preview/v1;x" tag && bad "verify-ref acepta una etiqueta malformada" || ok "verify-ref rechaza etiquetas malformadas"
+vr "refs/tags/first-connection/v1;x" tag && bad "verify-ref acepta una etiqueta malformada" || ok "verify-ref rechaza etiquetas malformadas"
+vr refs/tags/identity-preview/v8 tag && bad "verify-ref acepta una etiqueta identity-preview (0.1.0)" || ok "verify-ref rechaza identity-preview/v* (solo first-connection/v* desde C5)"
+# Caso positivo, con un «gh» simulado que informa de una CI con éxito: la etiqueta correcta sí pasa,
+# y la misma etiqueta sin CI en verde no.
+fakegh=$(mktemp -d); printf '%s\n' '#!/usr/bin/env bash' 'echo "${QSYM_FAKE_RUNS:-1}"' >"$fakegh/gh"; chmod +x "$fakegh/gh"
+PATH="$fakegh:$PATH" vr refs/tags/first-connection/v1 tag && ok "verify-ref acepta first-connection/v1 con la CI en verde" || bad "verify-ref rechaza first-connection/v1 con la CI en verde"
+QSYM_FAKE_RUNS=0 PATH="$fakegh:$PATH" vr refs/tags/first-connection/v1 tag && bad "verify-ref acepta un commit sin CI en verde" || ok "verify-ref rechaza first-connection/v1 sin CI en verde"
+rm -rf "$fakegh"
 for n in 0 10000 '1;id' '$(id)' '-1' '' '01'; do
   BUILD_NUMBER="$n" VARIANT=diagnostics APPLE_TEAM_ID=DQ8GKWMTSV ASC_KEY_ID=ABCDEFGHIJ ASC_ISSUER_ID=00000000-0000-0000-0000-000000000000 \
     ASC_KEY_P8=x RUNNER_TEMP="$(mktemp -d)" scripts/dist/archive.sh >/dev/null 2>&1 \
-    && bad "archive.sh acepta el número de compilación «$n»" || true
+    && bad "archive.sh acepta el número de compilación «${n}»" || true
 done
 ok "archive.sh rechaza números de compilación no válidos (0, 10000, inyección, vacío, ceros a la izquierda)"
 BUILD_NUMBER=1 VARIANT='diagnostics;id' APPLE_TEAM_ID=DQ8GKWMTSV RUNNER_TEMP="$(mktemp -d)" scripts/dist/archive.sh >/dev/null 2>&1 \

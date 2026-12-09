@@ -89,7 +89,7 @@ final class QSymUITests: XCTestCase {
         XCTAssertTrue(element(app, "diagnosticsTitle").waitForExistence(timeout: 30), "La compilación de diagnóstico abre el diagnóstico")
         XCTAssertFalse(element(app, "createIdentityTitle").exists, "El diagnóstico sustituye al flujo de identidad")
         XCTAssertTrue(element(app, "diagFirestore").waitForExistence(timeout: 30))
-        XCTAssertTrue(text(app, "diagVersion").hasPrefix("0.1.0 ("), "Versión y compilación: \(text(app, "diagVersion"))")
+        XCTAssertTrue(text(app, "diagVersion").hasPrefix("0.2.0 ("), "Versión y compilación: \(text(app, "diagVersion"))")
         XCTAssertEqual(text(app, "diagNetwork"), "Disponible")
         // Primer arranque en frío del simulador (C4): la primera sonda puede agotar su tiempo antes de
         // que el emulador responda. Se reintenta UNA vez con el botón de la propia pantalla y se registra.

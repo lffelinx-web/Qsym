@@ -13,7 +13,7 @@ arch() { # nombre, ajustes…
   local name="$1"; shift
   xcodebuild archive -project QSym.xcodeproj -scheme QSym -configuration Release \
     -destination "generic/platform=iOS" -archivePath "$out/$name.xcarchive" -derivedDataPath "$dd" \
-    "${strict[@]}" "$@" >"$out/archive-$name.log" 2>&1 || { tail -40 "$out/archive-$name.log"; echo "::error::Archivo «$name» fallido"; exit 1; }
+    "${strict[@]}" "$@" >"$out/archive-$name.log" 2>&1 || { tail -40 "$out/archive-$name.log"; echo "::error::Archivo «${name}» fallido"; exit 1; }
 }
 arch unsigned CODE_SIGN_STYLE=Automatic CODE_SIGNING_ALLOWED=NO
 arch adhoc CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- AD_HOC_CODE_SIGNING_ALLOWED=YES \
