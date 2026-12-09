@@ -173,25 +173,32 @@ final class QSymUITests: XCTestCase {
         try XCTUnwrap(Self.created, "Requiere la identidad creada en test01a")
     }
 
+    /// Primera consulta tras un arranque (incidencia de XCUITest bajo vigilancia, C3 · incidencia 8 y C4).
+    ///
+    /// En runners lentos, la primera instantánea de accesibilidad tras lanzar la app puede agotar su
+    /// tiempo («Failed to get matching snapshots»). **Solo** ese error de la infraestructura se tolera
+    /// (no estricto) y queda registrado como EVIDENCIA; después se vuelve a exigir que el elemento
+    /// aparezca. Cualquier otro fallo sigue siendo un fallo.
+    @MainActor
+    private func appearsAfterLaunch(_ app: XCUIApplication, _ id: String, timeout: TimeInterval = 60) -> Bool {
+        let options = XCTExpectedFailure.Options()
+        options.isStrict = false
+        options.issueMatcher = { $0.compactDescription.contains("Failed to get matching snapshots") }
+        var slow = false
+        XCTExpectFailure("Instantánea de accesibilidad agotada (XCUITest)", options: options) {
+            let start = ContinuousClock.now
+            if !element(app, id).waitForExistence(timeout: timeout) { slow = true }
+            if ContinuousClock.now - start > .seconds(25) { slow = true }
+        }
+        if slow { print("EVIDENCIA XCUITest: primera consulta tras el arranque larga o agotada ((id)); se comprueba de nuevo") }
+        return element(app, id).waitForExistence(timeout: timeout)
+    }
+
     /// Arranque en línea hasta el perfil de la identidad existente.
     @MainActor
     private func launchToProfile(_ identity: CreatedIdentity) -> XCUIApplication {
         let app = launch(online)
-        // Incidencia de XCUITest bajo vigilancia (C3 · incidencia 8, C4): en runners lentos, la primera
-        // instantánea de accesibilidad tras relanzar puede agotar su tiempo («Failed to get matching
-        // snapshots»). SOLO ese error de la infraestructura se tolera aquí, y queda registrado; la
-        // comprobación posterior sigue exigiendo que el perfil aparezca.
-        let options = XCTExpectedFailure.Options()
-        options.isStrict = false
-        options.issueMatcher = { $0.compactDescription.contains("Failed to get matching snapshots") }
-        var snapshotTimedOut = false
-        XCTExpectFailure("Instantánea de accesibilidad agotada (XCUITest)", options: options) {
-            let start = ContinuousClock.now
-            if !element(app, "profileQSymID").waitForExistence(timeout: 60) { snapshotTimedOut = true }
-            if ContinuousClock.now - start > .seconds(25) { snapshotTimedOut = true }
-        }
-        if snapshotTimedOut { print("EVIDENCIA XCUITest: espera de accesibilidad larga o agotada al relanzar; se comprueba de nuevo") }
-        XCTAssertTrue(element(app, "profileQSymID").waitForExistence(timeout: 60), "El perfil aparece tras relanzar")
+        XCTAssertTrue(appearsAfterLaunch(app, "profileQSymID"), "El perfil aparece tras relanzar")
         XCTAssertEqual(text(app, "profileQSymID"), identity.qsymID)
         return app
     }
@@ -205,7 +212,7 @@ final class QSymUITests: XCTestCase {
 
         // 1. Primer arranque: bienvenida y creación.
         var app = launch(online)
-        XCTAssertTrue(element(app, "createIdentityTitle").waitForExistence(timeout: 60), "Primer arranque: se espera la pantalla de creación")
+        XCTAssertTrue(appearsAfterLaunch(app, "createIdentityTitle"), "Primer arranque: se espera la pantalla de creación")
         shot("01-bienvenida")
         laps.lap("1a primer arranque hasta la pantalla de creación")
 
@@ -230,11 +237,13 @@ final class QSymUITests: XCTestCase {
         let uid = try XCTUnwrap(before.first)
         let totalBefore = try await Self.allAccountsCount()
         laps.lap("1d código QR y verificación administrativa")
+        // Identidad creada y verificada: las pruebas siguientes ya pueden usarla aunque falle el relanzamiento.
+        Self.created = CreatedIdentity(qsymID: qsymID, username: username, uid: uid, totalAccounts: totalBefore, suffix: suffix)
 
         // 2. Cierre y relanzamiento real (nuevo proceso).
         app.terminate()
         app = launch(online)
-        XCTAssertTrue(element(app, "profileQSymID").waitForExistence(timeout: 60), "Tras relanzar se restaura la identidad")
+        XCTAssertTrue(appearsAfterLaunch(app, "profileQSymID"), "Tras relanzar se restaura la identidad")
         XCTAssertEqual(text(app, "profileQSymID"), qsymID)
         XCTAssertEqual(text(app, "profileUsername"), "@\(username)")
         XCTAssertFalse(element(app, "offlineBanner").exists)
@@ -374,7 +383,7 @@ final class QSymUITests: XCTestCase {
             typeReliably(element(app, "usernameField"), "eva_demo_\(suffix)")
             element(app, "createIdentityButton").tap()
         }
-        XCTAssertTrue(profileID.waitForExistence(timeout: 60))
+        XCTAssertTrue(appearsAfterLaunch(app, "profileQSymID"))
         let myID = text(app, "profileQSymID").replacingOccurrences(of: "-", with: "")
         XCTAssertEqual(myID.count, 16)
 
@@ -478,7 +487,7 @@ final class QSymUITests: XCTestCase {
             typeReliably(element(app, "usernameField"), "eva_demo_\(suffix)")
             element(app, "createIdentityButton").tap()
         }
-        XCTAssertTrue(profileID.waitForExistence(timeout: 60))
+        XCTAssertTrue(appearsAfterLaunch(app, "profileQSymID"))
         let myID = text(app, "profileQSymID").replacingOccurrences(of: "-", with: "")
         let neoUsername = "neo_demo_\(suffix)"
         let neoID = try await Self.seedIdentity(username: neoUsername, displayName: "Neo Prueba")
@@ -500,7 +509,7 @@ final class QSymUITests: XCTestCase {
 
         // 2. Sin conexión: el historial se lee de la caché propia y el nuevo mensaje queda pendiente.
         app = launch(offline)
-        XCTAssertTrue(element(app, "profileQSymID").waitForExistence(timeout: 60), "Sin conexión, la identidad se restaura desde la caché")
+        XCTAssertTrue(appearsAfterLaunch(app, "profileQSymID"), "Sin conexión, la identidad se restaura desde la caché")
         let offlineApp = app
         openFromList(offlineApp)
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == %@", reply)).firstMatch.waitForExistence(timeout: 15), "Historial sin internet")
@@ -518,7 +527,7 @@ final class QSymUITests: XCTestCase {
         // 3. Relanzamiento en línea: el pendiente se envía solo, una vez, sin abrir la conversación.
         let relaunchStart = ContinuousClock.now
         app = launch(online)
-        XCTAssertTrue(element(app, "profileQSymID").waitForExistence(timeout: 60))
+        XCTAssertTrue(appearsAfterLaunch(app, "profileQSymID"))
         var delivered = 0
         for _ in 0..<60 where delivered == 0 {
             try await Task.sleep(for: .seconds(1))
