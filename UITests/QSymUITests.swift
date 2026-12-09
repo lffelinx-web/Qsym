@@ -97,7 +97,8 @@ final class QSymUITests: XCTestCase {
             print("EVIDENCIA diagnóstico: primera sonda sin respuesta en el arranque en frío; se reintenta una vez")
             element(app, "diagRetryButton").tap()
             let answered = NSPredicate(format: "label == %@ OR value == %@", "Servidor accesible · denegado por reglas", "Servidor accesible · denegado por reglas")
-            _ = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: answered, object: element(app, "diagFirestore"))], timeout: 40)
+            let expectation = XCTNSPredicateExpectation(predicate: answered, object: element(app, "diagFirestore"))
+            await fulfillment(of: [expectation], timeout: 40)
         }
         XCTAssertEqual(text(app, "diagFirestore"), "Servidor accesible · denegado por reglas",
                        "Las reglas operativas deniegan el sondeo: el servidor responde")
