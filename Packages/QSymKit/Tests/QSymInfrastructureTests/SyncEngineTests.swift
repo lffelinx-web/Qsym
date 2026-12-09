@@ -206,7 +206,9 @@ struct MessageSyncEngineTests {
         let engine = MessageSyncEngine(me: alicePersist, outbox: outbox, repository: repo, configuration: quickConfig(timeout: .milliseconds(100), grace: .milliseconds(50)))
         let watching = Task { for await entries in await engine.updates() { await recorder.record(entries) } }
         let entry = try await engine.send(outgoingPersist("tardío tras failed"))
-        try await Task.sleep(for: .milliseconds(1_500))
+        // Espera por condición (no un tiempo fijo): con muchas pruebas en paralelo el runner va lento.
+        let applied = await eventually { await recorder.history[entry.id]?.last?.isSent == true }
+        #expect(applied)
         let history = await recorder.history[entry.id] ?? []
         #expect(history.contains(.failed(.notAllowed)))
         #expect(history.last?.isSent == true, "El recibo tardío se aplica aunque estuviera failed")
@@ -222,7 +224,8 @@ struct MessageSyncEngineTests {
         let engine = MessageSyncEngine(me: alicePersist, outbox: outbox, repository: repo, configuration: quickConfig(timeout: .milliseconds(100), grace: .milliseconds(50)))
         let watching = Task { for await entries in await engine.updates() { await recorder.record(entries) } }
         let entry = try await engine.send(outgoingPersist("error tardío"))
-        try await Task.sleep(for: .milliseconds(1_500))
+        let discarded = await eventually { await engine.metrics.discardedLateErrors >= 1 }
+        #expect(discarded)
         let history = await recorder.history[entry.id] ?? []
         #expect(history.last?.isSent == true)
         #expect(!wasFailed(history))
@@ -464,7 +467,9 @@ struct OverlapBeyondGraceTests {
         let reached455 = await eventually { await run.state(entry.id)?.isSent == true }
         #expect(reached455, "El recibo de la vieja se aplica aunque haya otro intento")
         newGate.open()
-        let reached457 = await eventually { await run.engine.metrics.discardedLateErrors == 1 }
+        // El error de la nueva se descarta (si llega tarde) o se ignora como definitivo sobre un sent (si
+        // llega a tiempo): en ningún caso cambia el estado.
+        let reached457 = await eventually { let m = await run.engine.metrics; return m.discardedLateErrors + m.definitiveFailures >= 1 }
         #expect(reached457)
         try await Task.sleep(for: .milliseconds(600))
         #expect(run.repo.storeCalls == [entry.id, entry.id], "Con el mensaje ya sent no se lanza un tercer intento")
