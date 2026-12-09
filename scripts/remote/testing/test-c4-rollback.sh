@@ -33,7 +33,7 @@ run_smoke() { # etiqueta, expect, [VAR=valor]
   # ${@+"$@"}: con set -u, bash 3.2 (macOS) trata un "$@" vacío como variable sin definir.
   if env ${@+"$@"} bash "$smoke" --emulator --expect "$expect" >"$WORK/$label.log" 2>&1; then rc=0; else rc=$?; fi
   sed 's/^/   /' "$WORK/$label.log"
-  check "Humo «$expect» ($label)" "0 0" "$rc $(grep -c '❌' "$WORK/$label.log" || true)"
+  check "Humo «${expect}» ($label)" "0 0" "$rc $(grep -c '❌' "$WORK/$label.log" || true)"
 }
 
 echo "── 1. Despliegue de la candidata 001-C"
