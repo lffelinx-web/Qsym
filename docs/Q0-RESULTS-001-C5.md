@@ -9,7 +9,7 @@
 > - **Versión objetivo:** 0.2.0.
 >
 > **Rama:** `sprint/001-c-first-connection`.
-> **Commits de Q0:** `24e6894` (cambios) y el commit de este informe.
+> **Commits de Q0:** `24e6894` (cambios), `2ec6b03` (informe) y el commit que añade la evidencia de CI de `2ec6b03`.
 > **Estado:** Q0 completado. Q1 y los pasos siguientes **no se han ejecutado** y esperan autorización expresa.
 
 ## 0. Resumen
@@ -206,7 +206,27 @@ En C4 ya se comprobó que la candidata es idéntica byte a byte a la de identida
 
 Todos los scripts se ejecutaron con el `/bin/bash` de macOS (3.2), que es donde se manifestaban los errores de §1.
 
-La CI de este informe se ejecutará con su propio commit. Según §7, la etiqueta solo podrá crearse sobre un commit con la CI en verde.
+### CI del commit del informe `2ec6b03`
+
+`2ec6b03` solo cambia documentos (`ROADMAP.md`, la propuesta C5 y este informe). Su código es idéntico al de `24e6894`.
+
+**Ejecución [48340860970](https://github.com/lffelinx-web/Qsym/actions/runs/48340860970): ✅ éxito en el intento 2.**
+
+**Intento 1 (15:53 → 16:24 UTC): ❌**
+- Falló **una** prueba de 58 en *Pruebas unitarias e integración*: «Otra identidad en la misma instancia del SDK…» (C4, `SecurityIsolationIntegrationTests`).
+- Error `Caught error: .outcomeUnknown` a los 20,8 s, justo el tiempo límite de 20 s por envío (especificación §6.1). Un envío de la preparación no obtuvo confirmación del emulador a tiempo.
+- Las otras 275 pruebas pasaron. Los dos ensayos de reglas posteriores no se ejecutaron por ese fallo.
+- Ver §10.
+
+**Intento 2 (16:25 → 16:49 UTC): ✅**
+- Se relanzó solo el trabajo fallido, sin cambiar el commit.
+- Pruebas unitarias e integración 276/276, con esa prueba en 11,7 s.
+- UITests 8/8.
+- Humo 16/16, 18/18, 11/11 y 35/35.
+- C0 85/85, C4 81/81 y reversión 35 + 19 + 12 + 35.
+- La herramienta de Windows ✅.
+
+Según §7, la etiqueta solo podrá crearse sobre un commit con la CI en verde.
 
 ## 7. Build y etiqueta propuestas
 
@@ -312,6 +332,7 @@ Los relojes de dos iPhone no están sincronizados al milisegundo, y la variante 
 | --- | --- |
 | XCUITest intermitente al arrancar | En vigilancia: solo se tolera el error concreto y queda registrado (C4) |
 | Error 400 aislado | En vigilancia: no se reproduce desde C3 |
+| `outcomeUnknown` intermitente en la integración C4 «Otra identidad en la misma instancia del SDK» | **Nuevo, en vigilancia.** Una vez (48340860970, intento 1): un envío de preparación agotó los 20 s contra el emulador; pasó en el intento 2 con el mismo código. No se había visto en C4. Si se repite, se investigarán los tiempos del emulador en el runner antes de Q4 |
 | Lecturas de reglas estimadas, no medidas | Se reconcilian con *Uso* en C5 (§8.4) |
 | Ejecución desde `first-connection/v*` antes de aplicar §3 | Bloqueada por el entorno `testflight` (seguro por defecto) |
 | `Set-QSymProtections.ps1` con PowerShell 5.1 | Observación (§1). No se usa en C5 |
