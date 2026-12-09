@@ -92,7 +92,7 @@ jobs:
         timeout-minutes: 15
         run: scripts/ci/check-deployment-procedure.sh
 
-      - name: C0 · Reglas de mensajería en borrador (emulador, sin despliegue)
+      - name: C0–C4 · Reglas de mensajería candidatas, batería negativa y reversión (emulador, sin despliegue)
         timeout-minutes: 15
         run: scripts/ci/check-c0-messaging-rules.sh
 

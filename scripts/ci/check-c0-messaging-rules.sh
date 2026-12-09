@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# C0 (SPEC-001-C rev. 3) · Bloqueo previo a C1, solo en el emulador (demo-qsym):
+# C0–C4 (SPEC-001-C rev. 3) · Reglas de mensajería candidatas, solo en el emulador (demo-qsym):
+#   0. La candidata coincide con su huella (firebase/drafts/001-c/firestore.rules.sha256, C4).
 #   1. El borrador de reglas = reglas de identidad aprobadas + bloque 001-C (nada más cambia).
 #   2. Ningún archivo de despliegue (firebase.json, firebase.deny-all.json) apunta al borrador.
 #   3. Estructura del borrador de índices (§7).
-#   4. En el emulador con el borrador: compila, regresión de identidad (smoke-test) y batería
-#      de mensajería (test-c0-messaging-rules.sh).
+#   4. En el emulador con la candidata: compila, humo de identidad + mensajería
+#      (smoke-test --expect messaging), batería de C0 y batería negativa de C4.
+#   4b. Ensayo de despliegue y reversión con estado (candidata → identidad → denegación total → candidata).
 #   5. Sonda de compilación: ¿admite AsyncThrowingStream un error tipado? (§15 P7, informativa).
 # Nunca contacta el proyecto remoto.
 set -euo pipefail
@@ -17,6 +19,11 @@ hash() { (sha256sum "$1" 2>/dev/null || shasum -a 256 "$1") | cut -d' ' -f1; }
 
 [[ "$(hash firebase/firestore.rules)" == "$(tr -d '[:space:]' < firebase/firestore.rules.sha256)" ]] \
   || { echo "::error::firestore.rules no coincide con su huella aprobada."; exit 1; }
+if [[ "$(hash "$DRAFT")" == "$(tr -d '[:space:]' < "$DRAFT.sha256")" ]]; then
+  echo "✅ Candidata 001-C = huella $(cut -c1-12 < "$DRAFT.sha256")…"
+else
+  echo "::error::La candidata 001-C no coincide con su huella ($DRAFT.sha256)."; exit 1
+fi
 
 # 1. Sin el bloque 001-C (y la línea en blanco que lo sigue), el borrador es idéntico a las reglas aprobadas.
 awk '/^    \/\/ >>> 001-C BORRADOR C0/{skip=1} skip&&/^    \/\/ <<< 001-C BORRADOR C0$/{skip=0; drop=1; next} skip{next} drop&&/^$/{drop=0; next} {drop=0; print}' \
@@ -52,17 +59,34 @@ jq -e '
 echo "::group::C0 · Emulador con el borrador 001-C"
 npx --yes "firebase-tools@${FIREBASE_TOOLS_VERSION}" emulators:exec --config firebase.c0-draft.json \
   --only auth,firestore --project demo-qsym \
-  "scripts/ci/check-rules-compile.sh && scripts/remote/smoke-test.sh --emulator --expect identity && scripts/remote/testing/test-c0-messaging-rules.sh" \
+  "scripts/ci/check-rules-compile.sh && scripts/remote/smoke-test.sh --emulator --expect messaging && scripts/remote/testing/test-c0-messaging-rules.sh && scripts/remote/testing/test-c4-negative-rules.sh" \
   2>&1 | tee build/ci/c0-messaging-rules.log || status=1
 echo "::endgroup::"
 grep -q '^Reglas compiladas y aplicadas' build/ci/c0-messaging-rules.log || { echo "::error::El borrador no compiló en el emulador."; status=1; }
 grep -qE '^Resultado: [0-9]+ correctas, 0 fallidas · ' build/ci/c0-messaging-rules.log \
-  && echo "✅ Regresión de identidad con el borrador: $(grep -E '^Resultado: [0-9]+ correctas, 0 fallidas · ' build/ci/c0-messaging-rules.log | cut -d' ' -f2) correctas" \
-  || { echo "::error::Regresión de identidad fallida con el borrador."; status=1; }
-grep -qE '^Resultado: [0-9]+ correctas, 0 fallidas$' build/ci/c0-messaging-rules.log \
-  || { echo "::error::La batería de mensajería C0 tiene fallos."; status=1; }
+  && echo "✅ Humo de identidad y mensajería con la candidata: $(grep -E '^Resultado: [0-9]+ correctas, 0 fallidas · ' build/ci/c0-messaging-rules.log | cut -d' ' -f2) correctas" \
+  || { echo "::error::Humo de identidad o mensajería fallido con la candidata."; status=1; }
+batteries=$(grep -E '^Resultado: [0-9]+ correctas, 0 fallidas$' build/ci/c0-messaging-rules.log | cut -d' ' -f2 | tr '\n' ' ')
+if [[ $(wc -w <<<"$batteries") -eq 2 ]]; then
+  echo "✅ Batería C0: $(cut -d' ' -f1 <<<"$batteries") correctas · batería negativa C4: $(cut -d' ' -f2 <<<"$batteries") correctas"
+else
+  echo "::error::Las baterías de mensajería C0 o C4 tienen fallos."; status=1
+fi
 grep -q '❌' build/ci/c0-messaging-rules.log && status=1
 mv -f firestore-debug.log build/ci/c0-firestore-debug.log 2>/dev/null || true
+
+# 4b. Despliegue y reversión con estado, en un emulador nuevo.
+echo "::group::C4 · Ensayo de despliegue y reversión de 001-C (emulador)"
+npx --yes "firebase-tools@${FIREBASE_TOOLS_VERSION}" emulators:exec --config firebase.c0-draft.json \
+  --only auth,firestore --project demo-qsym "scripts/remote/testing/test-c4-rollback.sh" \
+  2>&1 | tee build/ci/c4-rollback.log || status=1
+echo "::endgroup::"
+if grep -q '^Resultado: ensayo de despliegue y reversión de 001-C superado$' build/ci/c4-rollback.log && ! grep -q '❌' build/ci/c4-rollback.log; then
+  echo "✅ Despliegue y reversión de 001-C ensayados: candidata → identidad → denegación total → candidata, sin pérdida de datos"
+else
+  echo "::error::Falló el ensayo de despliegue o reversión de 001-C."; status=1
+fi
+mv -f firestore-debug.log build/ci/c4-firestore-debug.log 2>/dev/null || true
 
 # 5. Sonda de compilación (informativa: documenta el comportamiento del compilador, no bloquea).
 echo "::group::C0 · Sonda: AsyncThrowingStream con error tipado"
@@ -76,5 +100,5 @@ fi
 xcrun swiftc --version 2>&1 | head -1
 echo "::endgroup::"
 
-[[ $status -eq 0 ]] && echo "C0 superado en el emulador." || echo "::error::C0 no superado."
+[[ $status -eq 0 ]] && echo "C0–C4 superado en el emulador." || echo "::error::C0–C4 no superado."
 exit $status

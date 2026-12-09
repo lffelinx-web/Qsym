@@ -5,9 +5,9 @@
 # Uso:
 #   smoke-test.sh --self-test
 #       Herramientas, temporales y listas de destinos. Sin red.
-#   smoke-test.sh --remote <GoogleService-Info.plist> --expect identity|deny-all
+#   smoke-test.sh --remote <GoogleService-Info.plist> --expect identity|messaging|deny-all
 #       ÚNICO modo que contacta Google, y solo lfaz-qsym-dev. Exige --remote.
-#   smoke-test.sh --emulator --expect identity|deny-all
+#   smoke-test.sh --emulator --expect identity|messaging|deny-all
 #       Firebase Emulator Suite en 127.0.0.1, localhost o ::1 (CI). Sin credenciales.
 #   smoke-test.sh --mock <transporte simulado> --expect identity|deny-all
 #       Transporte simulado y destinos .invalid. Si falta el transporte, se detiene.
@@ -18,7 +18,9 @@
 # - --mock exige un ejecutable marcado como QSYM-MOCK-TRANSPORT. Nunca usa el curl del sistema.
 # - --emulator solo acepta un host de bucle local.
 # - Clave y token solo en temporales privados (mktemp -d, umask 077), borrados siempre al salir.
-# - Crea UNA cuenta anónima y, con «identity», UNA identidad «smoke_<aleatorio>». No borra nada.
+# - Crea UNA cuenta anónima y, con «identity», UNA identidad «smoke_<aleatorio>». Con «messaging»,
+#   DOS cuentas e identidades de humo, UNA conversación entre ellas y UN mensaje ficticio. No borra nada.
+# - «identity» comprueba además que la mensajería NO está habilitada (reglas de identidad solas).
 # Funciona en macOS, Linux y Windows (Git Bash).
 set -euo pipefail
 umask 077
@@ -123,7 +125,7 @@ case "$mode_flag" in
   "")         usage ;;
   *)          refuse "Falta el modo. Para contactar lfaz-qsym-dev hay que indicar --remote de forma explícita (ver --help)." ;;
 esac
-[[ "${1:-}" == "--expect" && "${2:-}" =~ ^(identity|deny-all)$ && $# -eq 2 ]] || usage
+[[ "${1:-}" == "--expect" && "${2:-}" =~ ^(identity|messaging|deny-all)$ && $# -eq 2 ]] || usage
 expect="$2"
 
 case "$mode_flag" in
@@ -244,6 +246,77 @@ else
   grep -q "\"stringValue\": *\"$ID\"" "$RESP" && kept="$code" || kept="$code-otro-id"
   check "La asociación sigue apuntando al primer QSym ID" 200 "$kept"
   echo "Identidad de humo: $ID @$NAME (cuenta ${UID_:0:6}…)"
+
+  # Conversación propia inexistente con un QSym ID cualquiera (orden canónico por bytes).
+  OTHER=$(rand_id)
+  first() { printf '%s\n%s\n' "$1" "$2" | LC_ALL=C sort | head -1; }
+  pair() { local lo; lo=$(first "$1" "$2"); [[ "$lo" == "$1" ]] && echo "dm1_$1_$2" || echo "dm1_$2_$1"; }
+  OWN_CID=$(pair "$ID" "$OTHER")
+
+  if [[ "$expect" == "identity" ]]; then
+    # 6. Reglas de identidad solas: la mensajería NO está habilitada (reversión de 001-C).
+    check "Mensajería no habilitada: lectura de conversación propia inexistente" 403 "$(http -H @"$AUTH_H" "$BASE/conversations/$OWN_CID")"
+    check "Mensajería no habilitada: listado de conversaciones propias" 403 "$(http -H @"$AUTH_H" -X POST -H 'Content-Type: application/json' \
+      -d "{\"structuredQuery\":{\"from\":[{\"collectionId\":\"conversations\"}],\"where\":{\"fieldFilter\":{\"field\":{\"fieldPath\":\"members\"},\"op\":\"ARRAY_CONTAINS\",\"value\":{\"stringValue\":\"$ID\"}}}}}" "$BASE:runQuery")"
+    if [[ -n "${QSYM_SMOKE_KNOWN_CONVERSATION:-}" ]]; then
+      check "Mensajería no habilitada: conversación creada antes de la reversión" 403 \
+        "$(http -H @"$AUTH_H" "$BASE/conversations/$QSYM_SMOKE_KNOWN_CONVERSATION")"
+    fi
+  else
+    # 6. Mensajería (SPEC-001-C §4 y §5): segunda identidad de humo, conversación y un mensaje ficticio.
+    #    Las consultas de lista y de mensajes ejercen los índices de §7 (P6: sin FAILED_PRECONDITION).
+    AUTH2_H="$WORK/auth2.header"
+    code=$(http -X POST "$SIGNUP_URL" -H @"$KEY_H" \
+      -H "X-Ios-Bundle-Identifier: $BUNDLE" -H 'Content-Type: application/json' -d '{"returnSecureToken":true}')
+    check "Segunda alta anónima (identidad B de humo)" 200 "$code"
+    UID2=$(sed -nE 's/.*"localId": *"([^"]+)".*/\1/p' "$RESP")
+    printf 'Authorization: Bearer %s\n' "$(sed -nE 's/.*"idToken": *"([^"]+)".*/\1/p' "$RESP")" >"$AUTH2_H"
+    : >"$RESP"
+    [[ -n "$UID2" ]] || { echo "❌ No se obtuvo la segunda sesión anónima; se detiene."; exit 1; }
+    IDB=$(rand_id); NAMEB=$(rand_name)
+    check "Registro atómico de la identidad B de humo" 200 "$(http -H @"$AUTH2_H" -X POST -H 'Content-Type: application/json' \
+      -d "$(registration "$UID2" "$IDB" "$NAMEB" precondition)" "$COMMIT")"
+    CID=$(pair "$ID" "$IDB"); M0=$(first "$ID" "$IDB"); M1=$([[ "$M0" == "$ID" ]] && echo "$IDB" || echo "$ID")
+    check "A lee su conversación con B antes de crearla → «no existe»" 404 "$(http -H @"$AUTH_H" "$BASE/conversations/$CID")"
+    check "A abre la conversación con B (orden canónico, hora del servidor)" 200 "$(http -H @"$AUTH_H" -X POST -H 'Content-Type: application/json' -d \
+      "{\"writes\":[{\"update\":{\"name\":\"$DB/documents/conversations/$CID\",\"fields\":{\"members\":{\"arrayValue\":{\"values\":[{\"stringValue\":\"$M0\"},{\"stringValue\":\"$M1\"}]}},\"createdBy\":{\"stringValue\":\"$ID\"}}},\"updateTransforms\":[{\"fieldPath\":\"createdAt\",\"setToServerValue\":\"REQUEST_TIME\"}],\"currentDocument\":{\"exists\":false}}]}" "$COMMIT")"
+    check "B lee la conversación" 200 "$(http -H @"$AUTH2_H" "$BASE/conversations/$CID")"
+    code=$(http -H @"$AUTH_H" -X POST -H 'Content-Type: application/json' -d \
+      "{\"structuredQuery\":{\"from\":[{\"collectionId\":\"conversations\"}],\"where\":{\"fieldFilter\":{\"field\":{\"fieldPath\":\"members\"},\"op\":\"ARRAY_CONTAINS\",\"value\":{\"stringValue\":\"$ID\"}}},\"orderBy\":[{\"field\":{\"fieldPath\":\"createdAt\"},\"direction\":\"DESCENDING\"}]}}" "$BASE:runQuery")
+    grep -q 'FAILED_PRECONDITION' "$RESP" && code="$code-sin-indice"
+    check "Lista de A (array-contains + createdAt desc: índice compuesto)" 200 "$code"
+    check "La lista de A contiene la conversación" 1 "$(grep -c "conversations/$CID\"" "$RESP" || true)"
+    MID="$(rand_chars '0-7' 1)$(rand_chars '0-9A-HJKMNP-TV-Z' 25)"
+    msg_commit() { # cabecera remitente
+      printf '{"writes":[{"update":{"name":"%s/documents/conversations/%s/messages/%s","fields":{"senderId":{"stringValue":"%s"},"body":{"stringValue":"Mensaje de humo ficticio"},"clientCreatedAt":{"timestampValue":"%s"}}},"updateTransforms":[{"fieldPath":"createdAt","setToServerValue":"REQUEST_TIME"}],"currentDocument":{"exists":false}}]}' \
+        "$DB" "$CID" "$1" "$2" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    }
+    check "A envía un mensaje ficticio (ULID, transacción con precondición)" 200 "$(http -H @"$AUTH_H" -X POST -H 'Content-Type: application/json' -d "$(msg_commit "$MID" "$ID")" "$COMMIT")"
+    code=$(http -H @"$AUTH2_H" "$BASE/conversations/$CID/messages/$MID")
+    grep -q '"stringValue": *"Mensaje de humo ficticio"' "$RESP" || code="$code-texto-distinto"
+    check "B lee el mensaje con el texto exacto" 200 "$code"
+    for dir in ASCENDING DESCENDING; do
+      [[ "$dir" == ASCENDING ]] && label="ascendente: puesta al día" || label="descendente: historial";
+      code=$(http -H @"$AUTH2_H" -X POST -H 'Content-Type: application/json' -d \
+        "{\"structuredQuery\":{\"from\":[{\"collectionId\":\"messages\"}],\"orderBy\":[{\"field\":{\"fieldPath\":\"createdAt\"},\"direction\":\"$dir\"},{\"field\":{\"fieldPath\":\"__name__\"},\"direction\":\"$dir\"}],\"limit\":50}}" \
+        "$BASE/conversations/$CID:runQuery")
+      grep -q 'FAILED_PRECONDITION' "$RESP" && code="$code-sin-indice"
+      check "B consulta los mensajes (createdAt, __name__ $label)" 200 "$code"
+    done
+    check "La consulta devuelve 1 mensaje" 1 "$(grep -c "messages/$MID\"" "$RESP" || true)"
+    # Negativas mínimas (la batería completa es C4, en el emulador).
+    check "B escribe como A (suplantación)" 403 "$(http -H @"$AUTH2_H" -X POST -H 'Content-Type: application/json' \
+      -d "$(msg_commit "$(rand_chars '0-7' 1)$(rand_chars '0-9A-HJKMNP-TV-Z' 25)" "$ID")" "$COMMIT")"
+    check "A edita su mensaje" 403 "$(http -H @"$AUTH_H" -X PATCH -H 'Content-Type: application/json' \
+      -d '{"fields":{"body":{"stringValue":"editado"}}}' "$BASE/conversations/$CID/messages/$MID?updateMask.fieldPaths=body")"
+    check "A borra su mensaje" 403 "$(http -H @"$AUTH_H" -X DELETE "$BASE/conversations/$CID/messages/$MID")"
+    check "B borra la conversación" 403 "$(http -H @"$AUTH2_H" -X DELETE "$BASE/conversations/$CID")"
+    check "Sin sesión: lectura del mensaje" 403 "$(http "$BASE/conversations/$CID/messages/$MID")"
+    check "A lee una conversación ajena inexistente (sin filtrar)" 403 "$(http -H @"$AUTH_H" "$BASE/conversations/$(pair "$IDB" "$OTHER")")"
+    check "A consulta los mensajes de todas las conversaciones (grupo)" 403 "$(http -H @"$AUTH_H" -X POST -H 'Content-Type: application/json' \
+      -d '{"structuredQuery":{"from":[{"collectionId":"messages","allDescendants":true}]}}' "$BASE:runQuery")"
+    echo "Mensajería de humo: identidad B $IDB @$NAMEB (cuenta ${UID2:0:6}…) · conversación $CID · 1 mensaje ficticio"
+  fi
 fi
 echo "Resultado: $pass correctas, $fail fallidas · $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 [[ $fail -eq 0 ]]

@@ -13,11 +13,14 @@ public enum LocalStoreError: String, Error, Equatable, Sendable, LocalizedError 
     case insufficientStorage
     /// La escritura no se completó (interrumpida o rechazada por el sistema). El estado anterior se conserva.
     case writeFailed
+    /// La carpeta de mensajes de la identidad no se pudo crear: no se puede guardar nada.
+    case storageUnavailable
 
     public var errorDescription: String? {
         switch self {
         case .insufficientStorage: "No hay espacio suficiente en el dispositivo para guardar el mensaje."
         case .writeFailed: "No se pudo guardar el mensaje en el dispositivo."
+        case .storageUnavailable: "QSym no puede guardar mensajes en este dispositivo ahora mismo, así que no se pueden enviar. Tu texto se conserva. Libera espacio o vuelve a abrir QSym."
         }
     }
 }
@@ -306,5 +309,45 @@ public final class InMemoryMessageCache: MessageCache {
 
     public func knows(_ id: ConversationID) async -> Bool { state.withLock { $0.conversations[id] != nil } }
 
+    public func issues() async -> [LocalStoreIssue] { [] }
+}
+
+// MARK: - Almacenamiento no disponible (observación 1 de LF’AZ sobre C3)
+
+/// Outbox cuando la carpeta de la identidad no se pudo crear. **No degrada a memoria:** toda
+/// escritura falla con el motivo, así que ningún mensaje aparece como pendiente sin estar en disco
+/// y el texto se queda en el campo. No hay nada que enviar.
+public struct UnavailableOutboxStore: OutboxStore {
+    public let reason: LocalStoreError
+
+    public init(reason: LocalStoreError) { self.reason = reason }
+
+    public func enqueue(_ message: OutgoingMessage) async throws(LocalStoreError) -> OutboxEntry { throw reason }
+    public func entries() async -> [OutboxEntry] { [] }
+    public func beginAttempt(_ id: MessageID) async throws(LocalStoreError) -> UInt64 { throw reason }
+    public func markSent(_ id: MessageID, receipt: StoreReceipt) async throws(LocalStoreError) { throw reason }
+    public func recordRetryable(_ id: MessageID, _ error: MessagingError, attempt: UInt64) async throws(LocalStoreError) { throw reason }
+    public func markFailed(_ id: MessageID, _ error: MessagingError, attempt: UInt64) async throws(LocalStoreError) { throw reason }
+    public func retry(_ id: MessageID, newID: MessageID?) async throws(LocalStoreError) { throw reason }
+    public func removeConfirmed(_ ids: Set<MessageID>) async throws(LocalStoreError) { throw reason }
+    public func issues() async -> [LocalStoreIssue] { [] }
+}
+
+/// Caché cuando la carpeta de la identidad no se pudo crear: vacía y sin escrituras. El
+/// sincronizador informa `storageProblem` y el cursor nunca avanza.
+public struct UnavailableMessageCache: MessageCache {
+    public let reason: LocalStoreError
+
+    public init(reason: LocalStoreError) { self.reason = reason }
+
+    public func timeline(_ id: ConversationID, limit: Int) async -> [ServerMessage] { [] }
+    public func messages(_ id: ConversationID, before: MessageCursor, limit: Int) async -> [ServerMessage] { [] }
+    public func all(_ id: ConversationID) async -> [ServerMessage] { [] }
+    public func merge(_ messages: [ServerMessage], in id: ConversationID) async throws(LocalStoreError) { throw reason }
+    public func syncedThrough(_ id: ConversationID) async -> MessageCursor? { nil }
+    public func setSyncedThrough(_ cursor: MessageCursor, in id: ConversationID) async throws(LocalStoreError) { throw reason }
+    public func hasOlderOnServer(_ id: ConversationID) async -> Bool { false }
+    public func setHasOlderOnServer(_ value: Bool, in id: ConversationID) async throws(LocalStoreError) { throw reason }
+    public func knows(_ id: ConversationID) async -> Bool { false }
     public func issues() async -> [LocalStoreIssue] { [] }
 }

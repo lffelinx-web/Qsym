@@ -20,6 +20,9 @@ final class ScriptedMessageRepository: MessageRepository {
         case delayResult(Duration)
         /// Responde tarde con error, sin guardar.
         case delayThenFail(Duration, MessagingError)
+        /// La transacción sigue viva hasta que la prueba abre la compuerta; entonces guarda (como haría
+        /// Firestore: si el documento ya existe, `alreadyStored`) o falla con `error`.
+        case hold(Gate, failing: MessagingError? = nil)
     }
 
     let base = InMemoryMessageRepository()
@@ -47,6 +50,10 @@ final class ScriptedMessageRepository: MessageRepository {
         case .delayThenFail(let delay, let error):
             try? await Task.sleep(for: delay)
             throw error
+        case .hold(let gate, let failure):
+            await gate.wait()
+            if let failure { throw failure }
+            return try await base.store(message)
         }
     }
 
@@ -57,6 +64,15 @@ final class ScriptedMessageRepository: MessageRepository {
         try await base.page(in: id, before: before, limit: limit)
     }
     func live(in id: ConversationID, after: MessageCursor?) -> MessagingStream<[ServerMessage]> { base.live(in: id, after: after) }
+}
+
+/// Compuerta que la prueba abre cuando quiere que una transacción «viva» termine.
+final class Gate: Sendable {
+    private let stream: AsyncStream<Void>
+    private let continuation: AsyncStream<Void>.Continuation
+    init() { (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1)) }
+    func open() { continuation.yield(); continuation.finish() }
+    func wait() async { for await _ in stream { return } }
 }
 
 /// Bandera de red para el motor.
@@ -353,5 +369,170 @@ struct ConversationSynchronizerTests {
         }
         #expect(sequences.count == 6 * 10)
         #expect(results == ["\([m1, m2, m3].map(\.id.rawValue).joined(separator: ","))|\(m3.id.rawValue)"], "\(results)")
+    }
+}
+
+// MARK: - Observación 2 de LF’AZ sobre C3: transacción viva más allá del margen de 60 s
+
+/// Espera activa a una condición (las transacciones «vivas» dependen de compuertas, no de tiempos).
+private func eventually(_ timeout: Duration = .seconds(10), _ condition: () async -> Bool) async -> Bool {
+    let deadline = ContinuousClock.now + timeout
+    while ContinuousClock.now < deadline {
+        if await condition() { return true }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    return await condition()
+}
+
+/// Límite 100 ms y margen 300 ms (a escala de los 20 s y 60 s reales).
+private func overlapConfig() -> MessageSyncEngine.Configuration {
+    quickConfig(timeout: .milliseconds(100), grace: .milliseconds(300))
+}
+
+@Suite("C3 · Observación 2: transacción viva tras el margen y nuevo intento con el mismo MessageID")
+struct OverlapBeyondGraceTests {
+    struct Run {
+        let repo = ScriptedMessageRepository()
+        let outbox = InMemoryOutboxStore()
+        let recorder = StateRecorder()
+        let engine: MessageSyncEngine
+        let watching: Task<Void, Never>
+
+        init() async {
+            engine = MessageSyncEngine(me: alicePersist, outbox: outbox, repository: repo, configuration: overlapConfig())
+            let engine = engine, recorder = recorder
+            let stream = await engine.updates()
+            watching = Task { for await entries in stream { await recorder.record(entries) } }
+        }
+
+        func state(_ id: MessageID) async -> OutgoingState? { await outbox.entries().first { $0.id == id }?.state }
+        func history(_ id: MessageID) async -> [OutgoingState] { await recorder.history[id] ?? [] }
+        func serverIDs() async throws -> [MessageID] { try await repo.base.page(in: cidPersist, after: nil, limit: 50).messages.map(\.id) }
+    }
+
+    @Test("La vieja confirma después de que el nuevo intento ya confirmó → alreadyStored tardío, 1 documento, sigue sent; FIFO intacto")
+    func oldCommitsAfterNewSucceeded() async throws {
+        let run = await Run(), gate = Gate()
+        run.repo.then(.hold(gate), .pass)
+        let first = try await run.engine.send(outgoingPersist("viva tras el margen"))
+        let second = try await run.engine.send(outgoingPersist("posterior"))
+        let reached419 = await eventually { let a = await run.state(first.id)?.isSent == true; let b = await run.state(second.id)?.isSent == true; return a && b }
+        #expect(reached419)
+        #expect(try await run.serverIDs() == [first.id, second.id], "El posterior no se adelantó al abandonado")
+        gate.open()
+        let reached422 = await eventually { await run.engine.metrics.lateReceipts == 1 }
+        #expect(reached422)
+        let metrics = await run.engine.metrics
+        #expect(metrics.abandonedAttempts == 1)
+        #expect(metrics.maxAliveTransactions == 2)
+        #expect(metrics.alreadyStored == 1)
+        #expect(run.repo.storeCalls == [first.id, first.id, second.id])
+        #expect(try await run.serverIDs() == [first.id, second.id], "La confirmación tardía no duplica")
+        let history = await run.history(first.id)
+        let clean428 = !wasFailed(history) && neverLeavesSent(history)
+        #expect(clean428, "\(history)")
+        run.watching.cancel()
+    }
+
+    @Test("La vieja falla tarde (definitivo) después del éxito del nuevo intento → se descarta; sigue sent")
+    func oldFailsAfterNewSucceeded() async throws {
+        let run = await Run(), gate = Gate()
+        run.repo.then(.hold(gate, failing: .notAllowed), .pass)
+        let entry = try await run.engine.send(outgoingPersist("error tardío tras éxito"))
+        let reached437 = await eventually { await run.state(entry.id)?.isSent == true }
+        #expect(reached437)
+        gate.open()
+        let reached439 = await eventually { await run.engine.metrics.discardedLateErrors == 1 }
+        #expect(reached439)
+        #expect(await run.state(entry.id)?.isSent == true)
+        let history = await run.history(entry.id)
+        let clean442 = !wasFailed(history) && neverLeavesSent(history)
+        #expect(clean442, "\(history)")
+        #expect(try await run.serverIDs() == [entry.id])
+        run.watching.cancel()
+    }
+
+    @Test("Dos transacciones vivas del mismo mensaje: confirma la vieja, después falla la nueva → sent, sin tercer intento, 1 documento")
+    func oldCommitsWhileNewAlive() async throws {
+        let run = await Run(), oldGate = Gate(), newGate = Gate()
+        run.repo.then(.hold(oldGate), .hold(newGate, failing: .notAllowed))
+        let entry = try await run.engine.send(outgoingPersist("dos vivas"))
+        let reached452 = await eventually { run.repo.storeCalls.count == 2 }
+        #expect(reached452, "El nuevo intento empezó con la vieja aún viva")
+        #expect(await run.state(entry.id)?.isPending == true)
+        oldGate.open()
+        let reached455 = await eventually { await run.state(entry.id)?.isSent == true }
+        #expect(reached455, "El recibo de la vieja se aplica aunque haya otro intento")
+        newGate.open()
+        let reached457 = await eventually { await run.engine.metrics.discardedLateErrors == 1 }
+        #expect(reached457)
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(run.repo.storeCalls == [entry.id, entry.id], "Con el mensaje ya sent no se lanza un tercer intento")
+        #expect(await run.state(entry.id)?.isSent == true)
+        let history = await run.history(entry.id)
+        let clean462 = !wasFailed(history) && neverLeavesSent(history)
+        #expect(clean462, "\(history)")
+        #expect(await run.engine.metrics.maxAliveTransactions == 2)
+        #expect(try await run.serverIDs() == [entry.id])
+        run.watching.cancel()
+    }
+
+    @Test("Error definitivo tardío de la vieja mientras el nuevo intento sigue vivo → se descarta; decide el nuevo")
+    func oldFailsWhileNewAlive() async throws {
+        let run = await Run(), oldGate = Gate(), newGate = Gate()
+        run.repo.then(.hold(oldGate, failing: .notAllowed), .hold(newGate))
+        let entry = try await run.engine.send(outgoingPersist("decide el vigente"))
+        let reached473 = await eventually { run.repo.storeCalls.count == 2 }
+        #expect(reached473)
+        oldGate.open()
+        let reached475 = await eventually { await run.engine.metrics.discardedLateErrors == 1 }
+        #expect(reached475)
+        #expect(await run.state(entry.id)?.isPending == true, "El error de un intento anterior no lo marca failed")
+        newGate.open()
+        let reached478 = await eventually { await run.state(entry.id)?.isSent == true }
+        #expect(reached478)
+        let history = await run.history(entry.id)
+        let clean480 = !wasFailed(history) && neverLeavesSent(history)
+        #expect(clean480, "\(history)")
+        #expect(try await run.serverIDs() == [entry.id])
+        run.watching.cancel()
+    }
+
+    @Test("La vieja confirma después de que el nuevo intento fallara definitivamente → failed pasa a sent (sin pérdida)")
+    func oldCommitsAfterNewFailed() async throws {
+        let run = await Run(), gate = Gate()
+        run.repo.then(.hold(gate), .fail(.notAllowed))
+        let entry = try await run.engine.send(outgoingPersist("rescatado por la vieja"))
+        let reached490 = await eventually { await run.state(entry.id) == .failed(.notAllowed) }
+        #expect(reached490)
+        gate.open()
+        let reached492 = await eventually { await run.state(entry.id)?.isSent == true }
+        #expect(reached492)
+        let history = await run.history(entry.id)
+        #expect(neverLeavesSent(history), "\(history)")
+        #expect(try await run.serverIDs() == [entry.id])
+        run.watching.cancel()
+    }
+
+    @Test("Mensajes posteriores: ninguno se adelanta mientras se espera el margen; después salen en orden y una vez")
+    func laterMessagesKeepOrder() async throws {
+        let run = await Run(), gate = Gate()
+        run.repo.then(.hold(gate))
+        var ids: [MessageID] = []
+        for i in 0..<5 { ids.append(try await run.engine.send(outgoingPersist("orden \(i)", at: Double(i))).id) }
+        try await Task.sleep(for: .milliseconds(250)) // dentro del margen
+        #expect(run.repo.storeCalls == [ids[0]], "Nada se adelanta durante el margen")
+        #expect(await run.engine.waitUntilIdle(timeout: .seconds(10)))
+        #expect(try await run.serverIDs() == ids)
+        gate.open()
+        let reached510 = await eventually { await run.engine.metrics.lateReceipts == 1 }
+        #expect(reached510)
+        #expect(try await run.serverIDs() == ids, "Sin duplicados ni pérdidas")
+        for id in ids {
+            let history = await run.history(id)
+            let clean514 = !wasFailed(history) && neverLeavesSent(history)
+            #expect(clean514)
+        }
+        run.watching.cancel()
     }
 }

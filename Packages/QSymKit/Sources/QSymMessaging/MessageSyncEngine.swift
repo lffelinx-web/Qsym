@@ -44,6 +44,11 @@ public actor MessageSyncEngine {
         public var discardedLateErrors = 0
         public var overlapWaits = 0
         public var ignoredForeign = 0
+        /// Intentos a los que se dejó de esperar tras el plazo de gracia (su transacción seguía viva).
+        public var abandonedAttempts = 0
+        /// Mayor número de transacciones del mismo motor vivas a la vez en el servidor (incluidas las
+        /// abandonadas). Con un solo envío en curso, solo pasa de 1 cuando se abandona una.
+        public var maxAliveTransactions = 0
     }
 
     private struct InFlight {
@@ -77,6 +82,7 @@ public actor MessageSyncEngine {
     /// Mayor número de envíos simultáneos observado (debe ser siempre 1).
     public private(set) var maxConcurrentStores = 0
     private var concurrentStores = 0
+    private var aliveTransactions = 0
 
     public init(
         me: QSymID,
@@ -239,6 +245,8 @@ public actor MessageSyncEngine {
             catch { return .failure(error) }
         }
         inFlight[message.id] = InFlight(attempt: attempt, task: task)
+        aliveTransactions += 1
+        metrics.maxAliveTransactions = max(metrics.maxAliveTransactions, aliveTransactions)
         Task { [weak self] in
             let result = await task.value
             await self?.completed(message.id, attempt: attempt, result: result)
@@ -281,6 +289,7 @@ public actor MessageSyncEngine {
     ///   se retira **después** de aplicar el resultado, para que el bucle no lance otro intento
     ///   mientras el recibo aún no consta.
     private func completed(_ id: MessageID, attempt: UInt64, result: Result<StoreReceipt, MessagingError>) async {
+        aliveTransactions -= 1
         let key = Self.key(id, attempt)
         let tracked = inFlight[id]?.attempt == attempt
         if tracked, inFlight[id]?.timedOut == false {
@@ -328,6 +337,7 @@ public actor MessageSyncEngine {
         if inFlight[id]?.attempt == alive.attempt {
             inFlight[id] = nil
             abandoned.insert(Self.key(id, alive.attempt))
+            metrics.abandonedAttempts += 1
         }
         return true
     }

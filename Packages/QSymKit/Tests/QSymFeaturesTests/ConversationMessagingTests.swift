@@ -154,6 +154,24 @@ struct ConversationMessagingTests {
         await fx.session.engine.stop()
     }
 
+    @Test("Sin almacenamiento persistente (observación 1): aviso desde el principio, no se envía nada y el texto se conserva")
+    func unavailableStorageNeverDegrades() async {
+        let messages = StubMessageRepository()
+        let session = MessagingSession.unavailable(me: me.qsymID, repository: messages, reason: .storageUnavailable)
+        let vm = ConversationsContext(me: me, conversations: StubConversationRepository(open: .success(readyConversation())), messaging: session,
+                                      identities: StubIdentityRepository(restore: [.success(.noSession)]))
+            .makeConversation(with: other)
+        #expect(vm.storageNotice == LocalStoreError.storageUnavailable.errorDescription, "Se avisa antes de escribir nada")
+        await vm.open()
+        vm.draft = "Sin carpeta"
+        await vm.send()
+        #expect(vm.items.isEmpty, "Nada aparece como pendiente sin estar en disco")
+        #expect(vm.draft == "Sin carpeta")
+        #expect(vm.composeError == LocalStoreError.storageUnavailable.errorDescription)
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(messages.stored.isEmpty)
+    }
+
     @Test("Si el outbox no puede guardar (sin espacio), no aparece, no se envía y el texto se conserva")
     func storageFailureKeepsDraft() async {
         let fx = Fixture()

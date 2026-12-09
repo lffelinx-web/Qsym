@@ -93,6 +93,35 @@ public final class FirestoreTransactionMetrics: Sendable {
     }
 }
 
+/// Operaciones de Firestore observadas por el cliente (C4 · revisión del consumo, SPEC §8): peticiones,
+/// documentos leídos y escrituras por operación. Las lecturas que hacen las reglas (`get`/`exists`) no
+/// se ven desde el cliente: se estiman aparte (≈ 2 por petición de mensajería). Sin datos personales.
+public final class FirestoreOperationMetrics: Sendable {
+    public struct Counts: Equatable, Sendable, CustomStringConvertible {
+        public var requests = 0
+        public var documentReads = 0
+        public var writes = 0
+        public var description: String { "\(requests) peticiones · \(documentReads) lecturas · \(writes) escrituras" }
+    }
+
+    public static let shared = FirestoreOperationMetrics()
+    public init() {}
+    private let counts = Mutex<[String: Counts]>([:])
+
+    public func record(_ operation: String, requests: Int = 0, reads: Int = 0, writes: Int = 0) {
+        counts.withLock { all in
+            var current = all[operation] ?? Counts()
+            current.requests += requests
+            current.documentReads += reads
+            current.writes += writes
+            all[operation] = current
+        }
+    }
+
+    public func snapshot() -> [String: Counts] { counts.withLock { $0 } }
+    public func reset() { counts.withLock { $0 = [:] } }
+}
+
 /// Contador que se puede capturar en el cuerpo de una transacción (se ejecuta en otra cola).
 final class TransactionRunCounter: Sendable {
     private let count = Mutex(0)
@@ -127,21 +156,24 @@ public final class FirestoreMessageRepository: MessageRepository, @unchecked Sen
     private let storeTimeout: Duration
     private let readTimeout: Duration
     private let network: any NetworkPathStatusProviding
+    private let metrics: FirestoreOperationMetrics
 
     public convenience init(
         services: FirebaseServices,
         storeTimeout: Duration = FirestoreMessageRepository.defaultStoreTimeout,
         readTimeout: Duration = FirebaseIdentityRepository.defaultOperationTimeout,
-        network: any NetworkPathStatusProviding = NetworkPathStatus.shared
+        network: any NetworkPathStatusProviding = NetworkPathStatus.shared,
+        metrics: FirestoreOperationMetrics = .shared
     ) {
-        self.init(firestore: services.firestore, storeTimeout: storeTimeout, readTimeout: readTimeout, network: network)
+        self.init(firestore: services.firestore, storeTimeout: storeTimeout, readTimeout: readTimeout, network: network, metrics: metrics)
     }
 
-    init(firestore: Firestore, storeTimeout: Duration, readTimeout: Duration, network: any NetworkPathStatusProviding) {
+    init(firestore: Firestore, storeTimeout: Duration, readTimeout: Duration, network: any NetworkPathStatusProviding, metrics: FirestoreOperationMetrics = .shared) {
         self.db = firestore
         self.storeTimeout = storeTimeout
         self.readTimeout = readTimeout
         self.network = network
+        self.metrics = metrics
     }
 
     private func collection(_ id: ConversationID) -> CollectionReference {
@@ -162,6 +194,7 @@ public final class FirestoreMessageRepository: MessageRepository, @unchecked Sen
         let body = message.body.text
         let bodyBytes = message.body.utf8Bytes
         let clientCreatedAt = Timestamp(date: message.clientCreatedAt)
+        let metrics = self.metrics
         let runs = TransactionRunCounter()
 
         // 1–2. Transacción: leer y, solo si no existe, crear. Ejecutarla varias veces no cambia nada.
@@ -171,6 +204,7 @@ public final class FirestoreMessageRepository: MessageRepository, @unchecked Sen
             return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Bool, any Error>) in
                 database.runTransaction(with: options, block: { transaction, errorPointer -> Any? in
                     runs.increment()
+                    metrics.record("store · lectura en la transacción", requests: 1, reads: 1)
                     do {
                         let snapshot = try transaction.getDocument(ref)
                         if snapshot.exists {
@@ -195,7 +229,9 @@ public final class FirestoreMessageRepository: MessageRepository, @unchecked Sen
                     }
                 }, completion: { result, error in
                     FirestoreTransactionMetrics.shared.record("storeMessage", runs: runs.value)
-                    if let error { continuation.resume(throwing: error) } else { continuation.resume(returning: (result as? NSNumber)?.boolValue ?? false) }
+                    let existed = (result as? NSNumber)?.boolValue ?? false
+                    if error == nil, !existed { metrics.record("store · confirmación", requests: 1, writes: 1) }
+                    if let error { continuation.resume(throwing: error) } else { continuation.resume(returning: existed) }
                 })
             }
         }
@@ -206,6 +242,7 @@ public final class FirestoreMessageRepository: MessageRepository, @unchecked Sen
         do throws(MessagingError) {
             stored = try await withTimeout(readTimeout, onTimeout: .outcomeUnknown) {
                 let snapshot = try await ref.getDocument(source: .server)
+                metrics.record("store · relectura del servidor", requests: 1, reads: 1)
                 guard snapshot.exists, let data = snapshot.data() else { return StoredFields(sender: nil, bytes: [], createdAt: nil) }
                 return StoredFields(
                     sender: data["senderId"] as? String,
@@ -242,8 +279,11 @@ public final class FirestoreMessageRepository: MessageRepository, @unchecked Sen
     }
 
     private func fetch(_ query: Query, in id: ConversationID, limit: Int, reversed: Bool) async throws(MessagingError) -> MessagePage {
+        let metrics = self.metrics
         let (messages, rawCount): ([ServerMessage], Int) = try await withTimeout(readTimeout, onTimeout: .transient) {
             let snapshot = try await query.getDocuments(source: .server)
+            // Una consulta sin resultados cuenta 1 lectura (§8).
+            metrics.record(reversed ? "página de historial" : "página de puesta al día", requests: 1, reads: max(1, snapshot.documents.count))
             let documents = snapshot.documents.prefix(limit)
             let parsed = documents.compactMap { FirestoreMessageSchema.message(id: $0.documentID, conversationID: id, data: $0.data()) }
             return (parsed, snapshot.documents.count)
@@ -255,11 +295,14 @@ public final class FirestoreMessageRepository: MessageRepository, @unchecked Sen
 
     public func live(in id: ConversationID, after: MessageCursor?) -> MessagingStream<[ServerMessage]> {
         let (stream, continuation) = MessagingStream<[ServerMessage]>.makeStream()
+        let metrics = self.metrics
         let network = self.network
         var query = collection(id).order(by: "createdAt").order(by: FieldPath.documentID())
         if let after { query = query.start(after: [after.serverCreatedAt.firestoreTimestamp, after.messageID.rawValue]) }
         // Con cambios de metadatos: si la caché del SDK coincide con el servidor, la confirmación
         // del servidor solo cambia `isFromCache`, y sin esta opción no llegaría nunca.
+        metrics.record("en vivo · escucha", requests: 1)
+        let serverSnapshots = TransactionRunCounter()
         let registration = query.addSnapshotListener(includeMetadataChanges: true) { snapshot, error in
             if let error {
                 continuation.yield(.failure(FirestoreConversationRepository.map(error, networkAvailable: network.isSatisfied)))
@@ -267,6 +310,13 @@ public final class FirestoreMessageRepository: MessageRepository, @unchecked Sen
                 return
             }
             guard let snapshot else { return }
+            if !snapshot.metadata.isFromCache {
+                // Documentos nuevos o cambiados que llegan del servidor; la primera respuesta vacía cuenta 1.
+                let changed = snapshot.documentChanges(includeMetadataChanges: false).count
+                let first = serverSnapshots.value == 0
+                serverSnapshots.increment()
+                metrics.record("en vivo · entregas", reads: first ? max(1, changed) : changed)
+            }
             let plain = FirestoreMessageSchema.Snapshot(
                 isFromCache: snapshot.metadata.isFromCache,
                 hasPendingWrites: snapshot.metadata.hasPendingWrites,

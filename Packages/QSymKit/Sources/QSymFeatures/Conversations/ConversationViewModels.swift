@@ -129,6 +129,8 @@ public final class ConversationViewModel {
         self.identities = identities
         self.generator = generator
         self.now = now
+        // Sin almacenamiento persistente se avisa desde el principio (observación 1 de LF’AZ sobre C3).
+        self.storageNotice = messaging.storageProblem?.errorDescription
     }
 
     /// Muestra la caché, abre la conversación en el servidor y recibe hasta que se cancele la tarea.
@@ -157,7 +159,7 @@ public final class ConversationViewModel {
         rebuild()
         let issues = await messaging.outbox.issues() + messaging.cache.issues()
         if issues.contains(where: { $0.kind == .quarantined }) {
-            storageNotice = "Algún dato guardado en el dispositivo no se pudo leer. Se conservó aparte; no se borró."
+            storageNotice = messaging.storageProblem?.errorDescription ?? "Algún dato guardado en el dispositivo no se pudo leer. Se conservó aparte; no se borró."
         }
     }
 

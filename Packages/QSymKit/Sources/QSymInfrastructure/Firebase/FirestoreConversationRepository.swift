@@ -42,19 +42,22 @@ public final class FirestoreConversationRepository: ConversationRepository, @unc
     private let db: Firestore
     private let operationTimeout: Duration
     private let network: any NetworkPathStatusProviding
+    private let metrics: FirestoreOperationMetrics
 
     public convenience init(
         services: FirebaseServices,
         operationTimeout: Duration = FirebaseIdentityRepository.defaultOperationTimeout,
-        network: any NetworkPathStatusProviding = NetworkPathStatus.shared
+        network: any NetworkPathStatusProviding = NetworkPathStatus.shared,
+        metrics: FirestoreOperationMetrics = .shared
     ) {
-        self.init(firestore: services.firestore, operationTimeout: operationTimeout, network: network)
+        self.init(firestore: services.firestore, operationTimeout: operationTimeout, network: network, metrics: metrics)
     }
 
-    init(firestore: Firestore, operationTimeout: Duration, network: any NetworkPathStatusProviding) {
+    init(firestore: Firestore, operationTimeout: Duration, network: any NetworkPathStatusProviding, metrics: FirestoreOperationMetrics = .shared) {
         self.db = firestore
         self.operationTimeout = operationTimeout
         self.network = network
+        self.metrics = metrics
     }
 
     /// Reintentos de la transacción ante contención (§15 P2).
@@ -71,6 +74,8 @@ public final class FirestoreConversationRepository: ConversationRepository, @unc
         let meValue = me.rawValue
         let membersValue = [low.rawValue, high.rawValue]
         let runs = TransactionRunCounter()
+        let created = TransactionRunCounter()
+        let metrics = self.metrics
 
         do throws(MessagingError) {
             try await withTimeout {
@@ -81,11 +86,14 @@ public final class FirestoreConversationRepository: ConversationRepository, @unc
                 database.runTransaction(with: options, block: { transaction, errorPointer -> Any? in
                     runs.increment()
                     do {
+                        metrics.record("apertura · lecturas en la transacción", requests: 1, reads: 1)
                         if try transaction.getDocument(conversationRef).exists { return nil }
+                        metrics.record("apertura · lecturas en la transacción", requests: 1, reads: 1)
                         guard try transaction.getDocument(otherProfileRef).exists else {
                             errorPointer?.pointee = ConversationTransactionFailure.participantNotFound.nsError
                             return nil
                         }
+                        created.increment()
                         transaction.setData(
                             ["members": membersValue, "createdBy": meValue, "createdAt": FieldValue.serverTimestamp()],
                             forDocument: conversationRef
@@ -97,6 +105,7 @@ public final class FirestoreConversationRepository: ConversationRepository, @unc
                     }
                 }, completion: { _, error in
                     FirestoreTransactionMetrics.shared.record("openConversation", runs: runs.value)
+                    if error == nil, created.value > 0 { metrics.record("apertura · creación", requests: 1, writes: 1) }
                     if let error { continuation.resume(throwing: error) } else { continuation.resume() }
                 })
                 }
@@ -115,7 +124,9 @@ public final class FirestoreConversationRepository: ConversationRepository, @unc
     }
 
     private func readFromServer(_ ref: DocumentReference) async throws(MessagingError) -> DirectConversation? {
+        let metrics = self.metrics
         let box: SnapshotBox = try await withTimeout { SnapshotBox(try await ref.getDocument(source: .server)) }
+        metrics.record("apertura · relectura del servidor", requests: 1, reads: 1)
         guard box.snapshot.exists else { return nil }
         return try FirestoreConversationSchema.conversation(id: ref.documentID, data: box.snapshot.data(with: .estimate))
     }

@@ -1,0 +1,202 @@
+import FirebaseFirestore
+import Foundation
+import Testing
+import QSymCore
+@testable import QSymIdentity
+@testable import QSymInfrastructure
+@testable import QSymMessaging
+
+/// C4 · Aislamiento del almacenamiento local y de la caché del SDK, también con listeners
+/// concurrentes, y revisión del consumo de operaciones de Firestore (SPEC-001-C §8, §9 y §15 P5).
+/// Emulador con las reglas candidatas 001-C; solo identidades y mensajes ficticios.
+@Suite("C4 · Seguridad, aislamiento y consumo (integración con emulador)", .serialized, .enabled(if: Integration.isEnabled))
+struct SecurityIsolationIntegrationTests {
+    typealias Peer = PersistenceIntegrationTests.Peer
+
+    static func send(_ text: String, from peer: Peer, in cid: ConversationID) async throws -> MessageID {
+        let message = OutgoingMessage(id: ULIDGenerator.shared.next(), conversationID: cid, senderID: peer.id, body: try MessageBody(text))
+        _ = try await peer.repository.store(message)
+        return message.id
+    }
+
+    static func eventually(_ timeout: Duration = .seconds(30), _ condition: () async -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            if await condition() { return true }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return await condition()
+    }
+
+    // MARK: Listeners concurrentes de la misma identidad
+
+    @Test("Listeners concurrentes sin red: solo datos confirmados por el servidor; una escritura local pendiente (y suplantada) nunca llega a la interfaz ni a la caché propia, y el servidor la rechaza")
+    func concurrentListenersOffline() async throws {
+        let a = try await PersistenceIntegrationTests.peer("cla", proxied: false)
+        let b = try await PersistenceIntegrationTests.peer("clb", proxied: true)
+        let cid = try await PersistenceIntegrationTests.conversation(a, b)
+        let cache = FileMessageCache(identityDirectory: b.directory)
+
+        // Pantalla 1 (sincronizador) y un listener directo, los dos activos todo el tiempo.
+        let first = ConversationSynchronizer(conversation: cid, repository: b.repository, cache: cache)
+        let screenOne = Task { await first.run() }
+        let raw = Inbox()
+        await raw.start(b.repository, cid)
+        var confirmed: [MessageID] = []
+        for i in 0..<3 { confirmed.append(try await Self.send("confirmado \(i)", from: a, in: cid)) }
+        let synced = await Self.eventually { await cache.all(cid).map(\.id) == confirmed }
+        #expect(synced)
+
+        // Sin red: se abre una segunda pantalla (sincronizador concurrente sobre la misma caché).
+        b.set(.refuse)
+        try await Task.sleep(for: .seconds(1))
+        let second = ConversationSynchronizer(conversation: cid, repository: b.repository, cache: cache)
+        let screenTwo = Task { await second.run() }
+
+        // Escritura local directa en el SDK de B (la app nunca lo hace): suplanta a A y queda pendiente.
+        let pendingID = ULIDGenerator.shared.next()
+        let pendingRef = b.services.firestore.collection("conversations").document(cid.rawValue).collection("messages").document(pendingID.rawValue)
+        let impersonated = a.id.rawValue
+        let pendingWrite = Task { () -> Bool in
+            do {
+                try await pendingRef.setData(["senderId": impersonated, "body": "pendiente local suplantado",
+                                              "clientCreatedAt": Timestamp(date: Date()), "createdAt": FieldValue.serverTimestamp()])
+                return true
+            } catch {
+                return false
+            }
+        }
+        // Mientras tanto, A envía dos más (B no puede recibirlos).
+        for i in 3..<5 { confirmed.append(try await Self.send("mientras B no tiene red \(i)", from: a, in: cid)) }
+        try await Task.sleep(for: .seconds(3))
+
+        let offlineCache = await cache.all(cid).map(\.id)
+        #expect(offlineCache == Array(confirmed.prefix(3)), "Sin red, la caché propia solo tiene lo confirmado antes del corte")
+        #expect(!offlineCache.contains(pendingID), "La escritura pendiente del SDK nunca entra en la caché propia")
+        let rawSawPending = await raw.message(pendingID) != nil
+        #expect(!rawSawPending, "Ningún listener emite la escritura pendiente")
+        let secondCached = await second.cached().map(\.id)
+        #expect(Set(secondCached).isSubset(of: Set(confirmed)))
+
+        // Vuelve la red: el servidor rechaza la escritura suplantada y los dos sincronizadores se ponen al día.
+        b.set(.forward)
+        let accepted = await pendingWrite.value
+        #expect(!accepted, "El servidor rechaza la escritura suplantada al reconectar")
+        let caughtUp = await Self.eventually { await cache.all(cid).map(\.id) == confirmed }
+        #expect(caughtUp, "Tras reconectar, caché propia = servidor (5), sin huecos ni la escritura rechazada")
+        let rawPendingAfter = await raw.message(pendingID) != nil
+        #expect(!rawPendingAfter)
+        #expect(try await PersistenceIntegrationTests.storedCount(cid) == 5, "La escritura suplantada no existe en el servidor")
+        screenOne.cancel(); screenTwo.cancel()
+        await raw.stop()
+        print("EVIDENCIA C4 listeners concurrentes: 2 sincronizadores + 1 listener directo · sin red: caché propia 3 (solo confirmados), escritura local pendiente suplantada 0 emisiones · al reconectar: rechazada por el servidor, caché = servidor (5)")
+    }
+
+    // MARK: Cambio de identidad en la misma instancia del SDK
+
+    @Test("Otra identidad en la misma instancia del SDK: la caché del SDK de la anterior no se emite, el servidor deniega y su caché propia queda vacía")
+    func identitySwitchInSameInstance() async throws {
+        let a = try await PersistenceIntegrationTests.peer("swa", proxied: false)
+        let b = try await PersistenceIntegrationTests.peer("swb", proxied: false)
+        let cid = try await PersistenceIntegrationTests.conversation(a, b)
+        var ids: [MessageID] = []
+        for i in 0..<3 { ids.append(try await Self.send("de A para B \(i)", from: a, in: cid)) }
+
+        // B recibe con un listener: la caché del SDK de esta instancia tiene A–B.
+        let bCache = FileMessageCache(identityDirectory: b.directory)
+        let bSync = ConversationSynchronizer(conversation: cid, repository: b.repository, cache: bCache)
+        let bRun = Task { await bSync.run() }
+        let received = await Self.eventually { await bCache.all(cid).map(\.id) == ids }
+        #expect(received)
+        bRun.cancel()
+        try await Task.sleep(for: .milliseconds(500))
+
+        // Misma instancia de Firebase: cierre de sesión y nueva identidad C (otro usuario anónimo).
+        try b.services.auth.signOut()
+        let identities = FirebaseIdentityRepository(services: b.services)
+        let c = try await identities.createIdentity(username: try Clients.username("c4swc"), displayName: DisplayName("C4 C"))
+        #expect(c.qsymID != b.id)
+        let cDirectory = try LocalMessagingStorage.directory(for: c.qsymID, root: b.directory.deletingLastPathComponent())
+        let cCache = FileMessageCache(identityDirectory: cDirectory)
+        let cSync = ConversationSynchronizer(conversation: cid, repository: b.repository, cache: cCache)
+        let cRun = Task { await cSync.run() }
+        let raw = Inbox()
+        await raw.start(b.repository, cid)
+        try await Task.sleep(for: .seconds(3))
+
+        #expect(await cCache.all(cid).isEmpty, "La caché propia de C no recibe nada de A–B")
+        #expect(await raw.isEmpty, "La caché del SDK (que sí tiene A–B) nunca se emite a C")
+        let status = await cSync.status
+        #expect(status == .offline(.notAllowed), "El servidor deniega a C: \(status)")
+        do throws(MessagingError) {
+            _ = try await b.repository.page(in: cid, after: nil, limit: 10)
+            Issue.record("C no debía leer A–B")
+        } catch {
+            #expect(error == .notAllowed)
+        }
+        // La caché propia de B sigue intacta y separada.
+        #expect(await bCache.all(cid).map(\.id) == ids)
+        let cFiles = (try? FileManager.default.subpathsOfDirectory(atPath: cDirectory.path)) ?? []
+        let leaked = cFiles.filter { $0.contains(cid.rawValue) }
+        #expect(leaked.isEmpty, "Ningún archivo de A–B en la carpeta de C")
+        cRun.cancel()
+        await raw.stop()
+        print("EVIDENCIA C4 cambio de identidad en la misma instancia: caché del SDK con 3 mensajes de A–B → 0 emisiones para C · servidor: notAllowed · caché propia de C vacía · caché propia de B intacta (3)")
+    }
+
+    // MARK: Consumo de operaciones (§8)
+
+    @Test("Consumo de operaciones: lecturas y escrituras por mensaje dentro de lo estimado en §8 y proyección a la cuota de Spark")
+    func operationConsumption() async throws {
+        let a = try await PersistenceIntegrationTests.peer("opa", proxied: false)
+        let b = try await PersistenceIntegrationTests.peer("opb", proxied: false)
+        // Contadores propios de esta prueba (las demás suites se ejecutan en paralelo).
+        let metrics = FirestoreOperationMetrics()
+        let aMessages = FirestoreMessageRepository(services: a.services, storeTimeout: .seconds(8), metrics: metrics)
+        let bMessages = FirestoreMessageRepository(services: b.services, storeTimeout: .seconds(8), metrics: metrics)
+        let cid = try await FirestoreConversationRepository(services: a.services, metrics: metrics).openDirectConversation(me: a.id, with: b.id).id
+
+        // B: pantalla abierta (puesta al día + en vivo). A: 20 mensajes con el motor único.
+        let bCache = FileMessageCache(identityDirectory: b.directory)
+        let bSync = ConversationSynchronizer(conversation: cid, repository: bMessages, cache: bCache)
+        var bRun = Task { await bSync.run() }
+        let engine = MessageSyncEngine(me: a.id, outbox: InMemoryOutboxStore(), repository: aMessages, configuration: PersistenceIntegrationTests.engineConfiguration)
+        for i in 0..<20 {
+            _ = try await engine.send(OutgoingMessage(id: ULIDGenerator.shared.next(), conversationID: cid, senderID: a.id, body: try MessageBody("consumo \(i)")))
+        }
+        #expect(await engine.waitUntilIdle(timeout: .seconds(60)))
+        let live = await Self.eventually { await bCache.all(cid).count == 20 }
+        #expect(live)
+        // B cierra la pantalla, llegan 5 más y la vuelve a abrir (reconexión: página desde el cursor + en vivo).
+        bRun.cancel()
+        try await Task.sleep(for: .milliseconds(500))
+        for i in 20..<25 {
+            _ = try await engine.send(OutgoingMessage(id: ULIDGenerator.shared.next(), conversationID: cid, senderID: a.id, body: try MessageBody("consumo \(i)")))
+        }
+        #expect(await engine.waitUntilIdle(timeout: .seconds(60)))
+        bRun = Task { await bSync.run() }
+        let reconnected = await Self.eventually { await bCache.all(cid).count == 25 }
+        #expect(reconnected)
+        // Una página de historial (no queda nada más antiguo: 1 lectura mínima).
+        _ = try? await bSync.loadOlder()
+        bRun.cancel()
+
+        let counts = metrics.snapshot()
+        let reads = counts.values.reduce(0) { $0 + $1.documentReads }
+        let writes = counts.values.reduce(0) { $0 + $1.writes }
+        let requests = counts.values.reduce(0) { $0 + $1.requests }
+        // Lecturas de las reglas (`get`/`exists` de accounts y de la conversación): ≈ 2 por petición (§8).
+        let ruleReads = 2 * requests
+        let total = reads + ruleReads
+        let storeReads = ["store · lectura en la transacción", "store · relectura del servidor"].reduce(0) { $0 + (counts[$1]?.documentReads ?? 0) }
+        let deliveries = counts["en vivo · entregas"]?.documentReads ?? 0
+        #expect(writes == 26, "1 conversación + 25 mensajes, sin escrituras de más")
+        #expect(storeReads <= 25 * 2 + 10, "≈ 2 lecturas de documento por envío (transacción y relectura), con margen para reintentos del SDK")
+        let perMessage = Double(total) / 25
+        #expect(perMessage <= 14, "§8 estima ≈ 10 lecturas por mensaje; margen para reintentos del SDK; aquí \(perMessage)")
+        // Proyección diaria a Spark con la tasa medida (escenarios de §8).
+        let validation = Int((perMessage * 200).rounded()), intensive = Int((perMessage * 1_000).rounded())
+        let detail = counts.keys.sorted().map { "\($0): \(counts[$0]!)" }.joined(separator: " · ")
+        print("EVIDENCIA C4 consumo (25 mensajes, 1 apertura, 2 escuchas, 1 historial): \(requests) peticiones · \(reads) lecturas de documentos + ≈\(ruleReads) de reglas = ≈\(total) lecturas · \(writes) escrituras · ≈\(String(format: "%.1f", perMessage)) lecturas por mensaje (entregas en vivo \(deliveries)) · proyección: 200 mensajes ≈ \(validation) lecturas (\(String(format: "%.1f", Double(validation) / 500)) % de 50 000), 1 000 mensajes ≈ \(intensive) (\(String(format: "%.1f", Double(intensive) / 500)) %) · detalle: \(detail)")
+    }
+}

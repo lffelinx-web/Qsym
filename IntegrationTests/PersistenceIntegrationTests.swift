@@ -171,6 +171,68 @@ struct PersistenceIntegrationTests {
         watching.cancel()
     }
 
+    // MARK: Observación 2 de LF’AZ sobre C3 (transacción viva tras el margen)
+
+    @Test("Transacción viva más allá del margen y nuevo intento con el mismo MessageID: sin duplicados, sin pérdidas, sin regresiones")
+    func transactionAliveBeyondGrace() async throws {
+        let a = try await Self.peer("ovra", proxied: false), b = try await Self.peer("ovrb", proxied: false)
+        let cid = try await Self.conversation(a, b)
+        let scripted = FirestoreScripted(a.repository)
+        let firstOld = IntegrationGate(), secondOld = IntegrationGate(), secondNew = IntegrationGate()
+        // Caso 1: la vieja (retenida) llega al servidor después de que el nuevo intento confirmara.
+        // Caso 2: dos transacciones reales vivas del mismo mensaje; confirma la nueva y después la vieja.
+        scripted.then(.hold(firstOld), .pass, .pass, .hold(secondOld), .hold(secondNew))
+        let outbox = InMemoryOutboxStore(), recorder = StateRecorder()
+        let engine = MessageSyncEngine(me: a.id, outbox: outbox, repository: scripted, configuration: .init(
+            attemptTimeout: .seconds(1), overlapGrace: .seconds(2),
+            retry: RetryPolicy(maxAttempts: 1, baseDelay: .milliseconds(100), maxDelay: .milliseconds(500), jitter: 0), offlinePoll: .milliseconds(200)))
+        let watching = Task { for await entries in await engine.updates() { await recorder.record(entries) } }
+        func message(_ text: String) throws -> OutgoingMessage {
+            OutgoingMessage(id: ULIDGenerator.shared.next(), conversationID: cid, senderID: a.id, body: try MessageBody(text))
+        }
+        func isSent(_ id: MessageID) async -> Bool { await outbox.entries().first { $0.id == id }?.state.isSent == true }
+        func eventually(_ condition: () async -> Bool) async -> Bool {
+            for _ in 0..<600 { if await condition() { return true }; try? await Task.sleep(for: .milliseconds(50)) }
+            return false
+        }
+
+        let first = try await engine.send(try message("viva tras el margen"))
+        let following = try await engine.send(try message("posterior"))
+        let bothSent = await eventually { let x = await isSent(first.id); let y = await isSent(following.id); return x && y }
+        #expect(bothSent)
+        #expect(try await Self.storedCount(cid) == 2)
+        firstOld.open()
+        let lateApplied = await eventually { await engine.metrics.lateReceipts >= 1 }
+        #expect(lateApplied, "La transacción vieja confirma contra el servidor real: alreadyStored")
+
+        let second = try await engine.send(try message("dos transacciones vivas"))
+        let bothAlive = await eventually { scripted.calls.count == 5 }
+        #expect(bothAlive, "El nuevo intento empezó con la vieja aún viva")
+        secondNew.open()
+        let secondSent = await eventually { await isSent(second.id) }
+        #expect(secondSent)
+        secondOld.open()
+        let secondLate = await eventually { await engine.metrics.lateReceipts >= 2 }
+        #expect(secondLate)
+
+        let server = try await Self.serverTimeline(a.repository, cid).map(\.id)
+        #expect(server == [first.id, following.id, second.id], "Orden FIFO y un documento por mensaje")
+        #expect(try await Self.storedCount(cid) == 3)
+        let metrics = await engine.metrics
+        #expect(metrics.abandonedAttempts == 2)
+        #expect(metrics.maxAliveTransactions == 2)
+        #expect(metrics.definitiveFailures == 0)
+        let histories = await recorder.history
+        for id in [first.id, following.id, second.id] {
+            let states = histories[id] ?? []
+            let neverFailed = !states.contains { if case .failed = $0 { true } else { false } }
+            let sentIsFinal = states.last?.isSent == true && (states.firstIndex(where: \.isSent).map { states[$0...].allSatisfy(\.isSent) } ?? false)
+            #expect(neverFailed && sentIsFinal, "\(states)")
+        }
+        print("EVIDENCIA C3 obs. 2 (emulador): 2 transacciones abandonadas tras el margen, nuevo intento con el mismo ID · llamadas \(scripted.calls.count) · 3 documentos, orden FIFO · métricas \(metrics)")
+        watching.cancel()
+    }
+
     // MARK: Criterios 3 y 7
 
     @Test("300 mensajes acumulados durante la desconexión: puesta al día por páginas, sin huecos ni duplicados")
@@ -296,6 +358,10 @@ final class FirestoreScripted: MessageRepository {
             let receipt = try await base.store(message)
             try? await Task.sleep(for: delay)
             return receipt
+        case .hold(let gate):
+            // La transacción real empieza cuando la prueba abre la compuerta (sigue «viva» hasta entonces).
+            await gate.wait()
+            return try await base.store(message)
         }
     }
 
@@ -312,6 +378,16 @@ enum ScriptedMessageBehavior: Sendable {
     case pass
     case storeThenFail(MessagingError)
     case delayResult(Duration)
+    case hold(IntegrationGate)
+}
+
+/// Compuerta que la prueba abre para que una transacción retenida llegue al servidor.
+final class IntegrationGate: Sendable {
+    private let stream: AsyncStream<Void>
+    private let continuation: AsyncStream<Void>.Continuation
+    init() { (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1)) }
+    func open() { continuation.yield(); continuation.finish() }
+    func wait() async { for await _ in stream { return } }
 }
 
 /// Bandera de red para el motor.

@@ -58,7 +58,16 @@ final class FaultyFileIO: LocalFileIO {
     func move(_ source: URL, to destination: URL) throws { try base.move(source, to: destination) }
     func remove(_ url: URL) throws { try base.remove(url) }
     func fileExists(_ url: URL) -> Bool { base.fileExists(url) }
-    func ensureDirectory(_ url: URL) throws { try base.ensureDirectory(url) }
+    private let directoryFault = Mutex<Fault?>(nil)
+    /// Crear carpetas falla hasta `nil` (Application Support no disponible o sin espacio).
+    func failDirectories(_ fault: Fault?) { directoryFault.withLock { $0 = fault } }
+    func ensureDirectory(_ url: URL) throws {
+        switch directoryFault.withLock({ $0 }) {
+        case .diskFull?: throw NSError(domain: NSCocoaErrorDomain, code: NSFileWriteOutOfSpaceError)
+        case .interrupted?: throw NSError(domain: NSCocoaErrorDomain, code: NSFileWriteNoPermissionError)
+        case nil: try base.ensureDirectory(url)
+        }
+    }
 }
 
 @Suite("C3 · FileOutboxStore (persistencia atómica)")
@@ -218,5 +227,60 @@ struct FileMessageCacheTests {
         #expect(await relaunched.all(cidPersist).isEmpty)
         #expect(await relaunched.syncedThrough(cidPersist) == nil)
         #expect(await relaunched.issues().map(\.kind) == [.quarantined])
+    }
+}
+
+/// Red siempre disponible para las sesiones de prueba.
+private struct AlwaysOnline: NetworkPathStatusProviding {
+    var isSatisfied: Bool { true }
+}
+
+@Suite("C3 · Observación 1: sin carpeta de mensajes nunca se degrada a memoria")
+struct UnavailableStorageTests {
+    @Test("La carpeta no se puede crear → la sesión rechaza todo, no envía nada y al recuperarse persiste en disco")
+    func noSilentInMemoryFallback() async throws {
+        let io = FaultyFileIO(), root = temporaryRoot(), repo = ScriptedMessageRepository()
+        io.failDirectories(.interrupted)
+        let sessions = MessagingSessions.onDisk(repository: repo, network: AlwaysOnline(), root: root, io: io)
+
+        let broken = sessions.session(for: alicePersist)
+        #expect(broken.storageProblem == .storageUnavailable)
+        await #expect(throws: LocalStoreError.storageUnavailable) { try await broken.engine.send(outgoingPersist("no se puede guardar")) }
+        #expect(await broken.outbox.entries().isEmpty)
+        #expect(await broken.cache.knows(cidPersist) == false)
+        await #expect(throws: LocalStoreError.storageUnavailable) { try await broken.cache.merge([serverPersist("x", second: 1)], in: cidPersist) }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(repo.storeCalls.isEmpty, "Nada se envía sin estar guardado")
+
+        // Se recupera (por ejemplo, tras liberar espacio): la siguiente petición crea la carpeta y persiste.
+        io.failDirectories(nil)
+        let healthy = sessions.session(for: alicePersist)
+        #expect(healthy.storageProblem == nil)
+        let entry = try await healthy.engine.send(outgoingPersist("ya se guarda"))
+        let reopened = FileOutboxStore(me: alicePersist, identityDirectory: root.appendingPathComponent(alicePersist.rawValue, isDirectory: true))
+        #expect(await reopened.entries().map(\.id).contains(entry.id), "Está en disco, no en memoria")
+        #expect(sessions.session(for: alicePersist) === healthy, "Una sola sesión persistente por identidad")
+        await healthy.engine.stop()
+    }
+
+    @Test("Sin espacio al crear la carpeta → insufficientStorage, con el mismo bloqueo")
+    func diskFullOnDirectory() async {
+        let io = FaultyFileIO()
+        io.failDirectories(.diskFull)
+        let session = MessagingSessions.onDisk(repository: ScriptedMessageRepository(), network: AlwaysOnline(), root: temporaryRoot(), io: io)
+            .session(for: alicePersist)
+        #expect(session.storageProblem == .insufficientStorage)
+        await #expect(throws: LocalStoreError.insufficientStorage) { try await session.engine.send(outgoingPersist("sin espacio")) }
+    }
+
+    @Test("El sincronizador sin almacenamiento informa el problema y el cursor no avanza")
+    func synchronizerReportsUnavailable() async throws {
+        let repo = ScriptedMessageRepository()
+        _ = try await repo.base.store(outgoingPersist("del servidor", from: bobPersist))
+        let session = MessagingSession.unavailable(me: alicePersist, repository: repo, reason: .storageUnavailable)
+        let sync = session.synchronizer(for: cidPersist)
+        try? await sync.catchUp()
+        #expect(await sync.status == .storageProblem(.storageUnavailable))
+        #expect(await session.cache.syncedThrough(cidPersist) == nil)
     }
 }

@@ -18,10 +18,11 @@ public final class MessagingSessions: Sendable {
         let (session, created) = sessions.withLock { dict -> (MessagingSession, Bool) in
             if let existing = dict[me] { return (existing, false) }
             let session = make(me)
-            dict[me] = session
+            // Sin almacenamiento no se guarda: la próxima vez se vuelve a intentar crear la carpeta.
+            if session.storageProblem == nil { dict[me] = session }
             return (session, true)
         }
-        if created { session.resume() }
+        if created, session.storageProblem == nil { session.resume() }
         return session
     }
 
@@ -30,18 +31,28 @@ public final class MessagingSessions: Sendable {
         for session in sessions.withLock({ Array($0.values) }) { session.resume() }
     }
 
-    /// Archivos en `Application Support/QSym/<QSymID>/`; si la carpeta no se puede crear, en memoria
-    /// (y la interfaz lo indica por la falta de persistencia; nunca se envía sin outbox).
-    public static func onDisk(repository: any MessageRepository, network: any NetworkPathStatusProviding = NetworkPathStatus.shared) -> MessagingSessions {
+    /// Archivos en `Application Support/QSym/<QSymID>/`. Si la carpeta no se puede crear, **no se
+    /// degrada a memoria**: la sesión rechaza toda escritura (`storageUnavailable` o
+    /// `insufficientStorage`), no se envía nada y la interfaz lo muestra. `root` e `io` son para las pruebas.
+    public static func onDisk(
+        repository: any MessageRepository,
+        network: any NetworkPathStatusProviding = NetworkPathStatus.shared,
+        root: URL? = nil,
+        io: any LocalFileIO = SystemFileIO()
+    ) -> MessagingSessions {
         MessagingSessions { me in
             let isOnline: @Sendable () -> Bool = { network.isSatisfied }
-            guard let directory = try? LocalMessagingStorage.directory(for: me) else {
-                return MessagingSession(me: me, repository: repository, outbox: InMemoryOutboxStore(), cache: InMemoryMessageCache(), isOnline: isOnline)
+            let directory: URL
+            do {
+                directory = try LocalMessagingStorage.directory(for: me, root: root, io: io)
+            } catch {
+                let reason = LocalMessagingStorage.classify(error)
+                return .unavailable(me: me, repository: repository, reason: reason == .insufficientStorage ? .insufficientStorage : .storageUnavailable)
             }
             return MessagingSession(
                 me: me, repository: repository,
-                outbox: FileOutboxStore(me: me, identityDirectory: directory),
-                cache: FileMessageCache(identityDirectory: directory),
+                outbox: FileOutboxStore(me: me, identityDirectory: directory, io: io),
+                cache: FileMessageCache(identityDirectory: directory, io: io),
                 isOnline: isOnline
             )
         }
