@@ -177,7 +177,21 @@ final class QSymUITests: XCTestCase {
     @MainActor
     private func launchToProfile(_ identity: CreatedIdentity) -> XCUIApplication {
         let app = launch(online)
-        XCTAssertTrue(element(app, "profileQSymID").waitForExistence(timeout: 60))
+        // Incidencia de XCUITest bajo vigilancia (C3 · incidencia 8, C4): en runners lentos, la primera
+        // instantánea de accesibilidad tras relanzar puede agotar su tiempo («Failed to get matching
+        // snapshots»). SOLO ese error de la infraestructura se tolera aquí, y queda registrado; la
+        // comprobación posterior sigue exigiendo que el perfil aparezca.
+        let options = XCTExpectedFailure.Options()
+        options.isStrict = false
+        options.issueMatcher = { $0.compactDescription.contains("Failed to get matching snapshots") }
+        var snapshotTimedOut = false
+        XCTExpectFailure("Instantánea de accesibilidad agotada (XCUITest)", options: options) {
+            let start = ContinuousClock.now
+            if !element(app, "profileQSymID").waitForExistence(timeout: 60) { snapshotTimedOut = true }
+            if ContinuousClock.now - start > .seconds(25) { snapshotTimedOut = true }
+        }
+        if snapshotTimedOut { print("EVIDENCIA XCUITest: espera de accesibilidad larga o agotada al relanzar; se comprueba de nuevo") }
+        XCTAssertTrue(element(app, "profileQSymID").waitForExistence(timeout: 60), "El perfil aparece tras relanzar")
         XCTAssertEqual(text(app, "profileQSymID"), identity.qsymID)
         return app
     }
