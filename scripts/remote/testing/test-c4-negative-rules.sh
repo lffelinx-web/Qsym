@@ -70,7 +70,9 @@ fields() { # sender cuerpoJSON [extra]
   printf '{"senderId":{"stringValue":"%s"},"body":{"stringValue":%s},"clientCreatedAt":{"timestampValue":"2026-12-09T00:00:00Z"}%s}' "$1" "$2" "${3:-}"
 }
 mid() { local z=$((26 - ${#1} - ${#2})); printf '%s%s%s' "$1" "$(printf "%${z}s" '' | tr ' ' 0)" "$2"; }
-n=0; next() { n=$((n + 1)); mid 01JK "$n"; }
+# Contador en archivo: `$(next)` se ejecuta en una subshell y una variable no avanzaría.
+echo 0 >"$WORK/n"
+next() { local c; c=$(( $(cat "$WORK/n") + 1 )); echo "$c" >"$WORK/n"; mid 01JK "$c"; }
 
 check "Preparación: P crea P–Q" 200 "$(commit "$TP" "$(conv_write "$PQ" "{\"members\":{\"arrayValue\":{\"values\":[$(mj "$P" "$Q")]}},\"createdBy\":{\"stringValue\":\"$P\"}}")")"
 M0=$(next)

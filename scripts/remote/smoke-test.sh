@@ -49,7 +49,12 @@ check() { # descripción, códigos esperados (regex), código obtenido
     local code reason; { read -r code; read -r reason; } <"$WORK/stop"
     refuse "$reason Ejecución detenida; no se envía nada más." "$code"
   fi
-  if [[ "$3" =~ ^($2)$ ]]; then echo "✅ $1 → $3"; pass=$((pass+1)); else echo "❌ $1 → $3 (esperado $2)"; fail=$((fail+1)); fi
+  if [[ "$3" =~ ^($2)$ ]]; then echo "✅ $1 → $3"; pass=$((pass+1)); else
+    echo "❌ $1 → $3 (esperado $2)"; fail=$((fail+1))
+    # Motivo del servidor (las respuestas de error nunca contienen tokens).
+    local why; why=$(sed -nE 's/.*"message": *"([^"]{0,240}).*/\1/p' "$RESP" 2>/dev/null | head -1)
+    [[ -n "$why" ]] && echo "   ↳ servidor: $why"
+  fi
 }
 
 # --- Transporte y lista de destinos ------------------------------------------------------
@@ -282,8 +287,9 @@ else
       -d "$(registration "$UID2" "$IDB" "$NAMEB" precondition)" "$COMMIT")"
     CID=$(pair "$ID" "$IDB"); M0=$(first "$ID" "$IDB"); M1=$([[ "$M0" == "$ID" ]] && echo "$IDB" || echo "$ID")
     check "A lee su conversación con B antes de crearla → «no existe»" 404 "$(http -H @"$AUTH_H" "$BASE/conversations/$CID")"
-    check "A abre la conversación con B (orden canónico, hora del servidor)" 200 "$(http -H @"$AUTH_H" -X POST -H 'Content-Type: application/json' -d \
-      "{\"writes\":[{\"update\":{\"name\":\"$DB/documents/conversations/$CID\",\"fields\":{\"members\":{\"arrayValue\":{\"values\":[{\"stringValue\":\"$M0\"},{\"stringValue\":\"$M1\"}]}},\"createdBy\":{\"stringValue\":\"$ID\"}}},\"updateTransforms\":[{\"fieldPath\":\"createdAt\",\"setToServerValue\":\"REQUEST_TIME\"}],\"currentDocument\":{\"exists\":false}}]}" "$COMMIT")"
+    code=$(http -H @"$AUTH_H" -X POST -H 'Content-Type: application/json' -d \
+      "{\"writes\":[{\"update\":{\"name\":\"$DB/documents/conversations/$CID\",\"fields\":{\"members\":{\"arrayValue\":{\"values\":[{\"stringValue\":\"$M0\"},{\"stringValue\":\"$M1\"}]}},\"createdBy\":{\"stringValue\":\"$ID\"}}},\"updateTransforms\":[{\"fieldPath\":\"createdAt\",\"setToServerValue\":\"REQUEST_TIME\"}],\"currentDocument\":{\"exists\":false}}]}" "$COMMIT")
+    check "A abre la conversación con B (orden canónico, hora del servidor)" 200 "$code"
     check "B lee la conversación" 200 "$(http -H @"$AUTH2_H" "$BASE/conversations/$CID")"
     code=$(http -H @"$AUTH_H" -X POST -H 'Content-Type: application/json' -d \
       "{\"structuredQuery\":{\"from\":[{\"collectionId\":\"conversations\"}],\"where\":{\"fieldFilter\":{\"field\":{\"fieldPath\":\"members\"},\"op\":\"ARRAY_CONTAINS\",\"value\":{\"stringValue\":\"$ID\"}}},\"orderBy\":[{\"field\":{\"fieldPath\":\"createdAt\"},\"direction\":\"DESCENDING\"}]}}" "$BASE:runQuery")
