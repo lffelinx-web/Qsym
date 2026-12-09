@@ -30,7 +30,8 @@ deploy() { # archivo de reglas → código HTTP de la API del emulador
 }
 run_smoke() { # etiqueta, expect, [VAR=valor]
   local label=$1 expect=$2; shift 2
-  if env "$@" bash "$smoke" --emulator --expect "$expect" >"$WORK/$label.log" 2>&1; then rc=0; else rc=$?; fi
+  # ${@+"$@"}: con set -u, bash 3.2 (macOS) trata un "$@" vacío como variable sin definir.
+  if env ${@+"$@"} bash "$smoke" --emulator --expect "$expect" >"$WORK/$label.log" 2>&1; then rc=0; else rc=$?; fi
   sed 's/^/   /' "$WORK/$label.log"
   check "Humo «$expect» ($label)" "0 0" "$rc $(grep -c '❌' "$WORK/$label.log" || true)"
 }
