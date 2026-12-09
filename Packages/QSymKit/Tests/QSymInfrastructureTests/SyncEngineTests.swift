@@ -459,7 +459,7 @@ struct OverlapBeyondGraceTests {
         let entry = try await run.engine.send(outgoingPersist("dos vivas"))
         let reached452 = await eventually { run.repo.storeCalls.count == 2 }
         #expect(reached452, "El nuevo intento empezó con la vieja aún viva")
-        #expect(await run.state(entry.id)?.isPending == true)
+        #expect(await run.state(entry.id) == .pending)
         oldGate.open()
         let reached455 = await eventually { await run.state(entry.id)?.isSent == true }
         #expect(reached455, "El recibo de la vieja se aplica aunque haya otro intento")
@@ -487,7 +487,7 @@ struct OverlapBeyondGraceTests {
         oldGate.open()
         let reached475 = await eventually { await run.engine.metrics.discardedLateErrors == 1 }
         #expect(reached475)
-        #expect(await run.state(entry.id)?.isPending == true, "El error de un intento anterior no lo marca failed")
+        #expect(await run.state(entry.id) == .pending, "El error de un intento anterior no lo marca failed")
         newGate.open()
         let reached478 = await eventually { await run.state(entry.id)?.isSent == true }
         #expect(reached478)
