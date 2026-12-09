@@ -71,3 +71,8 @@ GoogleService-Info.plist
 *.mobileprovision
 *.provisionprofile
 .env
+
+# Registros de Firebase Emulator Suite en local
+firestore-debug.log
+firebase-debug.log
+ui-debug.log
