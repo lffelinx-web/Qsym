@@ -1,0 +1,161 @@
+# Q2 · Resultados — C5 de 001-C (First Connection)
+
+> **Autorización:** solo Q2, «Publicación controlada de las reglas candidatas 001-C», tras aprobarse
+> formalmente Q1 ([resultados](Q1-RESULTS-001-C5.md)) con la CI 48372319812.
+> **Ejecución:** manual, por LF’AZ, en la consola de Firebase desde Safari en un iPhone, el 2026-12-09,
+> con el [procedimiento de Q2](Q2-PROCEDURE-001-C5.md) y su anexo para iPhone (§10).
+> **Supervisión y contraste:** Claude, a partir del registro y las capturas de LF’AZ. Las capturas no
+> se publican porque contienen datos de la cuenta; aquí solo constan los valores.
+> **Estado:** Q2 completado. Q3 y los pasos siguientes **no se han ejecutado** y esperan autorización
+> expresa ([procedimiento de Q3](Q3-PROCEDURE-001-C5.md)).
+
+## 0. Resumen
+
+| Comprobación | Resultado |
+| --- | --- |
+| Calibración: identidad desde GitHub y desde la consola (reglas desplegadas) | ✅ `700d4aa1…f20ffb5d` en ambos (identidad sin salto final) |
+| Candidata desde la fuente, antes de pegar | ✅ `9e6e4ac5…8284c6d2` (candidata sin salto final) |
+| Contenido pegado en el editor, antes de publicar | ✅ huella de la candidata; 194 líneas |
+| Contenido publicado, tras recargar | ✅ huella de la candidata aprobada |
+| Avisos o errores del editor | Ninguno en las capturas disponibles |
+| Archivos de reversión en el iPhone | ✅ identidad `e5bd7ff5…9df7c35d` y denegación total `61a677f4…e00dbff5` (huellas exactas) |
+| Reversión real | No fue necesaria |
+| Índice compuesto `CICAgOjXh4EK` | ✅ sigue **Habilitado**; exención de `messages.body` confirmada antes de publicar |
+| Consumo | Sin variación apreciable (§4) |
+| Plan de Firebase | Spark, sin facturación |
+
+**Reglas desplegadas desde Q2:** la candidata 001-C, `firebase/drafts/001-c/firestore.rules`
+(`8a4c51d99d6b88eff129d5619a2ea2a18d5b6b2d5caec7a56b72a4501bbbe31f`, 194 líneas), publicada a las
+**22:21 UTC** (16:21 en México). Sustituye a las de identidad publicadas el 2026-12-07 a las 23:08 UTC.
+
+## 1. Integridad: método en el iPhone
+
+LF’AZ construyó dos atajos nativos en la app Atajos:
+
+- **QSym SHA-256:** huella SHA-256 del texto del portapapeles (§10.2 del procedimiento).
+- **QSym Recovery:** recupera un archivo de reversión guardado en el iPhone, lo pasa al portapapeles
+  y calcula su huella, para tener Q-R listo sin depender de la red.
+
+### 1.1 Huellas obtenidas y contraste
+
+| Contenido | Huella obtenida | Variante aceptada (§10.3) | Contraste |
+| --- | --- | --- | --- |
+| Identidad, desde GitHub y desde la consola | `700d4aa11ffc4d010bfd270c65b2ef25721bfd698a29d0bca9084091f20ffb5d` | identidad sin salto final | ✅ |
+| Candidata 001-C | `9e6e4ac5faab5bec64d7d408e26a561d2527b79bfec969e8dedaea438284c6d2` | candidata sin salto final | ✅ |
+| Denegación total | `8e61ea81b0622ae8e8c9088c7c94de76cc8df568fe530d303e2d3c2719c32e3a` | denegación total sin salto final | ✅ |
+| `QSym-identity.txt` (QSym Recovery y portapapeles) | `e5bd7ff55c3d2a28bc0873118b16a32ac5bdd433bda44dc5f4a1e6d79df7c35d` | identidad exacta | ✅ |
+| `QSym-deny-all.txt` (QSym Recovery y portapapeles) | `61a677f499ec834831baa83231084490b63a58b64608ed103e24d711e00dbff5` | denegación total exacta | ✅ |
+
+Las cinco coinciden con las huellas calculadas por Claude en el PC a partir del commit `971e7e7`.
+
+### 1.2 Lectura
+
+- **La calibración demuestra la cadena de lectura del iPhone.** La consola devolvió el texto completo
+  de las reglas desplegadas con la huella de identidad. Por eso la misma lectura, después de
+  publicar, prueba que el servidor tiene exactamente la candidata, y no solo una parte visible.
+- **El salto de línea final se pierde al copiar.** Ocurrió igual con los tres archivos, en GitHub y en
+  la consola. Es la única diferencia admitida (§10.3) y no tiene efecto en la evaluación de las reglas.
+  Cualquier otro cambio de un carácter daría otra huella.
+- **Las letras acentuadas de los comentarios** pasaron intactas por las dos cadenas: si no, ninguna
+  huella habría coincidido.
+
+### 1.3 Incidencia resuelta: los archivos `.rules` en Atajos
+
+Atajos trataba los archivos con extensión `.rules` como un tipo desconocido y la huella resultante no
+era la del contenido (aparentemente, la del nombre). Se resolvió con copias `.txt` de contenido
+idéntico, guardadas en *En mi iPhone/QSym-Q2*. Sus huellas exactas (§1.1) prueban que el contenido es
+el de los archivos originales. **Para futuras operaciones desde el iPhone se usan siempre las copias
+`.txt`.**
+
+## 2. Cronología
+
+Hora de México (UTC−6) y UTC, 2026-12-09.
+
+| México | UTC | Hecho |
+| --- | --- | --- |
+| 16:14 | 22:14 | Verificación de la fuente candidata (huella) |
+| 16:18 | 22:18 | Candidata pegada en el editor; la numeración llega a 194 |
+| 16:19 | 22:19 | Huella del contenido pegado verificada, antes de publicar |
+| **16:21** | **22:21** | **Publicación registrada en Firebase** |
+| 16:23 | 22:23 | Evidencia de la entrada nueva del historial |
+| 16:24 | 22:24 | Huella posterior, tras recargar: coincide con la candidata aprobada |
+| 16:25–16:26 | 22:25–22:26 | Registro posterior de consumo |
+
+La calibración (identidad desde GitHub y desde la consola) y la preparación de los archivos de
+reversión se hicieron antes de las 16:14.
+
+## 3. Reversión preparada
+
+- Archivos en el iPhone (*En mi iPhone/QSym-Q2*), originales y copias `.txt`, verificados con
+  **QSym Recovery** (huellas exactas en §1.1).
+- Enlaces fijados al commit `971e7e7` como respaldo (§10.4 del procedimiento).
+- No hizo falta usarlos. Siguen disponibles para Q3 y para cualquier Q-R posterior.
+
+## 4. Consumo
+
+Ventanas de las últimas 24 horas de *Firebase → Uso*. Un guion indica que no se ve ningún valor numérico.
+
+| Métrica | Antes | Después |
+| --- | --- | --- |
+| Lecturas | 70 | 70 |
+| Escrituras | — | — |
+| Eliminaciones | — | — |
+| Listeners máximos | 2 | 2 |
+| Conexiones máximas | 1 | 1 |
+| Autorizaciones | — | — |
+| Rechazos | — | — |
+| Errores | — | — |
+
+Publicar reglas no consume operaciones de Firestore, y así se observa. Las 70 lecturas no se comparan
+con las 52 de Q1, porque la ventana de 24 horas es móvil.
+
+## 5. Estado tras Q2 y exposición hasta Q3
+
+- **Reglas activas:** candidata 001-C. Las identidades y la app 0.1.0 (4) de los iPhone siguen igual,
+  porque fuera del bloque 001-C la candidata es idéntica a las reglas de identidad.
+- **Nuevo permiso:** una identidad con sesión puede abrir una conversación canónica con otra identidad
+  existente y enviarle mensajes. Todo lo demás sigue denegado (ensayado en C4).
+- **Exposición baja:** ninguna app instalada usa la mensajería. Recomendación del procedimiento §6:
+  ejecutar Q3 pronto, o volver a las reglas de identidad si Q3 se va a retrasar varios días.
+- **Sin verificación funcional todavía:** que la mensajería funciona contra el servidor real y que el
+  índice compuesto responde sin `FAILED_PRECONDITION` es lo que comprueba **Q3**.
+
+## 6. Incidencias intermitentes: requisito obligatorio antes de Q4
+
+LF’AZ estableció, al aprobar Q1, que antes de Q4 deben investigarse los dos fallos intermitentes de la
+CI. Quedan registrados así:
+
+| # | CI · intento | Prueba | Síntoma | Resultado al relanzar |
+| --- | --- | --- | --- | --- |
+| I-1 | 48340860970 · 1 (Q0) | `SecurityIsolationIntegrationTests.identitySwitchInSameInstance` | El envío acabó en `outcomeUnknown` (límite de 20 s) en lugar de confirmarse | Verde en el intento 2 |
+| I-2 | 48372319812 · 2 (Q1) | `PersistenceIntegrationTests.transactionAliveBeyondGrace` (C3) | Se esperaban 5 llamadas y 2 intentos abandonados; hubo 4 abandonados y un máximo de 4 transacciones vivas (esperado 2). Límite de 1 s por intento | Verde en el intento 4 (el 3 no tuvo equipo macOS) |
+
+Los dos ocurrieron con código idéntico al que pasó entero, en commits que solo cambiaban documentación,
+contra el emulador de Firestore en los equipos macOS de GitHub.
+
+**Hipótesis de trabajo, sin confirmar:** latencia del emulador por encima de los límites de la prueba
+(1 s y 20 s). No se descarta una condición de carrera hasta medirlo.
+
+**Criterios de la investigación, fijados por LF’AZ:**
+
+1. Investigar los dos fallos.
+2. Medir los tiempos de ejecución del emulador y de las transacciones.
+3. Distinguir entre latencia del entorno, condiciones de carrera y defectos del motor.
+4. No aumentar los tiempos de espera solo para conseguir resultados satisfactorios.
+5. Conservar los criterios funcionales de idempotencia, persistencia e integridad.
+
+La investigación no ha empezado. Necesita autorización y debe cerrarse antes de Q4.
+
+## 7. Restricciones respetadas
+
+- Sin CLI de Firebase ni credenciales administrativas; publicación manual en la consola.
+- Índices sin cambios desde Q1. Auth, App Check y el plan sin cambios: Spark, sin facturación.
+- Protecciones de GitHub sin cambios. Sin etiquetas, builds ni distribuciones.
+  `APPLE_UPLOAD_ENABLED=false`.
+- Sin borrar datos. Identidades conservadas. QSym no se reinstaló en ningún iPhone.
+- Sin capturas con datos de la cuenta en el repositorio.
+- Q3 no se ha ejecutado.
+
+## 8. Siguiente paso
+
+**Q3 · Humo remoto**, con su [procedimiento](Q3-PROCEDURE-001-C5.md). Requiere autorización expresa de LF’AZ.
