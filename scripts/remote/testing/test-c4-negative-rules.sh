@@ -24,8 +24,13 @@ pass=0; fail=0
 
 check() { # descripción, códigos esperados (regex), obtenido
   if [[ "$3" =~ ^($2)$ ]]; then echo "✅ $1 → $3"; pass=$((pass+1))
-  else echo "❌ $1 → $3 (esperado $2)"; fail=$((fail+1)); fi
+  else
+    echo "❌ $1 → $3 (esperado $2)"; fail=$((fail+1))
+    local why; why=$(jq -r '.error.message? // (.[0].error.message?) // empty' "$WORK/body" 2>/dev/null | head -1 | cut -c1-240)
+    [[ -n "$why" ]] && echo "   ↳ servidor: $why"
+  fi
 }
+echo "bash $BASH_VERSION"
 section() { echo; echo "── $1"; }
 req() { # token método url [datos] → código HTTP; cuerpo en $WORK/body
   local tok=$1 method=$2 url=$3 data=${4:-}
@@ -58,6 +63,8 @@ for t in "$TP" "$TQ" "$TR" "$TN"; do [[ "$t" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "
 
 PQ="dm1_${P}_${Q}"
 mj() { local out="" m; for m in "$@"; do out="$out${out:+,}{\"stringValue\":\"$m\"}"; done; echo "$out"; }
+# Campos de una conversación (sin \" en las llamadas: bash 3.2 de macOS no los desescapa dentro de "$( … )").
+conv_fields() { printf '{"members":{"arrayValue":{"values":[%s]}},"createdBy":{"stringValue":"%s"}}' "$(mj "$1" "$2")" "$3"; }
 conv_write() { # cid camposJSON [transform yes|no] [precondición]
   local trans=""; [[ "${3:-yes}" == yes ]] && trans=',"updateTransforms":[{"fieldPath":"createdAt","setToServerValue":"REQUEST_TIME"}]'
   printf '{"update":{"name":"%s/documents/conversations/%s","fields":%s}%s,"currentDocument":{"exists":%s}}' "$DB" "$1" "$2" "$trans" "${4:-false}"
@@ -74,7 +81,8 @@ mid() { local z=$((26 - ${#1} - ${#2})); printf '%s%s%s' "$1" "$(printf "%${z}s"
 echo 0 >"$WORK/n"
 next() { local c; c=$(( $(cat "$WORK/n") + 1 )); echo "$c" >"$WORK/n"; mid 01JK "$c"; }
 
-check "Preparación: P crea P–Q" 200 "$(commit "$TP" "$(conv_write "$PQ" "{\"members\":{\"arrayValue\":{\"values\":[$(mj "$P" "$Q")]}},\"createdBy\":{\"stringValue\":\"$P\"}}")")"
+code=$(commit "$TP" "$(conv_write "$PQ" "$(conv_fields "$P" "$Q" "$P")")")
+check "Preparación: P crea P–Q" 200 "$code"
 M0=$(next)
 check "Preparación: P envía un mensaje a P–Q" 200 "$(commit "$TP" "$(msg_write "$PQ" "$M0" "$(fields "$P" '"hola Q"')")")"
 echo "Preparadas 3 identidades ficticias (P, Q, R), 1 sesión sin identidad (N) y la conversación P–Q."
@@ -87,12 +95,15 @@ check "R lee P–S, ajena e inexistente (sin filtrar)" 403 "$(req "$TR" GET "$BA
 q_msgs() { req "$1" POST "$BASE/conversations/$2:runQuery" "{\"structuredQuery\":{\"from\":[{\"collectionId\":\"messages\"}]${3:-}}}"; }
 check "R consulta los mensajes de P–Q" 403 "$(q_msgs "$TR" "$PQ")"
 check "R consulta los mensajes de P–Q con límite 1" 403 "$(q_msgs "$TR" "$PQ" ',"limit":1')"
-check "R consulta los mensajes de P–Q filtrando por remitente" 403 "$(q_msgs "$TR" "$PQ" ",\"where\":{\"fieldFilter\":{\"field\":{\"fieldPath\":\"senderId\"},\"op\":\"EQUAL\",\"value\":{\"stringValue\":\"$P\"}}}")"
+code=$(q_msgs "$TR" "$PQ" ",\"where\":{\"fieldFilter\":{\"field\":{\"fieldPath\":\"senderId\"},\"op\":\"EQUAL\",\"value\":{\"stringValue\":\"$P\"}}}")
+check "R consulta los mensajes de P–Q filtrando por remitente" 403 "$code"
 group() { req "$1" POST "$BASE:runQuery" '{"structuredQuery":{"from":[{"collectionId":"messages","allDescendants":true}]}}'; }
 check "R: consulta de grupo de colecciones sobre messages" 403 "$(group "$TR")"
 check "P: consulta de grupo sobre messages (también la propia se deniega)" 403 "$(group "$TP")"
-check "R: lista de conversaciones de P (array-contains P)" 403 "$(req "$TR" POST "$BASE:runQuery" "{\"structuredQuery\":{\"from\":[{\"collectionId\":\"conversations\"}],\"where\":{\"fieldFilter\":{\"field\":{\"fieldPath\":\"members\"},\"op\":\"ARRAY_CONTAINS\",\"value\":{\"stringValue\":\"$P\"}}}}}")"
-check "R: lista de conversaciones con IN [P, R]" 403 "$(req "$TR" POST "$BASE:runQuery" "{\"structuredQuery\":{\"from\":[{\"collectionId\":\"conversations\"}],\"where\":{\"fieldFilter\":{\"field\":{\"fieldPath\":\"members\"},\"op\":\"ARRAY_CONTAINS_ANY\",\"value\":{\"arrayValue\":{\"values\":[$(mj "$P" "$R")]}}}}}}")"
+code=$(req "$TR" POST "$BASE:runQuery" "{\"structuredQuery\":{\"from\":[{\"collectionId\":\"conversations\"}],\"where\":{\"fieldFilter\":{\"field\":{\"fieldPath\":\"members\"},\"op\":\"ARRAY_CONTAINS\",\"value\":{\"stringValue\":\"$P\"}}}}}")
+check "R: lista de conversaciones de P (array-contains P)" 403 "$code"
+code=$(req "$TR" POST "$BASE:runQuery" "{\"structuredQuery\":{\"from\":[{\"collectionId\":\"conversations\"}],\"where\":{\"fieldFilter\":{\"field\":{\"fieldPath\":\"members\"},\"op\":\"ARRAY_CONTAINS_ANY\",\"value\":{\"arrayValue\":{\"values\":[$(mj "$P" "$R")]}}}}}}")
+check "R: lista de conversaciones con IN [P, R]" 403 "$code"
 code=$(req "$TR" POST "$BASE:batchGet" "{\"documents\":[\"$DB/documents/conversations/$PQ\"]}")
 [[ "$code" == 200 ]] && grep -q '"found"' "$WORK/body" && code="200-con-datos"
 check "R: batchGet de P–Q (nunca devuelve el documento)" "403|200" "$code"
@@ -108,8 +119,10 @@ check "N (sin identidad) escribe en P–Q como P" 403 "$(commit "$TN" "$(msg_wri
 check "Sin sesión escribe en P–Q como P" 403 "$(commit - "$(msg_write "$PQ" "$(next)" "$(fields "$P" '"x"')")")"
 check "P escribe con su UID de Firebase como remitente" 403 "$(commit "$TP" "$(msg_write "$PQ" "$(next)" "$(fields "$UP" '"x"')")")"
 check "P escribe con su QSym ID en minúsculas" 403 "$(commit "$TP" "$(msg_write "$PQ" "$(next)" "$(fields "$(tr 'A-Z' 'a-z' <<<"$P")" '"x"')")")"
-check "P crea P–R con createdBy R" 403 "$(commit "$TP" "$(conv_write "dm1_${P}_${R}" "{\"members\":{\"arrayValue\":{\"values\":[$(mj "$P" "$R")]}},\"createdBy\":{\"stringValue\":\"$R\"}}")")"
-check "R crea Q–S en nombre de otros (createdBy Q)" 403 "$(commit "$TR" "$(conv_write "dm1_${Q}_${S}" "{\"members\":{\"arrayValue\":{\"values\":[$(mj "$Q" "$S")]}},\"createdBy\":{\"stringValue\":\"$Q\"}}")")"
+code=$(commit "$TP" "$(conv_write "dm1_${P}_${R}" "$(conv_fields "$P" "$R" "$R")")")
+check "P crea P–R con createdBy R" 403 "$code"
+code=$(commit "$TR" "$(conv_write "dm1_${Q}_${S}" "$(conv_fields "$Q" "$S" "$Q")")")
+check "R crea Q–S en nombre de otros (createdBy Q)" 403 "$code"
 
 section "3. Identificadores y documentos malformados"
 for bad in "01jk000000000000000000000x" "01JK0000000000000000000I01" "01JK0000000000000000000L01" "01JK0000000000000000000O01" "01JK0000000000000000000U01" "01JK-00000000000000000000A" "01JK0000000000000000000É01"; do
@@ -117,13 +130,20 @@ for bad in "01jk000000000000000000000x" "01JK0000000000000000000I01" "01JK000000
   check "ID de mensaje no válido ($bad)" "400|403" "$(commit "$TP" "$(msg_write "$PQ" "$bad" "$(fields "$P" '"x"')")")"
 done
 mal() { commit "$TP" "$(msg_write "$PQ" "$(next)" "$1" "${2:-yes}")"; }
-check "body como lista" 403 "$(mal "{\"senderId\":{\"stringValue\":\"$P\"},\"body\":{\"arrayValue\":{\"values\":[{\"stringValue\":\"x\"}]}},\"clientCreatedAt\":{\"timestampValue\":\"2026-12-09T00:00:00Z\"}}")"
-check "body como mapa" 403 "$(mal "{\"senderId\":{\"stringValue\":\"$P\"},\"body\":{\"mapValue\":{\"fields\":{\"t\":{\"stringValue\":\"x\"}}}},\"clientCreatedAt\":{\"timestampValue\":\"2026-12-09T00:00:00Z\"}}")"
-check "body nulo" 403 "$(mal "{\"senderId\":{\"stringValue\":\"$P\"},\"body\":{\"nullValue\":null},\"clientCreatedAt\":{\"timestampValue\":\"2026-12-09T00:00:00Z\"}}")"
-check "Sin body" 403 "$(mal "{\"senderId\":{\"stringValue\":\"$P\"},\"clientCreatedAt\":{\"timestampValue\":\"2026-12-09T00:00:00Z\"}}")"
-check "Sin senderId" 403 "$(mal "{\"body\":{\"stringValue\":\"x\"},\"clientCreatedAt\":{\"timestampValue\":\"2026-12-09T00:00:00Z\"}}")"
-check "senderId numérico" 403 "$(mal "{\"senderId\":{\"integerValue\":\"1\"},\"body\":{\"stringValue\":\"x\"},\"clientCreatedAt\":{\"timestampValue\":\"2026-12-09T00:00:00Z\"}}")"
-check "clientCreatedAt nulo" 403 "$(mal "{\"senderId\":{\"stringValue\":\"$P\"},\"body\":{\"stringValue\":\"x\"},\"clientCreatedAt\":{\"nullValue\":null}}")"
+code=$(mal "{\"senderId\":{\"stringValue\":\"$P\"},\"body\":{\"arrayValue\":{\"values\":[{\"stringValue\":\"x\"}]}},\"clientCreatedAt\":{\"timestampValue\":\"2026-12-09T00:00:00Z\"}}")
+check "body como lista" 403 "$code"
+code=$(mal "{\"senderId\":{\"stringValue\":\"$P\"},\"body\":{\"mapValue\":{\"fields\":{\"t\":{\"stringValue\":\"x\"}}}},\"clientCreatedAt\":{\"timestampValue\":\"2026-12-09T00:00:00Z\"}}")
+check "body como mapa" 403 "$code"
+code=$(mal "{\"senderId\":{\"stringValue\":\"$P\"},\"body\":{\"nullValue\":null},\"clientCreatedAt\":{\"timestampValue\":\"2026-12-09T00:00:00Z\"}}")
+check "body nulo" 403 "$code"
+code=$(mal "{\"senderId\":{\"stringValue\":\"$P\"},\"clientCreatedAt\":{\"timestampValue\":\"2026-12-09T00:00:00Z\"}}")
+check "Sin body" 403 "$code"
+code=$(mal "{\"body\":{\"stringValue\":\"x\"},\"clientCreatedAt\":{\"timestampValue\":\"2026-12-09T00:00:00Z\"}}")
+check "Sin senderId" 403 "$code"
+code=$(mal "{\"senderId\":{\"integerValue\":\"1\"},\"body\":{\"stringValue\":\"x\"},\"clientCreatedAt\":{\"timestampValue\":\"2026-12-09T00:00:00Z\"}}")
+check "senderId numérico" 403 "$code"
+code=$(mal "{\"senderId\":{\"stringValue\":\"$P\"},\"body\":{\"stringValue\":\"x\"},\"clientCreatedAt\":{\"nullValue\":null}}")
+check "clientCreatedAt nulo" 403 "$code"
 check "Campo anidado de más (metadata)" 403 "$(mal "$(fields "$P" '"x"' ',"metadata":{"mapValue":{"fields":{"leido":{"booleanValue":true}}}}')")"
 check "createdAt del cliente como texto" 403 "$(mal "$(fields "$P" '"x"' ',"createdAt":{"stringValue":"ahora"}')" no)"
 check "Mensaje en un cid malformado (dm1_P)" 403 "$(commit "$TP" "$(msg_write "dm1_${P}" "$(next)" "$(fields "$P" '"x"')")")"
@@ -131,11 +151,16 @@ check "Mensaje en un cid con sufijo (dm1_P_Q_x)" 403 "$(commit "$TP" "$(msg_writ
 check "Mensaje en un cid en minúsculas" 403 "$(commit "$TP" "$(msg_write "$(tr 'A-Z' 'a-z' <<<"$PQ")" "$(next)" "$(fields "$P" '"x"')")")"
 cw() { commit "$TP" "$(conv_write "dm1_${P}_${R}" "$1")"; }
 check "Conversación con members numéricos" 403 "$(cw '{"members":{"arrayValue":{"values":[{"integerValue":"1"},{"integerValue":"2"}]}},"createdBy":{"stringValue":"'"$P"'"}}')"
-check "Conversación con members como mapa" 403 "$(cw "{\"members\":{\"mapValue\":{\"fields\":{\"a\":{\"stringValue\":\"$P\"},\"b\":{\"stringValue\":\"$R\"}}}},\"createdBy\":{\"stringValue\":\"$P\"}}")"
-check "Conversación sin createdBy" 403 "$(cw "{\"members\":{\"arrayValue\":{\"values\":[$(mj "$P" "$R")]}}}")"
-check "Conversación con createdBy numérico" 403 "$(cw "{\"members\":{\"arrayValue\":{\"values\":[$(mj "$P" "$R")]}},\"createdBy\":{\"integerValue\":\"1\"}}")"
-check "Conversación sin members" 403 "$(cw "{\"createdBy\":{\"stringValue\":\"$P\"}}")"
-check "Conversación con QSym ID de 15 caracteres" 403 "$(commit "$TP" "$(conv_write "dm1_${P:1}_${R}" "{\"members\":{\"arrayValue\":{\"values\":[$(mj "${P:1}" "$R")]}},\"createdBy\":{\"stringValue\":\"$P\"}}")")"
+code=$(cw "{\"members\":{\"mapValue\":{\"fields\":{\"a\":{\"stringValue\":\"$P\"},\"b\":{\"stringValue\":\"$R\"}}}},\"createdBy\":{\"stringValue\":\"$P\"}}")
+check "Conversación con members como mapa" 403 "$code"
+code=$(cw "{\"members\":{\"arrayValue\":{\"values\":[$(mj "$P" "$R")]}}}")
+check "Conversación sin createdBy" 403 "$code"
+code=$(cw "{\"members\":{\"arrayValue\":{\"values\":[$(mj "$P" "$R")]}},\"createdBy\":{\"integerValue\":\"1\"}}")
+check "Conversación con createdBy numérico" 403 "$code"
+code=$(cw "{\"createdBy\":{\"stringValue\":\"$P\"}}")
+check "Conversación sin members" 403 "$code"
+code=$(commit "$TP" "$(conv_write "dm1_${P:1}_${R}" "$(conv_fields "${P:1}" "$R" "$P")")")
+check "Conversación con QSym ID de 15 caracteres" 403 "$code"
 
 section "4. Modificaciones y eliminaciones no autorizadas"
 mask() { # token ruta camposJSON campo… → PATCH con updateMask
@@ -144,30 +169,40 @@ mask() { # token ruta camposJSON campo… → PATCH con updateMask
   req "$tok" PATCH "$BASE/$path?$q" "{\"fields\":$data}"
 }
 check "P edita el texto de su mensaje (updateMask body)" 403 "$(mask "$TP" "conversations/$PQ/messages/$M0" '{"body":{"stringValue":"editado"}}' body)"
-check "Q cambia el remitente de un mensaje de P" 403 "$(mask "$TQ" "conversations/$PQ/messages/$M0" "{\"senderId\":{\"stringValue\":\"$Q\"}}" senderId)"
+code=$(mask "$TQ" "conversations/$PQ/messages/$M0" "{\"senderId\":{\"stringValue\":\"$Q\"}}" senderId)
+check "Q cambia el remitente de un mensaje de P" 403 "$code"
 check "P añade un campo a su mensaje" 403 "$(mask "$TP" "conversations/$PQ/messages/$M0" '{"leido":{"booleanValue":true}}' leido)"
-check "P reescribe createdAt con una transformación" 403 "$(commit "$TP" "{\"transform\":{\"document\":\"$DB/documents/conversations/$PQ/messages/$M0\",\"fieldTransforms\":[{\"fieldPath\":\"createdAt\",\"setToServerValue\":\"REQUEST_TIME\"}]}}")"
+code=$(commit "$TP" "{\"transform\":{\"document\":\"$DB/documents/conversations/$PQ/messages/$M0\",\"fieldTransforms\":[{\"fieldPath\":\"createdAt\",\"setToServerValue\":\"REQUEST_TIME\"}]}}")
+check "P reescribe createdAt con una transformación" 403 "$code"
 check "P sobrescribe su mensaje (precondición exists:true)" 403 "$(commit "$TP" "$(msg_write "$PQ" "$M0" "$(fields "$P" '"otro"')" yes true)")"
 check "P borra su mensaje" 403 "$(req "$TP" DELETE "$BASE/conversations/$PQ/messages/$M0")"
 check "Q borra un mensaje de P" 403 "$(req "$TQ" DELETE "$BASE/conversations/$PQ/messages/$M0")"
 check "R borra un mensaje de P–Q" 403 "$(req "$TR" DELETE "$BASE/conversations/$PQ/messages/$M0")"
-check "Borrado de mensaje dentro de un commit" 403 "$(commit "$TP" "{\"delete\":\"$DB/documents/conversations/$PQ/messages/$M0\"}")"
-check "P añade a R a P–Q (updateMask members)" 403 "$(mask "$TP" "conversations/$PQ" "{\"members\":{\"arrayValue\":{\"values\":[$(mj "$P" "$Q" "$R")]}}}" members)"
-check "Q cambia createdBy de P–Q" 403 "$(mask "$TQ" "conversations/$PQ" "{\"createdBy\":{\"stringValue\":\"$Q\"}}" createdBy)"
-check "R se añade a P–Q con arrayUnion" 403 "$(commit "$TR" "{\"transform\":{\"document\":\"$DB/documents/conversations/$PQ\",\"fieldTransforms\":[{\"fieldPath\":\"members\",\"appendMissingElements\":{\"values\":[$(mj "$R")]}}]}}")"
+code=$(commit "$TP" "{\"delete\":\"$DB/documents/conversations/$PQ/messages/$M0\"}")
+check "Borrado de mensaje dentro de un commit" 403 "$code"
+code=$(mask "$TP" "conversations/$PQ" "{\"members\":{\"arrayValue\":{\"values\":[$(mj "$P" "$Q" "$R")]}}}" members)
+check "P añade a R a P–Q (updateMask members)" 403 "$code"
+code=$(mask "$TQ" "conversations/$PQ" "{\"createdBy\":{\"stringValue\":\"$Q\"}}" createdBy)
+check "Q cambia createdBy de P–Q" 403 "$code"
+code=$(commit "$TR" "{\"transform\":{\"document\":\"$DB/documents/conversations/$PQ\",\"fieldTransforms\":[{\"fieldPath\":\"members\",\"appendMissingElements\":{\"values\":[$(mj "$R")]}}]}}")
+check "R se añade a P–Q con arrayUnion" 403 "$code"
 check "Q borra P–Q" 403 "$(req "$TQ" DELETE "$BASE/conversations/$PQ")"
-check "Borrado de P–Q dentro de un commit" 403 "$(commit "$TP" "{\"delete\":\"$DB/documents/conversations/$PQ\"}")"
+code=$(commit "$TP" "{\"delete\":\"$DB/documents/conversations/$PQ\"}")
+check "Borrado de P–Q dentro de un commit" 403 "$code"
 check "P–Q sigue intacta (miembros y creador)" "200 $P $Q $P" "$(req "$TP" GET "$BASE/conversations/$PQ") $(jq -r '[.fields.members.arrayValue.values[].stringValue, .fields.createdBy.stringValue] | join(" ")' "$WORK/body")"
 check "El mensaje sigue intacto (texto y remitente)" "200 hola Q $P" "$(req "$TQ" GET "$BASE/conversations/$PQ/messages/$M0") $(jq -r '[.fields.body.stringValue, .fields.senderId.stringValue] | join(" ")' "$WORK/body")"
 
 section "5. Lotes atómicos: nada parcial queda escrito"
 PR="dm1_${P}_${R}"; MB=$(next)
-check "Crear P–R y su primer mensaje en el mismo commit" 403 "$(commit "$TP" "$(conv_write "$PR" "{\"members\":{\"arrayValue\":{\"values\":[$(mj "$P" "$R")]}},\"createdBy\":{\"stringValue\":\"$P\"}}"),$(msg_write "$PR" "$MB" "$(fields "$P" '"x"')")")"
+code=$(commit "$TP" "$(conv_write "$PR" "$(conv_fields "$P" "$R" "$P")"),$(msg_write "$PR" "$MB" "$(fields "$P" '"x"')")")
+check "Crear P–R y su primer mensaje en el mismo commit" 403 "$code"
 check "P–R no quedó creada" 404 "$(req "$TP" GET "$BASE/conversations/$PR")"
 MV=$(next); MX=$(next)
 check "Lote con un mensaje válido y otro suplantado" 403 "$(commit "$TP" "$(msg_write "$PQ" "$MV" "$(fields "$P" '"válido"')"),$(msg_write "$PQ" "$MX" "$(fields "$Q" '"suplantado"')")")"
 check "El mensaje válido del lote rechazado no existe" 404 "$(req "$TP" GET "$BASE/conversations/$PQ/messages/$MV")"
-check "Lote: mensaje válido + edición de otro" 403 "$(commit "$TP" "$(msg_write "$PQ" "$MV" "$(fields "$P" '"válido"')"),{\"update\":{\"name\":\"$DB/documents/conversations/$PQ/messages/$M0\",\"fields\":{\"body\":{\"stringValue\":\"editado\"}}},\"updateMask\":{\"fieldPaths\":[\"body\"]}}")"
+EDIT=$(printf '{"update":{"name":"%s/documents/conversations/%s/messages/%s","fields":{"body":{"stringValue":"editado"}}},"updateMask":{"fieldPaths":["body"]}}' "$DB" "$PQ" "$M0")
+code=$(commit "$TP" "$(msg_write "$PQ" "$MV" "$(fields "$P" '"válido"')"),$EDIT")
+check "Lote: mensaje válido + edición de otro" 403 "$code"
 check "Sigue sin existir" 404 "$(req "$TP" GET "$BASE/conversations/$PQ/messages/$MV")"
 
 section "6. Denegación por defecto fuera de las rutas previstas"
