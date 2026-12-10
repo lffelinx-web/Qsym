@@ -1,6 +1,6 @@
 # Q3 · Procedimiento — humo remoto de las reglas 001-C (C5 de 001-C)
 
-> **Estado:** preparado. **No ejecutado.** Requiere la autorización expresa de LF’AZ para Q3.
+> **Estado:** **ejecutado** una vez el 2026-12-10 (06:35–06:37 UTC): 36/36, sin reversión ([resultados](Q3-RESULTS-001-C5.md)). Se conserva como referencia.
 > **Ejecuta:** Claude, desde la estación Windows (Git Bash), con `scripts/remote/smoke-test.sh`.
 > LF’AZ ejecuta la reversión en la consola si hiciera falta.
 > **Destino único:** proyecto `lfaz-qsym-dev`, base de datos **(default)**. El script rechaza cualquier
