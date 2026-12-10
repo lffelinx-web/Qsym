@@ -78,7 +78,17 @@ final class TCPToggleProxy: @unchecked Sendable {
     deinit { shutdown() }
 
     func setMode(_ newMode: Mode) async throws {
-        lock.lock()
+        let (old, toCancel, failure) = swapMode(newMode)
+        old.forEach { $0.cancel() }
+        toCancel?.cancel()
+        guard newMode != .refuse else { return }
+        if let failure { throw Failure.listenerFailedAfterReady(failure) }
+        try await ensureListener()
+    }
+
+    /// Sección crítica síncrona (NSLock no se admite directamente en funciones asíncronas).
+    private func swapMode(_ newMode: Mode) -> ([NWConnection], NWListener?, String?) {
+        lock.lock(); defer { lock.unlock() }
         mode = newMode
         let old = Array(connections.values)
         connections.removeAll()
@@ -87,13 +97,12 @@ final class TCPToggleProxy: @unchecked Sendable {
             toCancel = listener
             listener = nil
         }
-        let failure = lateFailure
-        lock.unlock()
-        old.forEach { $0.cancel() }
-        toCancel?.cancel()
-        guard newMode != .refuse else { return }
-        if let failure { throw Failure.listenerFailedAfterReady(failure) }
-        try await ensureListener()
+        return (old, toCancel, lateFailure)
+    }
+
+    private func hasListener() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return listener != nil
     }
 
     private func shutdown() {
@@ -111,10 +120,7 @@ final class TCPToggleProxy: @unchecked Sendable {
     /// unos instantes en liberar el puerto, por eso se reintenta el enlace DENTRO de esos 5 s:
     /// cada intento se mide y, si se agota el límite, se lanza un error explícito.
     private func ensureListener() async throws {
-        lock.lock()
-        let needsListener = listener == nil
-        lock.unlock()
-        guard needsListener, let requested = NWEndpoint.Port(rawValue: port) else { return }
+        guard !hasListener(), let requested = NWEndpoint.Port(rawValue: port) else { return }
         let clock = ContinuousClock()
         let started = clock.now
         var attempts = 0
