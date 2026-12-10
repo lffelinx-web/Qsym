@@ -132,6 +132,8 @@ CI. Quedan registrados así:
 | I-1 (2.ª vez) | 48458496729 · 1 (corrección de detención inmediata) | `SecurityIsolationIntegrationTests.identitySwitchInSameInstance` | El mismo `outcomeUnknown` (fallo a los 12,7 s); commit sin cambios en la app | Verde en el intento 2 |
 | I-3 | 48466675076 · 1 (`3382c6e`, solo documentación) | 4 pruebas de integración de identidad y red (ver Q3-RESULTS §6) | `.timedOut` tras 63–67 s; sin conexión con el proxy TCP local de las pruebas (`127.0.0.1:<puerto efímero>`) | Verde en el intento 2 |
 | I-3 (2.ª vez) | 48489344284 · 1 (`9fa96e6`, solo documentación) | `NetworkInterruptionTests.swift:28` | El alta inicial a través de `TCPToggleProxy` en modo `forward` falla con `.temporarilyUnavailable` tras 27 s | Verde en el intento 2 |
+| I-3 (3.ª vez) | 48499985707 · 2 (`c1dfda2`, solo documentación) | `NetworkInterruptionTests.swift:28` | Igual que la 2.ª: puerto 0 en el proxy de pruebas, `.temporarilyUnavailable` a los 11 s. Causa raíz: [I3-INVESTIGATION](I3-INVESTIGATION-001-C5.md) | Sin relanzar: investigación autorizada |
+| I-4 | 48499985707 · 1 (`c1dfda2`, solo documentación) | `QSymUITests.test00_DiagnosticsScreen` (`QSymUITests.swift:39`) | «Failed to get background assertion for target app … Timed out» a los 261 s; las otras 7 pruebas de interfaz pasaron | 8/8 en el intento 2 |
 
 Los dos ocurrieron con código idéntico al que pasó entero, en commits que solo cambiaban documentación,
 contra el emulador de Firestore en los equipos macOS de GitHub.
