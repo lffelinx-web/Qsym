@@ -131,6 +131,7 @@ CI. Quedan registrados así:
 | I-2 | 48372319812 · 2 (Q1) | `PersistenceIntegrationTests.transactionAliveBeyondGrace` (C3) | Se esperaban 5 llamadas y 2 intentos abandonados; hubo 4 abandonados y un máximo de 4 transacciones vivas (esperado 2). Límite de 1 s por intento | Verde en el intento 4 (el 3 no tuvo equipo macOS) |
 | I-1 (2.ª vez) | 48458496729 · 1 (corrección de detención inmediata) | `SecurityIsolationIntegrationTests.identitySwitchInSameInstance` | El mismo `outcomeUnknown` (fallo a los 12,7 s); commit sin cambios en la app | Verde en el intento 2 |
 | I-3 | 48466675076 · 1 (`3382c6e`, solo documentación) | 4 pruebas de integración de identidad y red (ver Q3-RESULTS §6) | `.timedOut` tras 63–67 s; sin conexión con el proxy TCP local de las pruebas (`127.0.0.1:<puerto efímero>`) | Verde en el intento 2 |
+| I-3 (2.ª vez) | 48489344284 · 1 (`9fa96e6`, solo documentación) | `NetworkInterruptionTests.swift:28` | El alta inicial a través de `TCPToggleProxy` en modo `forward` falla con `.temporarilyUnavailable` tras 27 s | Verde en el intento 2 |
 
 Los dos ocurrieron con código idéntico al que pasó entero, en commits que solo cambiaban documentación,
 contra el emulador de Firestore en los equipos macOS de GitHub.

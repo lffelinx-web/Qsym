@@ -157,7 +157,21 @@ LF’AZ ordenó registrar la nueva incidencia como **I-3**. Las tres se investig
 
 ## 8. Evidencia de CI
 
-Se completa con la CI del commit que publica este informe.
+**CI 48489344284 · `9fa96e6`** (el commit que publicó este informe): **intento 2 en verde** en macOS y Windows.
+
+| Paso | Resultado |
+| --- | --- |
+| Integración | 58/58 |
+| C0 · C4 | 85/85 · 81/81 |
+| Detención inmediata | 160/160 sin red · 113 + 21 + 12 en el emulador |
+
+El intento 1 falló por la **segunda aparición de I-3** (`NetworkInterruptionTests.swift:28`,
+`.temporarilyUnavailable`). Está registrada en [Q2-RESULTS](Q2-RESULTS-001-C5.md) §6 y en la
+[propuesta de Q3b](Q3B-PROPOSAL-001-C5.md) §8.
+
+**Anotaciones posteriores, aprobadas por LF’AZ al cerrar Q3:**
+- **Consumo de Q3:** se registrará en **Q6**, con la captura de *Uso* de esa etapa.
+- **Q3:** cerrado formalmente.
 
 ## 9. Restricciones respetadas
 
