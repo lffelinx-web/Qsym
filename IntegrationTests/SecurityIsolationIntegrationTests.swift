@@ -48,7 +48,7 @@ struct SecurityIsolationIntegrationTests {
         #expect(synced)
 
         // Sin red: se abre una segunda pantalla (sincronizador concurrente sobre la misma caché).
-        b.set(.refuse)
+        try await b.set(.refuse)
         try await Task.sleep(for: .seconds(1))
         let second = ConversationSynchronizer(conversation: cid, repository: b.repository, cache: cache)
         let screenTwo = Task { await second.run() }
@@ -79,7 +79,7 @@ struct SecurityIsolationIntegrationTests {
         #expect(Set(secondCached).isSubset(of: Set(confirmed)))
 
         // Vuelve la red: el servidor rechaza la escritura suplantada y los dos sincronizadores se ponen al día.
-        b.set(.forward)
+        try await b.set(.forward)
         let accepted = await pendingWrite.value
         #expect(!accepted, "El servidor rechaza la escritura suplantada al reconectar")
         let caughtUp = await Self.eventually { await cache.all(cid).map(\.id) == confirmed }
