@@ -129,6 +129,7 @@ CI. Quedan registrados así:
 | --- | --- | --- | --- | --- |
 | I-1 | 48340860970 · 1 (Q0) | `SecurityIsolationIntegrationTests.identitySwitchInSameInstance` | El envío acabó en `outcomeUnknown` (límite de 20 s) en lugar de confirmarse | Verde en el intento 2 |
 | I-2 | 48372319812 · 2 (Q1) | `PersistenceIntegrationTests.transactionAliveBeyondGrace` (C3) | Se esperaban 5 llamadas y 2 intentos abandonados; hubo 4 abandonados y un máximo de 4 transacciones vivas (esperado 2). Límite de 1 s por intento | Verde en el intento 4 (el 3 no tuvo equipo macOS) |
+| I-1 (2.ª vez) | 48458496729 · 1 (corrección de detención inmediata) | `SecurityIsolationIntegrationTests.identitySwitchInSameInstance` | El mismo `outcomeUnknown` (fallo a los 12,7 s); commit sin cambios en la app | Verde en el intento 2 |
 
 Los dos ocurrieron con código idéntico al que pasó entero, en commits que solo cambiaban documentación,
 contra el emulador de Firestore en los equipos macOS de GitHub.
