@@ -102,11 +102,15 @@ load_rows() { # modo → ROW_KIND, ROW_RX, ROW_DESC (1…NROWS) y REQ_ROW (posic
   while IFS=';' read -r k rx d; do
     NROWS=$((NROWS+1)); ROW_KIND[NROWS]="$k"; ROW_RX[NROWS]="$rx"; ROW_DESC[NROWS]="$d"
     if [[ "$k" == R ]]; then NREQ=$((NREQ+1)); REQ_ROW[NREQ]=$NROWS; fi
-  done < <(case "$1" in
+  done < <(rows_for "$1")
+}
+# Función aparte: bash 3.2 no analiza un «case» dentro de una sustitución de proceso.
+rows_for() {
+  case "$1" in
     deny-all) rows_prefix; rows_deny ;;
     identity) rows_prefix; rows_identity_common; rows_identity_only ;;
     messaging) rows_prefix; rows_identity_common; rows_messaging_only ;;
-  esac)
+  esac
 }
 flip_code() { # fila → un código FUERA del conjunto aceptado (200 si no lo acepta; si no, 403)
   if [[ 200 =~ ^(${ROW_RX[$1]})$ ]]; then echo 403; else echo 200; fi
