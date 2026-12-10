@@ -45,6 +45,8 @@ struct PersistenceIntegrationTests {
             do {
                 created = try await identities.createIdentity(username: username, displayName: DisplayName("C3 \(name)"))
             } catch {
+                // I-3: medida del reintento existente (sin cambiar su comportamiento).
+                print("EVIDENCIA I-3 peer · reintento de creación · \(name) proxied=\(proxied) intento=\(attempt) puertos=\(authProxy.map { "\($0.port)" } ?? "-")/\(firestoreProxy.map { "\($0.port)" } ?? "-") error=\(error)")
                 if attempt == 4 { throw error }
                 try await Task.sleep(for: .seconds(2))
                 if case .identity(let existing)? = try? await identities.restoreSession() { created = existing }

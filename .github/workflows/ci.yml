@@ -56,6 +56,46 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+  # I-3 · Solo en la rama aislada investigation/i3-tcp-proxy (docs/I3-INVESTIGATION-001-C5.md §5).
+  # R1–R6 y 10 repeticiones de las pruebas de red y de persistencia, con registro de todas las ejecuciones.
+  i3-investigation:
+    name: I-3 · Investigación TCPToggleProxy (rama aislada)
+    if: github.ref == 'refs/heads/investigation/i3-tcp-proxy'
+    runs-on: macos-26
+    timeout-minutes: 180
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      FIREBASE_TOOLS_VERSION: 15.38.1
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verificar Xcode y Swift
+        run: scripts/ci/verify-toolchain.sh
+
+      - name: Resolver dependencias (desde Package.resolved)
+        run: scripts/ci/xcodebuild.sh resolve
+
+      - name: Seleccionar simulador
+        id: sim
+        run: echo "udid=$(scripts/ci/select-simulator.sh)" >> "$GITHUB_OUTPUT"
+
+      - name: I-3 · R1–R6 y 10 repeticiones de red y persistencia (emulador)
+        run: scripts/ci/i3-investigation.sh "${{ steps.sim.outputs.udid }}"
+
+      - name: Conservar registros de la investigación
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qsym-i3-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/ci/i3/*.log
+            build/ci/i3/*.txt
+          if-no-files-found: warn
+          retention-days: 30
+
   ios:
     name: Build & Test (iOS Simulator)
     runs-on: macos-26
