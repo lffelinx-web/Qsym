@@ -26,6 +26,8 @@ exit 97
 TRAP
 chmod +x "$T/bin/curl"
 export PATH="$T/bin:$PATH" QSYM_TRIPWIRE_LOG="$T/tripwire.log"
+# El registro local para Q-R de los casos --remote queda en el temporal de la prueba, nunca en $HOME.
+export QSYM_SMOKE_RECORD_DIR="$T/records"
 export HTTP_PROXY=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 http_proxy=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9 NO_PROXY="" no_proxy=""
 : >"$QSYM_TRIPWIRE_LOG"
 

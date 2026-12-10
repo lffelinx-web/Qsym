@@ -52,7 +52,7 @@ Los índices no conceden acceso a nada: se pueden crear con las reglas actuales.
 ### Q3. Pruebas de humo remotas (yo, desde la estación Windows)
 
 ```bash
-bash scripts/remote/smoke-test.sh --remote "/c/Users/luisl/Downloads/GoogleService-Info.plist" --expect messaging
+bash scripts/remote/smoke-test.sh --remote "$QSYM_PLIST" --expect messaging
 ```
 
 - **Comprueba:** la regresión de identidad (P2 12/12, ahora 16 aserciones), la apertura canónica, la

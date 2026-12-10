@@ -14,16 +14,22 @@
 **Una sola ejecución** de:
 
 ```bash
-bash scripts/remote/smoke-test.sh --remote "/c/Users/luisl/Downloads/GoogleService-Info.plist" --expect messaging
+bash scripts/remote/smoke-test.sh --remote "$QSYM_PLIST" --expect messaging
 ```
+
+`QSYM_PLIST` se define solo en la sesión local de la estación, con la ruta privada del
+`GoogleService-Info.plist`. Esa ruta no se escribe en ningún documento ni informe.
 
 - **Red:** solo `firestore.googleapis.com` (proyecto `lfaz-qsym-dev`) e `identitytoolkit.googleapis.com`
   (alta anónima). Cada petición se valida contra esa lista antes de enviarse.
 - **Credenciales:** solo la clave de API pública del plist y los tokens de las dos sesiones anónimas,
   en temporales privados que se borran al salir. Nada administrativo.
 - **Residuo que queda (no se borra):** 2 cuentas anónimas, 2 identidades `@smoke_…`, 1 conversación
-  entre ellas y 1 mensaje ficticio. El script imprime los QSym ID, los nombres, la conversación y los
-  6 primeros caracteres de cada cuenta; se registran en el informe.
+  entre ellas y 1 mensaje ficticio. El script imprime los QSym ID, los nombres y la conversación, que
+  se registran en el informe. **Nunca** imprime UID, tokens ni claves, ni fragmentos de ellos.
+- **Registro local para Q-R:** el script anota en `~/.qsym-smoke/` (privado y fuera del repositorio),
+  **antes** de cada envío, la petición y las identidades, la conversación y los mensajes previstos.
+  Lo cierra aunque la ejecución se interrumpa. No contiene tokens, claves ni UID, y no se publica.
 - **Consumo estimado:** del orden de 30 lecturas y 10 escrituras, muy por debajo del 1 % de Spark.
 
 ## 2. Condiciones previas, todas obligatorias
@@ -37,16 +43,20 @@ bash scripts/remote/smoke-test.sh --remote "/c/Users/luisl/Downloads/GoogleServi
 5. **Reversión lista:** LF’AZ con *En mi iPhone/QSym-Q2* y QSym Recovery a mano (copias `.txt`), y
    disponible en la consola durante toda la ejecución.
 6. **Estación (Claude):**
-   - repositorio en `971e7e7` o en un commit posterior con CI en verde que no cambie
+   - repositorio en el commit aprobado de la corrección de detención inmediata
+     ([resultados](Q3-FAIL-FAST-RESULTS-001-C5.md)), o en uno posterior con CI en verde que no cambie
      `scripts/remote/smoke-test.sh` ni los archivos de reglas;
+   - `bash scripts/remote/testing/test-smoke-fail-fast.sh --offline` en verde en la estación, y la
+     batería completa en verde en la CI de ese commit;
    - `bash scripts/remote/smoke-test.sh --self-test` → **13 correctas, 0 fallidas** (sin red;
      comprobado el 2026-12-09);
    - el plist existe; su `PROJECT_ID` y `BUNDLE_ID` los comprueba el propio script.
 
-## 3. Resultado esperado: 35 correctas, 0 fallidas
+## 3. Resultado esperado: 36 correctas, 0 fallidas
 
-La última línea debe ser `Resultado: 35 correctas, 0 fallidas · <hora UTC>`, con el mismo total que
-en el emulador en cada CI (48372319812 · intento 4: 35/35).
+La última línea debe ser `Resultado: 36 correctas, 0 fallidas · <hora UTC>`, con el mismo total que
+en el emulador de la CI. Son 33 peticiones y 3 comprobaciones sin petición. La corrección de detención
+inmediata añadió una: la consulta de mensajes se comprueba ahora en **cada** dirección.
 
 | Bloque | Comprobaciones | Código esperado |
 | --- | --- | --- |
@@ -58,9 +68,9 @@ en el emulador en cada CI (48372319812 · intento 4: 35/35).
 | A abre la conversación (orden canónico, hora del servidor); B la lee | 2 | 200 |
 | **Lista de A con el índice compuesto** (`array-contains` + `createdAt desc`) y la contiene | 2 | 200 · 1 |
 | A envía un mensaje (ULID, transacción con precondición); B lo lee exacto | 2 | 200 |
-| B consulta los mensajes, ascendente y descendente; devuelve 1 | 3 | 200 · 200 · 1 |
+| B consulta los mensajes, ascendente y descendente, y cada consulta devuelve 1 | 4 | 200 · 1 · 200 · 1 |
 | Negativas: suplantación, edición, borrado del mensaje, borrado de la conversación, lectura sin sesión, conversación ajena, consulta de grupo | 7 | 403 |
-| **Total** | **35** | |
+| **Total** | **36** | |
 
 La comprobación que solo puede hacerse contra el servidor real es la **lista con el índice compuesto**:
 en el emulador no hay índices. Un `400` con `FAILED_PRECONDITION` en esa línea indica que el índice de
@@ -68,12 +78,23 @@ Q1 no está sirviendo.
 
 ## 4. Criterios de interrupción
 
-Se detiene la operación, no se relanza y se informa a LF’AZ si ocurre **cualquiera** de estos:
+**El script los aplica por sí mismo** ([resultados de la corrección](Q3-FAIL-FAST-RESULTS-001-C5.md)):
+
+| Salida | Causa | Peticiones posteriores |
+| --- | --- | --- |
+| 6 | Primer resultado inesperado (❌), incluidos un acceso indebidamente autorizado y una respuesta semánticamente incorrecta | Ninguna |
+| 7 | 429 (cuota) o 5xx (error del servidor) | Ninguna |
+| 5 | Sin respuesta (000) | Ninguna |
+| 2 · 4 | Plist, proyecto, bundle o destino rechazados | Ninguna (antes de enviar) |
+
+En todos los casos imprime `DETENIDO`, depura el mensaje del servidor y cierra el registro local.
+
+Además, se detiene la operación, no se relanza y se informa a LF’AZ si ocurre **cualquiera** de estos:
 
 - Una línea **❌**, sea cual sea.
 - Un código **000** (sin respuesta), **5xx** o **429** (cuota).
 - Un **⛔** del script (destino, plist o protección) o una salida distinta de 0.
-- Un total distinto de 35, o una línea final ausente.
+- Un total distinto de 36, o una línea final ausente.
 - Cualquier dato o comportamiento inesperado, aunque las comprobaciones pasen.
 
 **Sin reintentos automáticos.** Cada ejecución deja residuo nuevo; una segunda ejecución necesita el
@@ -104,7 +125,7 @@ No se borra nada: la conversación y el mensaje de humo quedan guardados e inacc
    inaccesible:
    ```bash
    QSYM_SMOKE_KNOWN_CONVERSATION="<conversación de Q3>" \
-     bash scripts/remote/smoke-test.sh --remote "/c/Users/luisl/Downloads/GoogleService-Info.plist" --expect identity
+     bash scripts/remote/smoke-test.sh --remote "$QSYM_PLIST" --expect identity
    ```
    **Esperado: 19 correctas, 0 fallidas** (18 sin la variable). Deja una identidad de humo más
    como residuo; está incluida en la autorización de Q3 solo si LF’AZ lo confirma en ese momento.
@@ -116,7 +137,7 @@ Igual que 5.1 con `QSym-deny-all.txt` (`61a677f4…e00dbff5`, sin salto final `8
 
 ```bash
 QSYM_SMOKE_KNOWN_USERNAME="<identidad A de Q3, sin @>" \
-  bash scripts/remote/smoke-test.sh --remote "/c/Users/luisl/Downloads/GoogleService-Info.plist" --expect deny-all
+  bash scripts/remote/smoke-test.sh --remote "$QSYM_PLIST" --expect deny-all
 ```
 
 **Esperado: 12 correctas, 0 fallidas** (11 sin la variable). Con la denegación total, la app de los

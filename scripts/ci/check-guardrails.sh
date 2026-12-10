@@ -61,5 +61,11 @@ if [[ -n "$utf8vars" ]]; then
   echo "::error::Variable pegada a un carácter no ASCII (usa \${var}; bash 3.2 la lee mal):"; echo "$utf8vars"; fail=1
 fi
 
+# Documentación sin rutas personales ni UID, y el humo nunca imprime fragmentos de UID.
+scripts/ci/check-doc-privacy.sh || fail=1
+if grep -nE '\$\{UID[0-9_]*:[0-9]' scripts/remote/smoke-test.sh; then
+  echo "::error::smoke-test.sh imprime un fragmento de UID."; fail=1
+fi
+
 [[ $fail -eq 0 ]] && echo "Guardrails OK: sin credenciales, Firebase confinado a Infrastructure y reglas sin accesos incondicionales."
 exit $fail
