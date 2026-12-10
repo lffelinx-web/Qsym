@@ -67,7 +67,7 @@ struct TCPToggleProxyTests {
         let blockers = (0..<(cores * 2)).map { _ in
             Task.detached {
                 let until = Date().addingTimeInterval(3)
-                while !stop.value, Date() < until { Thread.sleep(forTimeInterval: 0.05) }
+                while !stop.value, Date() < until { i3BlockCurrentThread(0.05) }
             }
         }
         let clock = ContinuousClock()

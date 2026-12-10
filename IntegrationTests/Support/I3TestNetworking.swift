@@ -130,3 +130,9 @@ enum I3Client {
         }
     }
 }
+
+/// Bloquea el hilo actual (síncrono a propósito): R3 lo usa para ocupar hilos del pool cooperativo,
+/// como hacen el semáforo y `Thread.sleep` del proxy original en pruebas concurrentes.
+func i3BlockCurrentThread(_ seconds: TimeInterval) {
+    Thread.sleep(forTimeInterval: seconds)
+}
