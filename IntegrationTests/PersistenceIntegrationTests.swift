@@ -20,7 +20,7 @@ struct PersistenceIntegrationTests {
         let auth: TCPToggleProxy?
         let firestore: TCPToggleProxy?
         var id: QSymID { profile.qsymID }
-        func set(_ mode: TCPToggleProxy.Mode) { auth?.setMode(mode); firestore?.setMode(mode) }
+        func set(_ mode: TCPToggleProxy.Mode) async throws { try await auth?.setMode(mode); try await firestore?.setMode(mode) }
     }
 
     /// Cliente con identidad ficticia nueva; `proxied` lo conecta a través de un proxy TCP cortable.
@@ -28,8 +28,8 @@ struct PersistenceIntegrationTests {
         let services: FirebaseServices
         var authProxy: TCPToggleProxy?, firestoreProxy: TCPToggleProxy?
         if proxied {
-            authProxy = try TCPToggleProxy(targetPort: 9099)
-            firestoreProxy = try TCPToggleProxy(targetPort: 8080)
+            authProxy = try await TCPToggleProxy.start(targetPort: 9099)
+            firestoreProxy = try await TCPToggleProxy.start(targetPort: 8080)
             let endpoint = EmulatorEndpoint(host: "127.0.0.1", authPort: Int(authProxy!.port), firestorePort: Int(firestoreProxy!.port), projectID: "demo-qsym")
             services = FirebaseBootstrap.makeIsolatedEmulatorServices(name: "c3\(name)\(UUID().uuidString.prefix(6))", endpoint: endpoint)
             try services.auth.signOut()
@@ -100,7 +100,7 @@ struct PersistenceIntegrationTests {
         FirestoreTransactionMetrics.shared.reset()
 
         // Sin conexión: la red del dispositivo no está disponible y el servidor no responde.
-        a.set(.refuse)
+        try await a.set(.refuse)
         let network = NetworkFlag(false)
         let before = MessageSyncEngine(me: a.id, outbox: FileOutboxStore(me: a.id, identityDirectory: a.directory), repository: a.repository,
                                        isOnline: { network.isOnline }, configuration: Self.engineConfiguration)
@@ -125,7 +125,7 @@ struct PersistenceIntegrationTests {
         network.set(true)
         await after.flush()
         try await Task.sleep(for: .seconds(2))
-        a.set(.forward)
+        try await a.set(.forward)
         let syncStart = ContinuousClock.now
         #expect(await after.waitUntilIdle(timeout: .seconds(180)))
         let sync = ContinuousClock.now - syncStart
@@ -247,7 +247,7 @@ struct PersistenceIntegrationTests {
         let firstCache = FileMessageCache(identityDirectory: b.directory)
         try await ConversationSynchronizer(conversation: cid, repository: b.repository, cache: firstCache).catchUp()
         #expect(await firstCache.all(cid).count == 5)
-        b.set(.refuse)
+        try await b.set(.refuse)
 
         // A envía 300 mientras B está desconectado (10 a la vez).
         let sendStart = ContinuousClock.now
@@ -270,7 +270,7 @@ struct PersistenceIntegrationTests {
         let catchUpStart = ContinuousClock.now
         let running = Task { await sync.run() }
         try await Task.sleep(for: .seconds(2))
-        b.set(.forward)
+        try await b.set(.forward)
         let server = try await Self.serverTimeline(a.repository, cid)
         #expect(server.count == 305)
         var synced = false
@@ -313,7 +313,7 @@ struct PersistenceIntegrationTests {
         await receiving.stop()
         try await Task.sleep(for: .seconds(1))
 
-        b.set(.refuse)
+        try await b.set(.refuse)
         // Con el servidor caído, un listener nuevo solo tendría instantáneas de la caché del SDK: no emite nada.
         let silent = Inbox()
         await silent.start(b.repository, cid)
@@ -333,7 +333,7 @@ struct PersistenceIntegrationTests {
         let otherIdentity = try LocalMessagingStorage.directory(for: a.id, root: b.directory.deletingLastPathComponent())
         let foreign = ConversationSynchronizer(conversation: cid, repository: b.repository, cache: FileMessageCache(identityDirectory: otherIdentity))
         #expect(await foreign.cached().isEmpty)
-        b.set(.forward)
+        try await b.set(.forward)
         print("EVIDENCIA C3 aislamiento: sin red → 0 emisiones de la caché del SDK, páginas rechazadas, caché propia 3 mensajes, otra identidad 0")
     }
 }

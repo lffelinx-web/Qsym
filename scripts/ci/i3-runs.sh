@@ -19,12 +19,16 @@ run() { # etiqueta, suite
   retries=$(grep -ac 'EVIDENCIA I-3 peer · reintento' "$out/$label.log" || true)
   echo "$label rc=$rc $((SECONDS - start))s pruebas=${tests:-?} incidencias=$issues puerto0=$zero reintentos_peer=$retries" | tee -a "$out/summary.txt"
   grep -a '✘ Test .* recorded an issue' "$out/$label.log" | sed 's/^/    /' | cut -c1-300 | tee -a "$out/summary.txt"
-  grep -aoE 'EVIDENCIA I-3 (R[0-9]|peer|proxy · (startListener|reapertura FALLIDA)).*' "$out/$label.log" \
+  # Fase 1 (original): «startListener devuelve tras N ms …». Fase 2 (corregido): «creado … listo en N ms»,
+  # «creación rechazada», «reapertura · … intentos=N», «listener falló después», «no se pudo reabrir».
+  grep -aoE 'EVIDENCIA I-3 (R[0-9]|peer|proxy · (startListener|reapertura FALLIDA|creación rechazada|listener falló|Infraestructura)).*' "$out/$label.log" \
     | grep -avE 'startListener devuelve tras [0-9]{1,3} ms · listo=true' | sed 's/^/    /' | cut -c1-300 | tee -a "$out/summary.txt"
-  # Latencias de todos los proxys de la ejecución (ms hasta que startListener devuelve).
-  local lat
-  lat=$(grep -aoE 'startListener devuelve tras [0-9]+ ms' "$out/$label.log" | grep -oE '[0-9]+' | sort -n | tr '\n' ' ')
-  [[ -n "$lat" ]] && echo "    latencias_startListener_ms: $lat" | tee -a "$out/summary.txt"
+  # Latencias de todos los proxys de la ejecución (ms hasta estar listos) y reaperturas.
+  local lat reopen
+  lat=$(grep -aoE '(startListener devuelve tras|listo en) [0-9]+ ms' "$out/$label.log" | grep -oE '[0-9]+' | sort -n | tr '\n' ' ')
+  [[ -n "$lat" ]] && echo "    latencias_listo_ms: $lat" | tee -a "$out/summary.txt"
+  reopen=$(grep -aoE 'reapertura · puerto=[0-9]+ (intento|intentos)=[0-9]+' "$out/$label.log" | grep -oE '[0-9]+$' | sort -n | uniq -c | awk '{printf "%s×%s ", $1, $2}')
+  [[ -n "$reopen" ]] && echo "    reaperturas (veces×intentos): $reopen" | tee -a "$out/summary.txt"
   return 0
 }
 
