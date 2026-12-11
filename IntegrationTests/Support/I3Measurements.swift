@@ -81,3 +81,78 @@ final class I2Trace: @unchecked Sendable {
     var ms: Int { i3Milliseconds(clock.now - start) }
     func event(_ text: String) { print("EVIDENCIA I-2 t=\(ms) ms · \(text)") }
 }
+
+/// Traza por llamada para I-8 e I-1/I-7 (líneas «EVIDENCIA <etiqueta> t=… ms utc=… · …»).
+/// Solo mide: `step` registra inicio, fin o error (con su tipo completo) y vuelve a lanzar
+/// exactamente el mismo error, así que la prueba se comporta y falla igual que sin traza.
+final class EvidenceTrace: @unchecked Sendable {
+    let tag: String
+    private let clock = ContinuousClock()
+    private let start: ContinuousClock.Instant
+    init(_ tag: String) { self.tag = tag; start = clock.now }
+    var ms: Int { i3Milliseconds(clock.now - start) }
+    /// Hora UTC con milisegundos, para cruzarla con firestore-debug.log y load.txt.
+    static var utc: String { Date.now.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)) }
+    func event(_ text: String) { print("EVIDENCIA \(tag) t=\(ms) ms utc=\(Self.utc) · \(text)") }
+
+    func step<T>(_ name: String, _ body: () async throws -> T) async rethrows -> T {
+        event("\(name) · inicio")
+        let t0 = clock.now
+        do {
+            let value = try await body()
+            event("\(name) · fin correcto en \(i3Milliseconds(clock.now - t0)) ms")
+            return value
+        } catch {
+            event("\(name) · ERROR en \(i3Milliseconds(clock.now - t0)) ms · \(String(reflecting: error))")
+            throw error
+        }
+    }
+}
+
+/// Latencia del planificador del proceso de pruebas: una tarea de solo lectura duerme 100 ms en
+/// bucle y registra cuánto se pasa. No toca nada de la prueba.
+final class SchedulerProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var samples: [Int] = []
+    private var task: Task<Void, Never>?
+
+    func start() {
+        task = Task.detached(priority: .medium) { [self] in
+            let clock = ContinuousClock()
+            while !Task.isCancelled {
+                let t0 = clock.now
+                try? await Task.sleep(for: .milliseconds(100))
+                add(i3Milliseconds(clock.now - t0) - 100)
+            }
+        }
+    }
+
+    private func add(_ value: Int) { lock.lock(); samples.append(value); lock.unlock() }
+
+    /// Último exceso medido (ms), para anotarlo junto a un evento.
+    var latest: Int { lock.lock(); defer { lock.unlock() }; return samples.last ?? -1 }
+
+    /// Detiene la sonda y resume: muestras, p50, p95, máximo y último valor.
+    func stopSummary() -> String {
+        task?.cancel()
+        lock.lock(); let sorted = samples.sorted(); let last = samples.last ?? -1; lock.unlock()
+        func p(_ q: Int) -> Int { sorted.isEmpty ? -1 : sorted[min(sorted.count - 1, sorted.count * q / 100)] }
+        return "planificador (exceso sobre 100 ms) muestras=\(sorted.count) p50=\(p(50)) p95=\(p(95)) máx=\(sorted.last ?? -1) último=\(last)"
+    }
+}
+
+extension EvidenceTrace {
+    /// Variante síncrona de `step` (p. ej. `signOut`), con el mismo registro y el mismo error.
+    func syncStep<T>(_ name: String, _ body: () throws -> T) rethrows -> T {
+        event("\(name) · inicio")
+        let t0 = ContinuousClock.now
+        do {
+            let value = try body()
+            event("\(name) · fin correcto en \(i3Milliseconds(ContinuousClock.now - t0)) ms")
+            return value
+        } catch {
+            event("\(name) · ERROR en \(i3Milliseconds(ContinuousClock.now - t0)) ms · \(String(reflecting: error))")
+            throw error
+        }
+    }
+}

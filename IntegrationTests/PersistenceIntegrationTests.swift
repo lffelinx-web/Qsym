@@ -1,3 +1,4 @@
+import FirebaseCore
 import FirebaseFirestore
 import Foundation
 import Synchronization
@@ -27,15 +28,18 @@ struct PersistenceIntegrationTests {
     static func peer(_ name: String, proxied: Bool) async throws -> Peer {
         let services: FirebaseServices
         var authProxy: TCPToggleProxy?, firestoreProxy: TCPToggleProxy?
+        // Mismo formato de nombre que antes; ahora se registra para identificar instancias residuales (I-8).
+        let appName = "c3\(name)\(UUID().uuidString.prefix(6))"
         if proxied {
             authProxy = try await TCPToggleProxy.start(targetPort: 9099)
             firestoreProxy = try await TCPToggleProxy.start(targetPort: 8080)
             let endpoint = EmulatorEndpoint(host: "127.0.0.1", authPort: Int(authProxy!.port), firestorePort: Int(firestoreProxy!.port), projectID: "demo-qsym")
-            services = FirebaseBootstrap.makeIsolatedEmulatorServices(name: "c3\(name)\(UUID().uuidString.prefix(6))", endpoint: endpoint)
+            services = FirebaseBootstrap.makeIsolatedEmulatorServices(name: appName, endpoint: endpoint)
             try services.auth.signOut()
         } else {
-            services = try Clients.make("c3\(name)\(UUID().uuidString.prefix(6))")
+            services = try Clients.make(appName)
         }
+        print("EVIDENCIA I-8 peer · instancia=\(appName) proxied=\(proxied) auth=\(authProxy.map { "\($0.port)" } ?? "9099") firestore=\(firestoreProxy.map { "\($0.port)" } ?? "8080")")
         // A través del proxy, el arranque en frío puede rechazar la primera creación
         // (`temporarilyUnavailable`, CI 48146234472): se reintenta y, si ya se creó, se restaura.
         let identities = FirebaseIdentityRepository(services: services)
@@ -266,15 +270,25 @@ struct PersistenceIntegrationTests {
 
     @Test("300 mensajes acumulados durante la desconexión: puesta al día por páginas, sin huecos ni duplicados")
     func accumulatedThreeHundred() async throws {
-        let a = try await Self.peer("acua", proxied: false), b = try await Self.peer("acub", proxied: true)
-        let cid = try await Self.conversation(a, b)
-        for i in 0..<5 { _ = try await a.repository.store(OutgoingMessage(id: ULIDGenerator.shared.next(), conversationID: cid, senderID: a.id, body: try MessageBody("previo \(i)"))) }
+        // I-8 · traza por paso (solo medidas): misma secuencia, mismos plazos y comprobaciones.
+        let trace = EvidenceTrace("I-8")
+        let probe = SchedulerProbe(); probe.start()
+        defer { print("EVIDENCIA I-8 · fin de la prueba · \(probe.stopSummary()) · \(Self.firebaseInstances())") }
+        trace.event("inicio · \(Self.firebaseInstances())")
+        let a = try await trace.step("par A (sin proxy)") { try await Self.peer("acua", proxied: false) }
+        let b = try await trace.step("par B (con proxy)") { try await Self.peer("acub", proxied: true) }
+        let cid = try await trace.step("conversación") { try await Self.conversation(a, b) }
+        try await trace.step("5 mensajes previos") {
+            for i in 0..<5 { _ = try await a.repository.store(OutgoingMessage(id: ULIDGenerator.shared.next(), conversationID: cid, senderID: a.id, body: try MessageBody("previo \(i)"))) }
+        }
 
         // B se pone al día y después se cierra.
         let firstCache = FileMessageCache(identityDirectory: b.directory)
-        try await ConversationSynchronizer(conversation: cid, repository: b.repository, cache: firstCache).catchUp()
+        try await trace.step("puesta al día inicial de B") {
+            try await ConversationSynchronizer(conversation: cid, repository: b.repository, cache: firstCache).catchUp()
+        }
         #expect(await firstCache.all(cid).count == 5)
-        try await b.set(.refuse)
+        try await trace.step("B sin red (refuse)") { try await b.set(.refuse) }
 
         // A envía 300 mientras B está desconectado (10 a la vez).
         let sendStart = ContinuousClock.now
@@ -287,60 +301,90 @@ struct PersistenceIntegrationTests {
                 }
                 try await group.waitForAll()
             }
+            if batch % 10 == 9 { trace.event("envío · \((batch + 1) * 10) de 300 · planificador último=\(probe.latest) ms") }
         }
         let sending = ContinuousClock.now - sendStart
 
         // B se relanza todavía sin conexión: ve su caché; después vuelve la red y se pone al día.
         let cache = FileMessageCache(identityDirectory: b.directory)
         let sync = ConversationSynchronizer(conversation: cid, repository: b.repository, cache: cache)
-        #expect(await sync.cached().count == 5, "Sin red, el historial guardado se ve")
+        let cachedOffline = await trace.step("caché de B sin red") { await sync.cached().count }
+        #expect(cachedOffline == 5, "Sin red, el historial guardado se ve")
         let catchUpStart = ContinuousClock.now
         let running = Task { await sync.run() }
+        trace.event("sincronizador en marcha")
         try await Task.sleep(for: .seconds(2))
-        try await b.set(.forward)
-        let server = try await Self.serverTimeline(a.repository, cid)
+        try await trace.step("B con red (forward)") { try await b.set(.forward) }
+        let server = try await trace.step("línea temporal del servidor (A)") { try await Self.serverTimeline(a.repository, cid) }
+        trace.event("servidor · \(server.count) mensajes")
         #expect(server.count == 305)
         var synced = false
+        var polls = 0
         for _ in 0..<1_200 where !synced {
             try await Task.sleep(for: .milliseconds(100))
             synced = await cache.syncedThrough(cid) == server.last?.cursor
+            polls += 1
+            if polls % 100 == 0 {
+                let inCache = await cache.all(cid).count
+                trace.event("espera de sincronización · \(polls) comprobaciones · al día=\(synced) · en caché=\(inCache) · planificador último=\(probe.latest) ms")
+            }
         }
+        trace.event("espera de sincronización · terminada · al día=\(synced) · \(polls) comprobaciones")
         let catchUp = ContinuousClock.now - catchUpStart
         running.cancel()
 
-        let cached = await cache.all(cid)
+        let cached = await trace.step("lectura de la caché de B") { await cache.all(cid) }
         #expect(cached.map(\.id) == server.map(\.id), "Igual que el servidor: sin huecos y en orden")
         #expect(Set(cached.map(\.id)).count == 305)
         #expect(synced, "El cursor llega al último mensaje confirmado")
         // Persistido: otra instancia ve lo mismo.
-        let reread = await FileMessageCache(identityDirectory: b.directory).all(cid)
+        let reread = await trace.step("relectura con otra instancia de caché") { await FileMessageCache(identityDirectory: b.directory).all(cid) }
         #expect(reread.map(\.id) == server.map(\.id))
-        let metrics = await sync.metrics
+        let metrics = await trace.step("métricas del sincronizador") { await sync.metrics }
         print("EVIDENCIA C3 300 acumulados: caché = servidor (305, sin huecos ni duplicados) · páginas \(metrics.catchUpPages) con \(metrics.catchUpMessages) mensajes · emisiones en vivo \(metrics.liveEmissions) · reconexiones \(metrics.reconnections) · envío de los 300 \(Self.seconds(sending)) · puesta al día (incluye 2 s sin red) \(Self.seconds(catchUp))")
+    }
+
+    /// I-8 · instancias de Firebase vivas en el proceso (solo lectura), para seguir las residuales.
+    static func firebaseInstances() -> String {
+        let names = (FirebaseApp.allApps?.keys).map { Array($0).sorted() } ?? []
+        return "instancias de Firebase vivas=\(names.count) [\(names.joined(separator: ", "))]"
     }
 
     // MARK: Criterio 8
 
     @Test("Aislamiento: sin red la interfaz solo ve la caché propia; la caché del SDK nunca se emite ni se comparte entre identidades")
     func cacheIsolation() async throws {
-        let a = try await Self.peer("isoa", proxied: false), b = try await Self.peer("isob", proxied: true)
-        let cid = try await Self.conversation(a, b)
-        for i in 0..<3 { _ = try await a.repository.store(OutgoingMessage(id: ULIDGenerator.shared.next(), conversationID: cid, senderID: a.id, body: try MessageBody("aislado \(i)"))) }
+        // I-7 · traza por llamada (solo medidas): mismas llamadas, plazos y comprobaciones; un error
+        // se registra con su tipo completo y se vuelve a lanzar igual (§16.3).
+        let trace = EvidenceTrace("I-17 aislamiento")
+        let probe = SchedulerProbe(); probe.start()
+        defer { print("EVIDENCIA I-17 aislamiento · fin de la prueba · \(probe.stopSummary())") }
+        trace.event("inicio")
+        let a = try await trace.step("par A (sin proxy)") { try await Self.peer("isoa", proxied: false) }
+        let b = try await trace.step("par B (con proxy)") { try await Self.peer("isob", proxied: true) }
+        let cid = try await trace.step("conversación") { try await Self.conversation(a, b) }
+        for i in 0..<3 {
+            _ = try await trace.step("store \(i + 1) de A") {
+                try await a.repository.store(OutgoingMessage(id: ULIDGenerator.shared.next(), conversationID: cid, senderID: a.id, body: try MessageBody("aislado \(i)")))
+            }
+        }
 
         // B recibe (la caché del SDK de B y su caché propia tienen los 3 mensajes).
         let ownCache = FileMessageCache(identityDirectory: b.directory)
-        try await ConversationSynchronizer(conversation: cid, repository: b.repository, cache: ownCache).catchUp()
+        try await trace.step("puesta al día de B") {
+            try await ConversationSynchronizer(conversation: cid, repository: b.repository, cache: ownCache).catchUp()
+        }
         // Un listener que recibe y después se retira. Mientras un listener está activo y al día, uno
         // nuevo recibe con razón datos ya confirmados por el servidor; aquí se prueba sin él.
         let receiving = Inbox()
-        await receiving.start(b.repository, cid)
-        let expectedIDs = try await Self.serverTimeline(a.repository, cid).map(\.id)
-        let receivedAll = await receiving.waitFor(expectedIDs)
+        await trace.step("listener de B · inicio") { await receiving.start(b.repository, cid) }
+        let expectedIDs = try await trace.step("línea temporal del servidor (A)") { try await Self.serverTimeline(a.repository, cid).map(\.id) }
+        let receivedAll = await trace.step("listener de B · espera de los 3") { await receiving.waitFor(expectedIDs) }
         #expect(receivedAll && expectedIDs.count == 3)
         await receiving.stop()
         try await Task.sleep(for: .seconds(1))
 
-        try await b.set(.refuse)
+        try await trace.step("B sin red (refuse)") { try await b.set(.refuse) }
         // Con el servidor caído, un listener nuevo solo tendría instantáneas de la caché del SDK: no emite nada.
         let silent = Inbox()
         await silent.start(b.repository, cid)
@@ -348,10 +392,12 @@ struct PersistenceIntegrationTests {
         #expect(await silent.isEmpty, "La caché del SDK no llega a la interfaz")
         await silent.stop()
         // Las páginas exigen el servidor.
+        trace.event("página sin servidor · inicio")
         do throws(MessagingError) {
             _ = try await b.repository.page(in: cid, after: nil, limit: 10)
             Issue.record("Sin servidor, la página no debía resolverse desde la caché del SDK")
         } catch {
+            trace.event("página sin servidor · error esperado \(String(reflecting: error))")
             #expect([.offline, .transient].contains(error))
         }
         // La caché propia sí está disponible sin red.
@@ -360,7 +406,7 @@ struct PersistenceIntegrationTests {
         let otherIdentity = try LocalMessagingStorage.directory(for: a.id, root: b.directory.deletingLastPathComponent())
         let foreign = ConversationSynchronizer(conversation: cid, repository: b.repository, cache: FileMessageCache(identityDirectory: otherIdentity))
         #expect(await foreign.cached().isEmpty)
-        try await b.set(.forward)
+        try await trace.step("B con red (forward)") { try await b.set(.forward) }
         print("EVIDENCIA C3 aislamiento: sin red → 0 emisiones de la caché del SDK, páginas rechazadas, caché propia 3 mensajes, otra identidad 0")
     }
 }

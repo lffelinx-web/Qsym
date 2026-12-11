@@ -28,13 +28,30 @@ final class ScriptedMessageRepository: MessageRepository {
     let base = InMemoryMessageRepository()
     private let script = Mutex<[Behavior]>([])
     private let calls = Mutex<[MessageID]>([])
+    /// I-6 · traza opcional (solo medidas): no cambia el comportamiento del doble.
+    private let trace: I6Trace?
+
+    init(trace: I6Trace? = nil) { self.trace = trace }
 
     func then(_ behaviors: Behavior...) { script.withLock { $0 += behaviors } }
     var storeCalls: [MessageID] { calls.withLock { $0 } }
 
     func store(_ message: OutgoingMessage) async throws(MessagingError) -> StoreReceipt {
-        calls.withLock { $0.append(message.id) }
+        let n = calls.withLock { $0.append(message.id); return $0.count }
         let behavior = script.withLock { $0.isEmpty ? Behavior.pass : $0.removeFirst() }
+        guard let trace else { return try await perform(behavior, message) }
+        trace.event("store \(n) · inicio · \(behavior)")
+        do throws(MessagingError) {
+            let receipt = try await perform(behavior, message)
+            trace.event("store \(n) · fin · \(receipt.outcome)")
+            return receipt
+        } catch {
+            trace.event("store \(n) · error · \(error)")
+            throw error
+        }
+    }
+
+    private func perform(_ behavior: Behavior, _ message: OutgoingMessage) async throws(MessagingError) -> StoreReceipt {
         switch behavior {
         case .pass:
             return try await base.store(message)
@@ -164,16 +181,26 @@ struct MessageSyncEngineTests {
 
     @Test("Confirmación perdida → el reintento es alreadyStored, sin duplicado")
     func lostConfirmation() async throws {
-        let repo = ScriptedMessageRepository(), outbox = InMemoryOutboxStore(), recorder = StateRecorder()
+        let trace = I6Trace("confirmación perdida"); trace.startProbe(); defer { trace.finish() }
+        let repo = ScriptedMessageRepository(trace: trace), outbox = InMemoryOutboxStore(), recorder = StateRecorder()
         repo.then(.storeThenFail(.outcomeUnknown))
         let engine = MessageSyncEngine(me: alicePersist, outbox: outbox, repository: repo, configuration: quickConfig())
-        let watching = Task { for await entries in await engine.updates() { await recorder.record(entries) } }
+        let watching = Task {
+            let updates = await engine.updates()
+            trace.event("suscripción lista")
+            for await entries in updates { trace.event("emisión · \(entries.map { "\($0.state)" })"); await recorder.record(entries) }
+        }
         let entry = try await engine.send(outgoingPersist("confirmación perdida"))
-        #expect(await engine.waitUntilIdle(timeout: .seconds(10)))
+        trace.event("send devuelto")
+        let idle = await engine.waitUntilIdle(timeout: .seconds(10))
+        let metrics = await engine.metrics
+        trace.event("waitUntilIdle=\(idle) · llamadas a store=\(repo.storeCalls.count) · métricas \(metrics)")
+        #expect(idle)
         #expect(repo.storeCalls == [entry.id, entry.id])
         #expect(try await repo.base.page(in: cidPersist, after: nil, limit: 10).messages.count == 1)
         #expect(await engine.metrics.alreadyStored == 1)
         let final = await outbox.entries().first?.state
+        trace.event("estado final en el outbox · \(final.map { "\($0)" } ?? "nil")")
         #expect(final?.isSent == true)
         watching.cancel()
     }
@@ -200,16 +227,25 @@ struct MessageSyncEngineTests {
 
     @Test("Recibo tardío después de un failed del intento vigente → pasa a sent; nada lo saca de sent")
     func lateReceiptAfterFailed() async throws {
-        let repo = ScriptedMessageRepository(), outbox = InMemoryOutboxStore(), recorder = StateRecorder()
+        let trace = I6Trace("recibo tardío tras failed"); trace.startProbe(); defer { trace.finish() }
+        let repo = ScriptedMessageRepository(trace: trace), outbox = InMemoryOutboxStore(), recorder = StateRecorder()
         // 1.º: guarda y responde tarde (tras el tiempo límite). 2.º (tras la gracia): rechazo definitivo.
         repo.then(.delayResult(.milliseconds(700)), .fail(.notAllowed))
         let engine = MessageSyncEngine(me: alicePersist, outbox: outbox, repository: repo, configuration: quickConfig(timeout: .milliseconds(100), grace: .milliseconds(50)))
-        let watching = Task { for await entries in await engine.updates() { await recorder.record(entries) } }
+        let watching = Task {
+            let updates = await engine.updates()
+            trace.event("suscripción lista")
+            for await entries in updates { trace.event("emisión · \(entries.map { "\($0.state)" })"); await recorder.record(entries) }
+        }
         let entry = try await engine.send(outgoingPersist("tardío tras failed"))
+        trace.event("send devuelto")
         // Espera por condición (no un tiempo fijo): con muchas pruebas en paralelo el runner va lento.
         let applied = await eventually { await recorder.history[entry.id]?.last?.isSent == true }
+        let metrics = await engine.metrics
+        trace.event("aplicado=\(applied) · llamadas a store=\(repo.storeCalls.count) · métricas \(metrics)")
         #expect(applied)
         let history = await recorder.history[entry.id] ?? []
+        trace.event("historial registrado · \(history)")
         #expect(history.contains(.failed(.notAllowed)))
         #expect(history.last?.isSent == true, "El recibo tardío se aplica aunque estuviera failed")
         #expect(neverLeavesSent(history))
@@ -219,14 +255,23 @@ struct MessageSyncEngineTests {
 
     @Test("Un error tardío de un intento anterior se descarta")
     func lateErrorDiscarded() async throws {
-        let repo = ScriptedMessageRepository(), outbox = InMemoryOutboxStore(), recorder = StateRecorder()
+        let trace = I6Trace("error tardío descartado"); trace.startProbe(); defer { trace.finish() }
+        let repo = ScriptedMessageRepository(trace: trace), outbox = InMemoryOutboxStore(), recorder = StateRecorder()
         repo.then(.delayThenFail(.milliseconds(700), .notAllowed), .pass)
         let engine = MessageSyncEngine(me: alicePersist, outbox: outbox, repository: repo, configuration: quickConfig(timeout: .milliseconds(100), grace: .milliseconds(50)))
-        let watching = Task { for await entries in await engine.updates() { await recorder.record(entries) } }
+        let watching = Task {
+            let updates = await engine.updates()
+            trace.event("suscripción lista")
+            for await entries in updates { trace.event("emisión · \(entries.map { "\($0.state)" })"); await recorder.record(entries) }
+        }
         let entry = try await engine.send(outgoingPersist("error tardío"))
+        trace.event("send devuelto")
         let discarded = await eventually { await engine.metrics.discardedLateErrors >= 1 }
+        let metrics = await engine.metrics
+        trace.event("descartado=\(discarded) · llamadas a store=\(repo.storeCalls.count) · métricas \(metrics)")
         #expect(discarded)
         let history = await recorder.history[entry.id] ?? []
+        trace.event("historial registrado · \(history)")
         #expect(history.last?.isSent == true)
         #expect(!wasFailed(history))
         #expect(await engine.metrics.discardedLateErrors >= 1)
@@ -376,6 +421,41 @@ struct ConversationSynchronizerTests {
 }
 
 // MARK: - Observación 2 de LF’AZ sobre C3: transacción viva más allá del margen de 60 s
+
+/// I-6 · traza con marcas de tiempo para las tres pruebas afectadas (líneas «EVIDENCIA I-6 t=… ms ·
+/// <prueba> · …») y latencia del planificador del proceso (una tarea duerme 100 ms en bucle y
+/// registra el exceso). Solo mide: no cambia el motor, los dobles, los plazos ni las comprobaciones.
+final class I6Trace: @unchecked Sendable {
+    let test: String
+    private let start = ContinuousClock.now
+    private let lock = NSLock()
+    private var overshoot: [Int] = []
+    private var probe: Task<Void, Never>?
+
+    init(_ test: String) { self.test = test }
+
+    private static func ms(_ d: Duration) -> Int { Int(d.components.seconds) * 1000 + Int(d.components.attoseconds / 1_000_000_000_000_000) }
+    var ms: Int { Self.ms(ContinuousClock.now - start) }
+    func event(_ text: String) { print("EVIDENCIA I-6 t=\(ms) ms · \(test) · \(text)") }
+
+    func startProbe() {
+        probe = Task.detached(priority: .medium) { [self] in
+            while !Task.isCancelled {
+                let t0 = ContinuousClock.now
+                try? await Task.sleep(for: .milliseconds(100))
+                record(Self.ms(ContinuousClock.now - t0) - 100)
+            }
+        }
+    }
+    private func record(_ value: Int) { lock.lock(); overshoot.append(value); lock.unlock() }
+
+    func finish() {
+        probe?.cancel()
+        lock.lock(); let sorted = overshoot.sorted(); lock.unlock()
+        func p(_ q: Int) -> Int { sorted.isEmpty ? -1 : sorted[min(sorted.count - 1, sorted.count * q / 100)] }
+        event("fin · planificador (exceso sobre 100 ms) muestras=\(sorted.count) p50=\(p(50)) p95=\(p(95)) máx=\(sorted.last ?? -1)")
+    }
+}
 
 /// Espera activa a una condición (las transacciones «vivas» dependen de compuertas, no de tiempos).
 private func eventually(_ timeout: Duration = .seconds(10), _ condition: () async -> Bool) async -> Bool {

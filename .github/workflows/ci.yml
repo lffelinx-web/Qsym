@@ -70,7 +70,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [base, r3x, i2, i6]
+        mode: [base, r3cmp, i2, i6, i17s, i17c, i17b]
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       FIREBASE_TOOLS_VERSION: 15.38.1

@@ -3,13 +3,18 @@
 # investigation/i3-tcp-proxy. Uso: i3-investigation.sh <udid> <modo>
 #   base : R1, R1b, R2, R5–R7; R3 y R4 aisladas; 10 repeticiones de red y 10 de persistencia.
 #   r3x  : experimento de concurrencia controlada (original/corregido × 1, 3, 10, 50, 200).
-#   i2   : 30 repeticiones aisladas de PersistenceIntegrationTests con la traza de I-2.
-#   i6   : 20 repeticiones aisladas de QSymInfrastructureTests (sin emulador).
+#   i2   : 30 repeticiones aisladas de PersistenceIntegrationTests (trazas de I-2 e I-8).
+#   i6   : 30 repeticiones aisladas de QSymInfrastructureTests con la traza de I-6 (sin emulador).
+#   r3cmp: R3 frente a R3X corregido-200, 5 + 5 en el mismo equipo, orden alternado.
+#   i17s : 30 repeticiones de identitySwitchInSameInstance (I-1), cada una en su proceso.
+#   i17c : 30 repeticiones de cacheIsolation (I-7), cada una en su proceso.
+#   i17b : 10 repeticiones de todos los objetivos, como la CI normal (I-1/I-7 en la suite completa).
+# Cada repetición tiene un límite global (§17.1); al superarlo se guardan diagnósticos y cuenta como fallo.
 # Registra TODAS las ejecuciones en build/ci/i3-<modo>/summary.txt, sin descartar ninguna, y la carga
 # del equipo cada 5 s en load.txt. Nunca contacta proyectos reales (emulador demo-qsym).
 set -uo pipefail
 udid="${1:?UDID requerido}"
-mode="${2:?modo requerido (base|r3x|i2|i6)}"
+mode="${2:?modo requerido (base|r3x|r3cmp|i2|i6|i17s|i17c|i17b)}"
 phase="$(git log -1 --format=%s)"
 FIREBASE_TOOLS_VERSION="${FIREBASE_TOOLS_VERSION:-15.38.1}"
 out="build/ci/i3-${mode}"
@@ -19,16 +24,20 @@ export TEST_RUNNER_QSYM_INTEGRATION=1
 export TEST_RUNNER_QSYM_EMULATOR_HOST=127.0.0.1
 export TEST_RUNNER_QSYM_OPERATION_TIMEOUT_SECONDS=60
 export I3_UDID="$udid" I3_OUT="$out" I3_MODE="$mode"
+# Presupuesto: 225 min desde aquí (el trabajo tiene 240 y necesita margen para guardar registros).
+export I3_DEADLINE=$(( $(date +%s) + 225 * 60 ))
 
 common=(-project QSym.xcodeproj -scheme QSym -derivedDataPath build/DerivedData
         -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile
         -destination "platform=iOS Simulator,id=$udid")
 extra=()
 # Cada trabajo experimental compila solo lo suyo (aislados entre sí; la suite normal no contiene nada de esto):
-#   base → R3/R4 (QSYM_I3_LOAD_TESTS) · r3x → experimento R3X y proxy original (QSYM_I3_EXPERIMENT).
+#   base → R3/R4 (QSYM_I3_LOAD_TESTS) · r3x → experimento R3X y proxy original (QSYM_I3_EXPERIMENT)
+#   r3cmp → ambos (compara R3 con R3X) · i2, i6, i17s, i17c, i17b → nada (compilación normal).
 case "$mode" in
   base) extra=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) QSYM_I3_LOAD_TESTS') ;;
   r3x)  extra=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) QSYM_I3_EXPERIMENT') ;;
+  r3cmp) extra=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) QSYM_I3_LOAD_TESTS QSYM_I3_EXPERIMENT') ;;
 esac
 
 echo "== I-3 · modo: ${mode} · fase: ${phase} · commit: $(git rev-parse --short HEAD)" | tee "$out/summary.txt"
@@ -54,8 +63,8 @@ has() { [[ -n "$bundle" ]] && grep -raqF "$1" "$bundle"; }
 compiled_ok=1
 for suite in "I-3 · R3 · Carga (aislada)" "I-3 · R4 · Reapertura (aislada)" "I-3 · R3X · Concurrencia controlada (experimento)"; do
   want=no
-  [[ "$mode" == base && "$suite" != *R3X* ]] && want=yes
-  [[ "$mode" == r3x && "$suite" == *R3X* ]] && want=yes
+  [[ ( "$mode" == base || "$mode" == r3cmp ) && "$suite" != *R3X* ]] && want=yes
+  [[ ( "$mode" == r3x || "$mode" == r3cmp ) && "$suite" == *R3X* ]] && want=yes
   got=no; has "$suite" && got=yes
   echo "compilado «${suite}»: ${got} (esperado: ${want})" | tee -a "$out/summary.txt"
   [[ "$got" == "$want" ]] || compiled_ok=0

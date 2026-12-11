@@ -96,25 +96,34 @@ struct SecurityIsolationIntegrationTests {
 
     @Test("Otra identidad en la misma instancia del SDK: la caché del SDK de la anterior no se emite, el servidor deniega y su caché propia queda vacía")
     func identitySwitchInSameInstance() async throws {
-        let a = try await PersistenceIntegrationTests.peer("swa", proxied: false)
-        let b = try await PersistenceIntegrationTests.peer("swb", proxied: false)
-        let cid = try await PersistenceIntegrationTests.conversation(a, b)
+        // I-1 · traza por llamada (solo medidas): mismas llamadas, plazos y comprobaciones; un error
+        // se registra con su tipo completo y se vuelve a lanzar igual (I3-COMPARATIVE §16.3).
+        let trace = EvidenceTrace("I-17 cambio")
+        let probe = SchedulerProbe(); probe.start()
+        defer { print("EVIDENCIA I-17 cambio · fin de la prueba · \(probe.stopSummary())") }
+        trace.event("inicio")
+        let a = try await trace.step("par A") { try await PersistenceIntegrationTests.peer("swa", proxied: false) }
+        let b = try await trace.step("par B") { try await PersistenceIntegrationTests.peer("swb", proxied: false) }
+        let cid = try await trace.step("conversación") { try await PersistenceIntegrationTests.conversation(a, b) }
         var ids: [MessageID] = []
-        for i in 0..<3 { ids.append(try await Self.send("de A para B \(i)", from: a, in: cid)) }
+        for i in 0..<3 { ids.append(try await trace.step("envío \(i + 1) de A") { try await Self.send("de A para B \(i)", from: a, in: cid) }) }
 
         // B recibe con un listener: la caché del SDK de esta instancia tiene A–B.
         let bCache = FileMessageCache(identityDirectory: b.directory)
         let bSync = ConversationSynchronizer(conversation: cid, repository: b.repository, cache: bCache)
         let bRun = Task { await bSync.run() }
-        let received = await Self.eventually { await bCache.all(cid).map(\.id) == ids }
+        let received = await trace.step("B recibe los 3") { await Self.eventually { await bCache.all(cid).map(\.id) == ids } }
+        trace.event("B recibe los 3 · resultado=\(received)")
         #expect(received)
         bRun.cancel()
         try await Task.sleep(for: .milliseconds(500))
 
         // Misma instancia de Firebase: cierre de sesión y nueva identidad C (otro usuario anónimo).
-        try b.services.auth.signOut()
+        try trace.syncStep("cierre de sesión de B") { try b.services.auth.signOut() }
         let identities = FirebaseIdentityRepository(services: b.services)
-        let c = try await identities.createIdentity(username: try Clients.username("c4swc"), displayName: DisplayName("C4 C"))
+        let c = try await trace.step("creación de la identidad C") {
+            try await identities.createIdentity(username: try Clients.username("c4swc"), displayName: DisplayName("C4 C"))
+        }
         #expect(c.qsymID != b.id)
         let cDirectory = try LocalMessagingStorage.directory(for: c.qsymID, root: b.directory.deletingLastPathComponent())
         let cCache = FileMessageCache(identityDirectory: cDirectory)
@@ -127,11 +136,14 @@ struct SecurityIsolationIntegrationTests {
         #expect(await cCache.all(cid).isEmpty, "La caché propia de C no recibe nada de A–B")
         #expect(await raw.isEmpty, "La caché del SDK (que sí tiene A–B) nunca se emite a C")
         let status = await cSync.status
+        trace.event("estado del sincronizador de C · \(status)")
         #expect(status == .offline(.notAllowed), "El servidor deniega a C: \(status)")
+        trace.event("página de C · inicio")
         do throws(MessagingError) {
             _ = try await b.repository.page(in: cid, after: nil, limit: 10)
             Issue.record("C no debía leer A–B")
         } catch {
+            trace.event("página de C · error esperado \(String(reflecting: error))")
             #expect(error == .notAllowed)
         }
         // La caché propia de B sigue intacta y separada.
