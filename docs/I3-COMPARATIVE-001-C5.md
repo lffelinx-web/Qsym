@@ -625,3 +625,193 @@ La única interacción añadida es esa lectura de la caché propia cada 10 s (un
 - el producto;
 - la infraestructura de pruebas;
 - los criterios de aceptación de First Connection.
+
+## 18. Fase 4 · Resultados (ejecución 48833534518, commit `d2d302b`)
+
+Ejecución sobre la rama aislada `investigation/i3-tcp-proxy`. Nada se incorporó a First Connection ni a `main`. No se modificó `QSymKit/Sources`, Firebase, las protecciones, los secretos ni las variables.
+
+### 18.1 Estado de los trabajos
+
+| Trabajo | Conclusión | Motivo |
+|---|---|---|
+| `windows` | correcto | — |
+| `ios` | cancelado por GitHub (intento 1) | «The job was not acquired by Runner… even after multiple attempts»: **no se ejecutó**. Relanzado con autorización (intento 2): ver §18.9 |
+| `i17c` | cancelado por GitHub (intento 1) | Igual que `ios`: **no se ejecutó**. Relanzado con autorización: ver §18.9 |
+| `r3cmp` | fallo | Solo por el falso negativo de la comprobación de lo compilado (rc=97, §18.2); sus 10 repeticiones se verificaron y terminaron bien |
+| `base` | fallo | rc=97 (mismo falso negativo) y **persistencia-5 colgada** (rc=124, I-8, §18.4) |
+| `i2` | correcto | 30/30 (+1 de verificación de la selección) |
+| `i6` | fallo | i6-15: fallo de `relaunchWithPending` (I-9, §18.6) |
+| `i17s` | correcto | 30/30 (+1 de verificación) |
+| `i17b` | fallo | Pruebas de interfaz en las repeticiones 2–10 (error del diseño de la batería, §18.8), R2 en i17b-2 (I-11) y `foreignNeverSent` en i17b-4 (I-10) |
+
+Ninguna repetición se dio por buena sin la verificación de ejecución:
+- número de pruebas en el registro y en el `xcresult`;
+- 0 omitidas;
+- evidencia presente.
+
+`QSYM_REQUIRE_NO_SKIPS=1` no se tocó. Las liberaciones entre repeticiones (procesos, listeners y conexiones con el emulador) dieron 0/0/0 en todos los casos, incluida la repetición siguiente al cuelgue.
+
+### 18.2 Opción A · verificación (y error propio en la comprobación de lo compilado)
+
+**Error propio.** La comprobación de lo compilado de `d2d302b` buscaba con `grep` el nombre visible de las suites dentro del paquete y respondió «no» para R3, R4 y R3X en todos los modos. En `r3cmp` y en `base` esas suites **sí** se compilaron y se ejecutaron. Por eso esos dos trabajos figuran como fallo (rc=97) y, en los demás modos, ese «no» no demuestra nada. Queda corregido en el commit `2023f23`, que todavía no se ha ejecutado en la CI:
+- lee los símbolos definidos (`nm -U`) de los binarios Mach-O del paquete;
+- busca los nombres de tipo (`TCPToggleProxyR3Tests`, `TCPToggleProxyR4Tests`, `I3ConcurrencyExperiment`);
+- usa un control positivo (`TCPToggleProxyTests`, que se compila siempre): si no aparece, la comprobación se declara no válida y cuenta como fallo.
+
+**Evidencia directa de esta ejecución**, independiente de esa comprobación:
+- `build.log`: `base` se compiló con `SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) QSYM_I3_LOAD_TESTS`, `r3cmp` con `QSYM_I3_LOAD_TESTS QSYM_I3_EXPERIMENT` y el resto sin ninguna de las dos.
+- `base`: R3 y R4 se **compilaron y ejecutaron**, con una prueba cada uno, 0 omitidas en el registro y en el `xcresult`, y su evidencia presente:
+  - **R3**: 200 proxys, 0 errores, 0 con puerto 0, creación p50 794 / p95 880 / máx. 891 ms, 200 listeners liberados en 207 ms;
+  - **R4**: 100 ciclos, 0 fallos, reapertura p50 111 / p95 144 / máx. 625 ms.
+- `i17b`: las 10 baterías completas (todos los objetivos) ejecutaron 289 pruebas con 0 omitidas y **no iniciaron ninguna prueba R3 ni R4**, como corresponde a la opción A fuera de `base`.
+
+Queda pendiente la confirmación en el trabajo `ios` (§18.9).
+
+### 18.3 R3 frente a R3X corregido-200 (mismo equipo, orden alternado)
+
+| Par | Primero | R3 | R3X corregido-200 |
+|---|---|---|---|
+| 1–5 | alternado | 5/5 sin errores (creación p50 906–2315 ms) | 4/5 limpias; la 2.ª: 182/200 tiempos agotados (18 listos; loadavg 198 antes) |
+
+Los tiempos agotados masivos aparecen en las dos variantes, de forma episódica:
+- en la fase 3, R3 aislada falló 196/200;
+- aquí, R3X falló una vez y R3 en `base` dio 0/200.
+
+La diferencia de procedimiento entre R3 y R3X no los explica. **No se atribuyen a la carga**: el loadavg previo fue alto también en repeticiones limpias (528 antes de R3 en `base`, con 0 errores).
+
+### 18.4 I-8 · Punto exacto de bloqueo (evidencia directa)
+
+Reaparición: `base`, persistencia-5. `accumulatedThreeHundred` superó el límite de 1800 s y se tomaron diagnósticos antes de terminarla. Se ejecutó 50 veces en esta fase (30 en `i2`, 10 en persistencia y 10 en `i17b`): **49 terminaron y 1 se colgó**.
+
+**Traza.** Todos los pasos terminaron en menos de 9 s:
+- pares;
+- conversación;
+- 300 envíos;
+- reapertura;
+- espera de sincronización «terminada · al día=true».
+
+Después no aparece ni «lectura de la caché de B · inicio» ni el cierre de la prueba. Entre ambos puntos solo hay `running.cancel()`, la cancelación de la tarea que consume el sincronizador.
+
+**Pilas de `sample` (5 s, 2372 muestras, todas idénticas).** Muestran un ciclo de bloqueo entre dos hilos.
+
+| Hilo | Dónde está | Qué espera |
+|---|---|---|
+| Cooperativo (la prueba) | `running.cancel()` → `swift_task_cancelImpl` (tiene el **cerrojo de estado de la tarea**) → `AsyncStream._Storage.cancel` → `onTermination` → closure #2 de `FirestoreMessageRepository.live(in:after:)` → `QueryListenerRegistration::Remove()` | Un `std::recursive_mutex` de Firestore (`__psynch_mutexwait`) |
+| Principal | Firestore entrega una instantánea en la cola principal (`AsyncEventListener::OnEvent` → `addSnapshotListener`) → closure #1 de `live(in:after:)`, línea 329 → `continuation.yield` → reanudación de la tarea consumidora (`flagAsAndEnqueueOnExecutor` → `withStatusRecordLock`) | El cerrojo de estado de esa misma tarea (`__ulock_wait2`) |
+
+**Qué está demostrado y qué no:**
+- Está demostrado que el hilo principal espera el cerrojo de estado que tiene la cancelación.
+- Que el mutex por el que espera `Remove()` lo tenga el hilo principal mientras ejecuta el callback **se infiere, no se ve**: `sample` no muestra los propietarios de los cerrojos. Es el único hilo que está dentro de la entrega de Firestore.
+- Con esa inferencia, el resultado es un bloqueo mutuo: el hilo principal queda detenido de forma permanente y la prueba nunca termina.
+
+**Código implicado.** Es **código de producción**: `Packages/QSymKit/Sources/QSymInfrastructure/Firebase/FirestoreMessageRepository.swift`. `onTermination` llama a `registration.remove()` de forma síncrona. `ConversationSynchronizer` (`QSymMessaging`, línea 149) consume ese flujo en la app. No se ha modificado nada, por la restricción vigente.
+
+**GOAWAY y la instancia residual.** No son necesarios para el bloqueo:
+- persistencia-5 tuvo `goaway=0`, `token_rechazado=0` y 7 instancias vivas al empezar;
+- en toda la fase 4, con 50 ejecuciones, no hubo ningún GOAWAY ni ningún token rechazado.
+
+**Instancias de Firebase.** Nunca se eliminan dentro del proceso de pruebas. Se acumulan:
+- de 7 a 9 en las suites aisladas;
+- de 94–98 a 100 en las baterías completas.
+
+Es una fuga de la infraestructura de pruebas. No se ha relacionado con ningún fallo.
+
+### 18.5 I-2 (30 repeticiones con límite)
+
+- 30/30 correctas, más la de verificación, sin incidencias, GOAWAY ni reintentos de pares.
+- Puesta al día de los 300 entre 2,5 y 6,0 s, incluidos 2 s sin red.
+
+I-2 no se reprodujo. **No se declara resuelta.**
+
+### 18.6 I-6 (30 repeticiones) y fallo nuevo I-9
+
+- Las tres pruebas instrumentadas (`lostConfirmation`, `lateReceiptAfterFailed` y `lateErrorDiscarded`) no fallaron en 30 repeticiones de `i6` ni en las 10 de `i17b`.
+- Retraso máximo del planificador sobre 100 ms: 970 ms.
+
+**I-6 no se declara resuelta.**
+
+**I-9 (nueva).** En i6-15 falló `relaunchWithPending` (`SyncEngineTests.swift:179`), con la condición `server == ids && repo.storeCalls == ids`:
+- el servidor tenía exactamente los 20 mensajes y en orden;
+- pero la lista de llamadas a `store` no coincidía.
+
+La prueba no registra el contenido de `storeCalls`, así que no se sabe si hubo una llamada de más, otro orden o una llamada del motor anterior. No estaba entre las 6 pruebas de la primera aparición de I-6 y no se le atribuye causa.
+
+### 18.7 I-1 e I-7
+
+| | Ejecuciones con traza | Fallos | Errores registrados por la traza |
+|---|---|---|---|
+| I-1 `identitySwitchInSameInstance` | 40 (30 en `i17s` + 10 en `i17b`) | 0 | 0 |
+| I-7 `cacheIsolation` | 49 (persistencia, `i2` e `i17b`; la de persistencia-5 no llegó) | 0 | 0 |
+
+Pasos más lentos:
+- **I-1**: par A, 9,5 s como máximo;
+- **I-7**: par A, 1,3 s como máximo.
+
+Ninguna de las dos se reprodujo. **No se declaran resueltas.** El trabajo aislado de I-7 (`i17c`) está pendiente (§18.9).
+
+### 18.8 i17b · error del diseño de la batería y fallos nuevos I-10 e I-11
+
+**Error propio de diseño.** Las 5 pruebas de interfaz pasaron en i17b-1 y fallaron en las 9 repeticiones siguientes. `test01a` falló en «Primer arranque: se espera la pantalla de creación» y las otras cuatro, en cadena: tres no encontraron la identidad creada en `test01a` y la cuarta (`test03`) no vio la conversación. La batería repite todos los objetivos sobre el mismo simulador sin restablecerlo, y `test01a` exige un primer arranque. Es coherente con que la identidad de la repetición anterior persista en el simulador. En la CI normal, el simulador es nuevo en cada ejecución. **No es una incidencia del producto ni de First Connection.** Esas 9 repeticiones no valen para las pruebas de interfaz; para el resto de objetivos sí, porque se verificaron con 289 pruebas y 0 omitidas.
+
+**I-10 (nueva).** i17b-4, `foreignNeverSent` (`SyncEngineTests.swift:288`). Tras una pausa fija de 200 ms, `storeCalls` estaba vacío y se esperaba el mensaje propio. No estaba entre las pruebas de I-6 y no se le atribuye causa.
+
+**I-11 (nueva).** i17b-2, R2 de `TCPToggleProxyTests` (`:67`): «eco no listo en 5 s». El servidor de eco de la infraestructura de pruebas (un `NWListener`) no llegó a `.ready`. El síntoma es parecido al de I-3, pero el objeto es otro y no se le atribuye la misma causa.
+
+### 18.9 Relanzamientos autorizados (`ios` e `i17c`, mismo commit `d2d302b`)
+
+**`ios` (intento 2, trabajo 150251729798): fallo.**
+- 289 pruebas, 288 correctas, 1 fallida y **0 omitidas**.
+- `summarize-tests.sh` con `QSYM_REQUIRE_NO_SKIPS=1` ya no encuentra omisiones. Antes fallaba porque R3 y R4 se omitían en este trabajo; con la opción A esas pruebas no están y ninguna prueba de `test-cases.json` es de R3, R4 ni R3X.
+- **Con esto queda verificada la opción A en el trabajo `ios`**: no se compilan R3 ni R4, no hay omisiones y el control sigue activo.
+- R3 y R4 siguen siendo obligatorias para aceptar I-3; se ejecutaron en `base` (§18.2).
+
+El único fallo es **R2** de `TCPToggleProxyTests` (`:67`): «el proxy no llegó a .ready (timeout, 5056 ms)». Es el síntoma de I-3 en el propio proxy y se registra como **reaparición de I-3** en el flujo normal de la CI, después de la opción A. Como cualquier fallo, el trabajo cuenta como fallido.
+
+Los pasos posteriores a las pruebas (ensayo de reglas, C0–C4 y Q3) quedaron omitidos por ese fallo, como establece el workflow. No se ejecutaron y **no cuentan como satisfactorios**.
+
+**`i17c` (intento 3, trabajo 150272724752): correcto.**
+- La selección individual de `cacheIsolation` se verificó en la 1.ª repetición: 1 prueba, 0 omitidas en el registro y en el `xcresult`.
+- Después, 30/30 correctas, sin errores en la traza y con liberaciones 0/0/0.
+- El paso más lento fue la creación del par A, con 18,3 s como máximo. Queda dentro del límite de la operación (60 s), pero es el mayor observado.
+
+I-7 no se reprodujo: 0 fallos en 79 ejecuciones (§18.7 y estas 30). **No se declara resuelta.**
+
+### 18.10 Clasificación de las incidencias por impacto potencial
+
+Criterios:
+- **Alto**: hay evidencia directa de un defecto que podría afectar a la app o al criterio.
+- **Medio**: el efecto es posible pero no está demostrado.
+- **Bajo**: el efecto sería limitado aunque se confirmara.
+- **Ninguno conocido**: no hay relación demostrada con el producto.
+
+«Sin causa demostrada» significa exactamente eso.
+
+| Incidencia | Producto | Infraestructura de pruebas | Criterios de aceptación de First Connection |
+|---|---|---|---|
+| **I-8** `accumulatedThreeHundred` colgada | **Alto.** Ciclo de bloqueo observado en las pilas, en código de producción (`FirestoreMessageRepository.live(in:after:)`, consumido por `ConversationSynchronizer`). Si ocurre en la app, el hilo principal queda bloqueado. Que el hilo principal tenga el mutex de Firestore se infiere. 1 de 50 en esta fase | **Alto.** Cuelga el proceso de pruebas hasta el límite | **Alto.** Afecta a la recepción en vivo y a la puesta al día (C3). Debe resolverse antes de aceptar |
+| **I-2** más intentos abandonados y transacciones vivas de lo esperado | **Medio.** Si fuera real, el motor superaría su límite de transacciones vivas. Sin causa demostrada; 0 de 30 en esta fase | Medio | Medio. Afecta a C3 (sin duplicados, intentos acotados) |
+| **I-9** `relaunchWithPending`: llamadas a `store` distintas de lo esperado | **Medio.** El estado del servidor era correcto, pero podría haber un envío repetido o desordenado al relanzar. Sin causa demostrada; no se sabe qué contenía `storeCalls` | Medio | Medio. Afecta a «se envía una sola vez» tras un relanzamiento |
+| **I-1** `identitySwitchInSameInstance` → `.outcomeUnknown` | **Medio.** `.outcomeUnknown` es un resultado real del código de producción y puede verlo el usuario. Sin causa demostrada; 0 de 40 en esta fase | Medio | Medio. Afecta a la evidencia del cambio de identidad (aislamiento) |
+| **I-7** `cacheIsolation` → `.outcomeUnknown` | **Medio.** Igual que I-1. 0 de 79 en esta fase | Medio | Medio. Afecta a la evidencia del criterio 8 (aislamiento de la caché) |
+| **I-6** esperas de `SyncEngineTests` (6 pruebas originales) | Medio o bajo. Prueban el motor de producción con un doble del repositorio; no se ha demostrado si falla la prueba o el motor. 0 de 40 en esta fase | Medio | Bajo o medio. Afecta a la evidencia de C3 |
+| **I-10** `foreignNeverSent` | Bajo. La prueba usa una pausa fija de 200 ms (es un hecho, no una causa demostrada) | Medio | Bajo |
+| **I-5** 4 pruebas de identidad y red con `.timedOut` a los 63–67 s | Medio o bajo. Sin causa demostrada | Medio | Medio. Afecta a la evidencia de identidad y red |
+| **I-3** el proxy de pruebas no llega a `.ready` (reaparece en `ios`, R2) | **Ninguno conocido.** `TCPToggleProxy` solo existe en las pruebas | **Alto.** Reaparece en la CI normal y los tiempos agotados masivos son episódicos en R3 y R3X | **Alto en el proceso.** La CI no queda en verde. I-3 sigue sin aceptarse y R3/R4 siguen siendo obligatorias |
+| **I-11** el servidor de eco de las pruebas no llega a `.ready` | Ninguno conocido. Solo existe en las pruebas | Medio | Bajo. Mismo efecto en la CI que I-3 |
+| **I-4** XCUITest «Failed to get background assertion» | Ninguno conocido | Medio | Bajo. Afecta a la evidencia de la interfaz |
+
+Además (no son incidencias del producto):
+- **Fuga de instancias de Firebase en el proceso de pruebas** (hasta 100). No se ha relacionado con ningún fallo.
+- **Errores propios de esta fase:**
+  - la comprobación de lo compilado, ya corregida en `2023f23`;
+  - las pruebas de interfaz en `i17b`, porque la batería no restablece el simulador.
+
+### 18.11 Propuestas (pendientes de autorización; no se ejecuta nada)
+
+1. **I-8: corregir el código de producción.**
+   - La cancelación no debería llamar a `registration.remove()` de forma síncrona: podría hacerse en otra cola, fuera del cerrojo de estado de la tarea.
+   - Añadir una prueba de regresión que cancele mientras Firestore entrega una instantánea.
+   - Requiere autorización expresa para modificar `QSymKit` (`QSymInfrastructure`).
+2. **I-9:** registrar en la prueba el contenido de `storeCalls` cuando la comprobación falle. Solo código de pruebas.
+3. **`i17b`:** si se autoriza otra batería, restablecer el simulador entre repeticiones o ejecutar las pruebas de interfaz aparte.
+4. **No relanzar más baterías** hasta tener nueva instrumentación o un cambio que se pueda evaluar: las de esta fase ya no aportan evidencia nueva sobre I-1, I-2, I-6 ni I-7.
