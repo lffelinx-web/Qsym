@@ -815,3 +815,79 @@ Además (no son incidencias del producto):
 2. **I-9:** registrar en la prueba el contenido de `storeCalls` cuando la comprobación falle. Solo código de pruebas.
 3. **`i17b`:** si se autoriza otra batería, restablecer el simulador entre repeticiones o ejecutar las pruebas de interfaz aparte.
 4. **No relanzar más baterías** hasta tener nueva instrumentación o un cambio que se pueda evaluar: las de esta fase ya no aportan evidencia nueva sobre I-1, I-2, I-6 ni I-7.
+
+## 19. C5 · Estabilización: corrección de I-8 e instrumentación de I-9 (autorizadas por LF’AZ)
+
+**Alcance de la autorización.** Excepción limitada a la restricción sobre el código de producción:
+- solo `Packages/QSymKit/Sources/QSymInfrastructure/Firebase/FirestoreMessageRepository.swift`;
+- solo para corregir I-8;
+- solo en `investigation/i3-tcp-proxy`.
+
+No se modifica ningún otro componente de producción. Nada se incorpora a First Connection ni a `main`.
+
+### 19.1 Corrección de I-8 (documentada antes de ejecutarla en la CI)
+
+**Cambio.** `live(in:after:)` ya no llama a `registration.remove()` dentro de `onTermination`. Un `LiveListenerLifecycle`, uno por flujo:
+- **instala la terminación antes de crear el listener**, para cubrir también una terminación temprana;
+- **retira el listener exactamente una vez**: un `Mutex` toma la acción de retirada una sola vez, aunque haya varias terminaciones, terminaciones concurrentes o una terminación anterior al registro;
+- **no bloquea al terminar**: la retirada se programa en una cola serie propia (`com.lfaz.qsym.messages.listener-release`). `terminate()` no la ejecuta en el hilo que cancela ni la espera, y así se rompe el ciclo de §18.4;
+- **descarta los callbacks tardíos**: si el flujo ya terminó, el callback no entrega nada (`isTerminated`). Las métricas de consumo se siguen registrando igual que antes.
+
+Queda una ventana: la terminación puede llegar justo después de la comprobación. En ese caso `yield` sobre un flujo terminado no tiene efecto, y la terminación ya no espera a Firestore.
+
+**Lo que no cambia:** la consulta, el orden, el filtro de instantáneas (`emission(for:in:)`), el mapeo de errores, la finalización con error y el aislamiento por identidad y conversación (cada flujo tiene su propia consulta y su propio ciclo de vida).
+
+**Mismo patrón fuera de la autorización.** `FirestoreConversationRepository.swift:159` (`conversations(of:)`, consumido por `ConversationViewModels`) también llama a `box.registration.remove()` dentro de `onTermination`. **No se ha modificado.** Queda registrado como riesgo del mismo tipo, pendiente de autorización.
+
+### 19.2 Pruebas
+
+1. **Unitarias deterministas, sin Firebase** (`LiveListenerLifecycleTests`, 7 pruebas en `QSymInfrastructureTests`). Comprueban que la retirada:
+   - ocurre una sola vez con 64 terminaciones en paralelo;
+   - ocurre una sola vez si la terminación llega antes del registro;
+   - es independiente entre ciclos de vida;
+   - no ocurre sin terminación.
+
+   También comprueban la detección de callbacks tardíos y que `terminate()` no espera a la retirada. Dos de ellas modelan el ciclo de §18.4 con dos hilos y un cerrojo que representa el mutex de Firestore, y comparan los dos comportamientos:
+   - **retirada síncrona (anterior):** se debe detectar el bloqueo;
+   - **`LiveListenerLifecycle`:** no debe haber bloqueo y debe haber una sola retirada.
+2. **Regresión contra el emulador** (`LiveCancellationIntegrationTests.cancelDuringDelivery`):
+   - 300 mensajes previos y un cliente que escribe sin parar;
+   - 120 ciclos de abrir el flujo, esperar la primera entrega y cancelar tras un retardo fijo distinto en cada ciclo (0–79 ms);
+   - la cancelación, en un hilo propio con un vigilante de 15 s: si no vuelve, se registra `EVIDENCIA I-8 regresión · BLOQUEO` y se aborta el proceso, porque un hilo principal bloqueado no se puede recuperar;
+   - al final: todas las retiradas terminadas y un flujo nuevo igual a la línea temporal del servidor, sin pérdidas ni mensajes de otra conversación.
+
+   Forma parte de la suite de integración normal.
+3. **Comparación anterior/posterior en el mismo equipo** (modo `i8cmp`):
+   - se compila además una variante anterior, en una carpeta aparte: el archivo de `d2d302b` (retirada síncrona) más la definición, sin usar, de `LiveListenerLifecycle`, que las pruebas necesitan para compilar;
+   - el archivo se restaura y se comprueba que vuelve a ser idéntico al del commit;
+   - 5 ejecuciones con la corrección y 5 con la variante anterior, alternando el orden; la 1.ª verifica la selección individual.
+   - Las ejecuciones de la variante anterior se registran como `rc_control` con su veredicto. Si no se bloquea en ninguna de las 5, el resultado es `rc=94`: la prueba no habría demostrado que discrimina, y cuenta como fallo.
+4. **`accumulatedThreeHundred`** (modo `i8acc`): 30 repeticiones aisladas con la corrección y la selección verificada.
+
+   Antes se colgó 1 vez de 50 (fase 4) y 1 de 2 (fase 3). Con 30 repeticiones no se puede demostrar estadísticamente la ausencia del bloqueo. La demostración la dan las pruebas 1 a 3; esta comprueba que la prueba original sigue correcta.
+
+### 19.3 I-9 · Instrumentación (solo pruebas; el motor no cambia)
+
+En `relaunchWithPending`, cada motor («antes» y «después» del relanzamiento) recibe un envoltorio de pruebas (`I9TaggedRepository`). El envoltorio etiqueta cada `store` y lo reenvía al mismo doble, con las mismas respuestas y el mismo orden.
+
+Siempre se imprime `EVIDENCIA I-9 · llamadas a store=…`. Si la comprobación (sin cambios) falla, se imprime el detalle:
+- orden y cantidad de llamadas;
+- identificadores sintéticos (ULID de la prueba);
+- motor de cada llamada, posición esperada, tiempos y resultado;
+- repetidos, ausentes, no esperados y primera diferencia de orden;
+- hitos de la prueba (motor «antes» detenido, red disponible, `waitUntilIdle`).
+
+No se registran cuerpos de mensaje, credenciales ni tokens.
+
+### 19.4 Verificador de lo compilado (`2023f23`)
+
+El modo `compcheck` compila las 4 configuraciones en el mismo equipo: normal, R3/R4, R3X y ambas. En cada una exige el control positivo y el resultado esperado de los tres tipos. Después vuelve a la compilación normal, la comprueba otra vez y ejecuta `QSymInfrastructureTests`: 101 pruebas, 0 omitidas, con la línea de I-9.
+
+### 19.5 Ejecución
+
+Una ejecución de la CI en la rama aislada, con estos trabajos:
+- `compcheck`, `i8cmp` e `i8acc`;
+- el trabajo normal `ios`, con `QSYM_REQUIRE_NO_SKIPS=1` y la regresión de I-8 dentro de la suite;
+- el trabajo de Windows.
+
+No se repiten las baterías de I-1, I-2, I-6 ni I-7. Los resultados se añadirán en §19.6.

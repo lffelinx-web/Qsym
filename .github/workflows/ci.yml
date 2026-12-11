@@ -57,11 +57,11 @@ jobs:
           retention-days: 30
 
   # I-3 · Solo en la rama aislada investigation/i3-tcp-proxy (docs/I3-COMPARATIVE-001-C5.md §10–§11).
-  # Cuatro trabajos independientes (cada uno en su propio equipo):
-  #   base: R1, R1b, R2, R5–R7; R3 y R4 aisladas; 10 repeticiones de red y de persistencia.
-  #   r3x : experimento de concurrencia controlada de R3 (original/corregido × 1, 3, 10, 50, 200).
-  #   i2  : 30 repeticiones aisladas de persistencia con la traza de I-2.
-  #   i6  : 20 repeticiones aisladas de QSymInfrastructureTests.
+  # Trabajos de esta fase (§19), cada uno en su propio equipo; los modos anteriores siguen en
+  # scripts/ci/i3-investigation.sh pero no se ejecutan sin una autorización nueva:
+  #   compcheck: verificador de lo compilado (commit 2023f23) en las 4 configuraciones + QSymInfrastructureTests.
+  #   i8cmp    : regresión de I-8 con la corrección y con la variante anterior, 5 + 5 alternadas.
+  #   i8acc    : 30 repeticiones aisladas de accumulatedThreeHundred con la corrección.
   i3-investigation:
     name: I-3 · Investigación (${{ matrix.mode }})
     if: github.ref == 'refs/heads/investigation/i3-tcp-proxy'
@@ -70,7 +70,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [base, r3cmp, i2, i6, i17s, i17c, i17b]
+        mode: [compcheck, i8cmp, i8acc]
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       FIREBASE_TOOLS_VERSION: 15.38.1

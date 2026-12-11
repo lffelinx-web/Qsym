@@ -7,7 +7,8 @@
 # Una repetición que lo supera se registra como fallo «COLGADA» (rc=124) tras guardar diagnósticos.
 set -uo pipefail
 out="${I3_OUT:?}"; udid="${I3_UDID:?}"; mode="${I3_MODE:?}"
-common=(-project QSym.xcodeproj -scheme QSym -derivedDataPath build/DerivedData
+# La carpeta de compilación se elige en cada ejecución (I3_DERIVED): i8cmp compara dos compilaciones.
+common=(-project QSym.xcodeproj -scheme QSym
         -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile
         -destination "platform=iOS Simulator,id=$udid")
 host_bundle="com.lfaz.qsym.integration-host"
@@ -17,6 +18,7 @@ LIMIT_FULL="${I3_LIMIT_FULL:-2400}"
 # Presupuesto del trabajo: fijado por i3-investigation.sh (225 min; el trabajo tiene 240).
 deadline="${I3_DEADLINE:?}"
 selection_ok=0
+control_reproduced=0
 
 now() { date +%s; }
 
@@ -83,10 +85,11 @@ released() {
 #   objetivo: Objetivo[/Suite[/prueba()]] o «-» para todos los objetivos (como la CI normal).
 #   evidencias: líneas obligatorias separadas por «|»; si falta alguna, rc=99.
 #   pruebas exigidas: número exacto (rc=98 si no consta) o «*» (cualquiera, pero 0 omitidas).
-#   clase de límite: single (por defecto) o full.
+#   clase de límite: single (por defecto) o full; «control» (límite single) es la variante anterior
+#   de i8cmp: se espera que falle, su resultado se registra como rc_control y su veredicto aparte.
 run() {
   local label="$1" only="$2" required="${3:-}" expected="${4:-}" kind="${5:-single}"
-  local start=$SECONDS rc load limit remaining xpid hung=0 sel=()
+  local start=$SECONDS rc load limit remaining xpid hung=0 sel=() derived="${I3_DERIVED:-build/DerivedData}"
   selection_ok=0
   limit=$LIMIT_SINGLE; [[ "$kind" == full ]] && limit=$LIMIT_FULL
   remaining=$(( deadline - $(now) - 300 ))
@@ -97,7 +100,7 @@ run() {
   [[ $remaining -lt $limit ]] && limit=$remaining
   [[ "$only" != "-" ]] && sel=(-only-testing:"$only")
   load="$(sysctl -n vm.loadavg)"
-  xcodebuild test-without-building "${common[@]}" -resultBundlePath "$out/$label.xcresult" \
+  xcodebuild test-without-building "${common[@]}" -derivedDataPath "$derived" -resultBundlePath "$out/$label.xcresult" \
     ${sel[@]+"${sel[@]}"} >"$out/$label.log" 2>&1 &
   xpid=$!
   while kill -0 "$xpid" 2>/dev/null; do
@@ -147,7 +150,18 @@ run() {
       echo "${label}: NO CONSTA SU EJECUCIÓN COMPLETA: cuenta como fallo" | tee -a "$out/summary.txt"
     fi
   fi
-  released "$label" || { [[ $rc -eq 0 ]] && rc=96; echo "${label}: SIN LIBERAR antes de la siguiente repetición: cuenta como fallo" | tee -a "$out/summary.txt"; }
+  if ! released "$label"; then
+    echo "${label}: SIN LIBERAR antes de la siguiente repetición: cuenta como fallo" | tee -a "$out/summary.txt"
+    if [[ "$kind" == control ]]; then
+      echo "${label}-liberación rc=96 · sin liberar tras la variante de control: cuenta como fallo" | tee -a "$out/summary.txt"
+    else
+      [[ $rc -eq 0 ]] && rc=96
+    fi
+  fi
+  # Variante de control (i8cmp): se espera el bloqueo; colgarse sin abortar sí cuenta como fallo.
+  if [[ "$kind" == control && $hung -eq 1 ]]; then
+    echo "${label}-colgada rc=124 · la variante de control se colgó sin que actuara el vigilante de la prueba: cuenta como fallo" | tee -a "$out/summary.txt"
+  fi
 
   local issues tests zero retries goaway streams token
   issues=$(grep -ac '✘ Test .* recorded an issue' "$out/$label.log" || true)
@@ -158,7 +172,9 @@ run() {
   goaway=$(grep -ac 'too_many_pings' "$out/$label.log" || true)
   streams=$(grep -ac 'Stream removed' "$out/$label.log" || true)
   token=$(grep -aE 'securetoken.googleapis.com' "$out/$label.log" | grep -ac 'NSErrorFailingURLStringKey' || true)
-  echo "$label rc=$rc $((SECONDS - start))s límite=${limit}s pruebas=${tests:-?} incidencias=$issues puerto0=$zero reintentos_peer=$retries goaway=$goaway flujos_cortados=$streams token_rechazado=$token · loadavg antes: $load" | tee -a "$out/summary.txt"
+  local key=rc
+  [[ "$kind" == control ]] && key=rc_control
+  echo "$label ${key}=$rc $((SECONDS - start))s límite=${limit}s pruebas=${tests:-?} incidencias=$issues puerto0=$zero reintentos_peer=$retries goaway=$goaway flujos_cortados=$streams token_rechazado=$token · loadavg antes: $load" | tee -a "$out/summary.txt"
   grep -aE '(✔|✘) Test run with [0-9]+ tests?' "$out/$label.log" | tail -1 | sed 's/^/    /' | cut -c1-200 | tee -a "$out/summary.txt"
   grep -a '✘ Test .* recorded an issue' "$out/$label.log" | sed 's/^/    /' | cut -c1-300 | tee -a "$out/summary.txt"
   grep -aoE 'EVIDENCIA I-3 (R[0-9]|R3X|peer|proxy · (startListener|reapertura FALLIDA|creación rechazada|listener falló|Infraestructura)).*' "$out/$label.log" \
@@ -179,6 +195,16 @@ run() {
   grep -aoE 'EVIDENCIA (I-8|I-17 [a-z]+) t=[0-9]+ ms utc=[^ ]+ · .* · ERROR .*' "$out/$label.log" | sed 's/^/    /' | cut -c1-400 | tee -a "$out/summary.txt"
   grep -aoE 'EVIDENCIA (I-8|I-17 [a-z]+) · fin de la prueba · .*' "$out/$label.log" | sed 's/^/    /' | cut -c1-400 | tee -a "$out/summary.txt"
   grep -aoE 'EVIDENCIA I-6 t=[0-9]+ ms · [^·]+ · (waitUntilIdle|aplicado|descartado|fin) .*' "$out/$label.log" | sed 's/^/    /' | cut -c1-400 | tee -a "$out/summary.txt"
+  # I-8 (regresión) e I-9: resumen, bloqueo detectado y detalle de llamadas cuando falla.
+  grep -aoE 'EVIDENCIA (I-8 regresión|I-9) · .*' "$out/$label.log" | sed 's/^/    /' | cut -c1-400 | tee -a "$out/summary.txt"
+  if [[ "$kind" == control ]]; then
+    if grep -aqF 'EVIDENCIA I-8 regresión · BLOQUEO' "$out/$label.log"; then
+      control_reproduced=$((control_reproduced + 1))
+      echo "${label} · control: bloqueo reproducido con la variante anterior (esperado) · rc del proceso=$rc" | tee -a "$out/summary.txt"
+    else
+      echo "${label} · control: bloqueo NO reproducido · rc del proceso=$rc" | tee -a "$out/summary.txt"
+    fi
+  fi
   return 0
 }
 
@@ -251,7 +277,7 @@ case "$mode" in
   i6)
     # 30 repeticiones del objetivo completo, en las mismas condiciones en que apareció I-6.
     for i in $(seq 1 30); do
-      run "i6-$i" QSymInfrastructureTests "EVIDENCIA I-6 t=" 94
+      run "i6-$i" QSymInfrastructureTests "EVIDENCIA I-6 t=" 101  # 94 + 7 del ciclo de vida de I-8 (§19)
     done
     ;;
   i17s)
@@ -265,6 +291,42 @@ case "$mode" in
     for i in $(seq 1 10); do
       run "i17b-$i" - "EVIDENCIA I-17 cambio t=|EVIDENCIA I-17 aislamiento t=" "*" full
     done
+    ;;
+  compcheck)
+    # Sin emulador: una ejecución de QSymInfrastructureTests (94 pruebas previas + 7 del ciclo de vida
+    # de I-8) para verificar las pruebas unitarias nuevas y la línea de I-9.
+    run unitarias QSymInfrastructureTests "EVIDENCIA I-9 · llamadas" 101
+    ;;
+  i8cmp)
+    # §19: la prueba de regresión de I-8 con la corrección y con la variante anterior (retirada
+    # síncrona), 5 + 5 en el mismo equipo, alternando cuál va primero. La 1.ª ejecución corregida
+    # verifica la selección individual; si no es conforme, no se ejecuta nada más.
+    only="QSymIntegrationTests/LiveCancellationIntegrationTests/cancelDuringDelivery()"
+    export I3_DERIVED=build/DerivedData; run "i8-corregido-1" "$only" "EVIDENCIA I-8 regresión · resumen" 1
+    if [[ $selection_ok -ne 1 ]]; then
+      echo "i8cmp-bateria rc=95 0s · NO EJECUTADA: selección individual no verificada; cuenta como fallo" | tee -a "$out/summary.txt"
+    else
+      echo "i8cmp: selección individual verificada en la 1.ª repetición" | tee -a "$out/summary.txt"
+      export I3_DERIVED=build/DerivedData-anterior; run "i8-anterior-1" "$only" "" "" control
+      for i in 2 3 4 5; do
+        if [[ $((i % 2)) -eq 0 ]]; then order="anterior corregido"; else order="corregido anterior"; fi
+        for v in $order; do
+          if [[ "$v" == corregido ]]; then
+            export I3_DERIVED=build/DerivedData; run "i8-corregido-$i" "$only" "EVIDENCIA I-8 regresión · resumen" 1
+          else
+            export I3_DERIVED=build/DerivedData-anterior; run "i8-anterior-$i" "$only" "" "" control
+          fi
+        done
+      done
+      echo "i8cmp: variante anterior con bloqueo reproducido en ${control_reproduced} de 5" | tee -a "$out/summary.txt"
+      if [[ $control_reproduced -eq 0 ]]; then
+        echo "i8-control rc=94 · la variante anterior no se bloqueó en ninguna repetición: la prueba no demuestra que discrimine; cuenta como fallo" | tee -a "$out/summary.txt"
+      fi
+    fi
+    ;;
+  i8acc)
+    # §19: accumulatedThreeHundred con la corrección, 30 repeticiones aisladas (selección verificada).
+    battery_single i8acc "QSymIntegrationTests/PersistenceIntegrationTests/accumulatedThreeHundred()" "EVIDENCIA I-8 · fin de la prueba" 30
     ;;
   *) echo "modo desconocido: $mode" >&2; exit 2 ;;
 esac

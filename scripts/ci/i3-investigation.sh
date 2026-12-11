@@ -9,12 +9,15 @@
 #   i17s : 30 repeticiones de identitySwitchInSameInstance (I-1), cada una en su proceso.
 #   i17c : 30 repeticiones de cacheIsolation (I-7), cada una en su proceso.
 #   i17b : 10 repeticiones de todos los objetivos, como la CI normal (I-1/I-7 en la suite completa).
+#   compcheck: valida el verificador de lo compilado en las 4 configuraciones y ejecuta QSymInfrastructureTests (sin emulador).
+#   i8cmp: regresión de I-8 con la corrección y con la variante anterior (retirada síncrona), 5 + 5 alternadas.
+#   i8acc: 30 repeticiones aisladas de accumulatedThreeHundred con la corrección de I-8.
 # Cada repetición tiene un límite global (§17.1); al superarlo se guardan diagnósticos y cuenta como fallo.
 # Registra TODAS las ejecuciones en build/ci/i3-<modo>/summary.txt, sin descartar ninguna, y la carga
 # del equipo cada 5 s en load.txt. Nunca contacta proyectos reales (emulador demo-qsym).
 set -uo pipefail
 udid="${1:?UDID requerido}"
-mode="${2:?modo requerido (base|r3x|r3cmp|i2|i6|i17s|i17c|i17b)}"
+mode="${2:?modo requerido (base|r3x|r3cmp|i2|i6|i17s|i17c|i17b|compcheck|i8cmp|i8acc)}"
 phase="$(git log -1 --format=%s)"
 FIREBASE_TOOLS_VERSION="${FIREBASE_TOOLS_VERSION:-15.38.1}"
 out="build/ci/i3-${mode}"
@@ -55,43 +58,115 @@ echo "build-for-testing rc=$rc ${SECONDS}s" | tee -a "$out/summary.txt"
 [[ $rc -eq 0 ]] || { tail -40 "$out/build.log"; exit $rc; }
 
 # Opción A: comprobación explícita de lo compilado en el paquete de pruebas de integración.
-# R3/R4 deben estar en `base` y en ningún otro trabajo; el experimento R3X solo en `r3x`.
+# R3/R4 deben estar en `base` (y `r3cmp`) y en ningún otro trabajo; el experimento R3X solo en `r3x` (y `r3cmp`).
 # Corrección (fase 4, error propio): la versión anterior buscaba el nombre visible de las suites
 # con grep en el paquete y dio «no» también donde R3/R4/R3X se compilaron y se ejecutaron
 # (falsos negativos en r3cmp y base, ejecución 48833534518). Ahora se leen los símbolos definidos
 # (`nm -U`) de los binarios Mach-O del paquete y se buscan los nombres de tipo de las suites,
 # que con `#if` no existen si no se compilan. Un control positivo (TCPToggleProxyTests, que se
 # compila siempre) valida el método: si no aparece, la comprobación no es válida y cuenta como fallo.
-bundle="$(find build/DerivedData/Build/Products -type d -name 'QSymIntegrationTests.xctest' | head -1)"
-symbols="$(mktemp)"  # fuera de los artefactos: puede ser grande
-if [[ -n "$bundle" ]]; then
-  while IFS= read -r bin; do
-    file -b "$bin" | grep -q 'Mach-O' || continue
-    echo "binario examinado: ${bin#"$bundle"/}" >> "$out/summary.txt"
-    nm -U "$bin" 2>/dev/null >> "$symbols" || true
-  done < <(find "$bundle" -type f)
-fi
-has() { grep -qF "$1" "$symbols"; }
-compiled_ok=1
-if has "TCPToggleProxyTests"; then
-  echo "compilado (control) «TCPToggleProxyTests»: yes (esperado: yes)" | tee -a "$out/summary.txt"
-else
-  echo "compilado (control) «TCPToggleProxyTests»: no (esperado: yes) · comprobación no válida" | tee -a "$out/summary.txt"
-  compiled_ok=0
-fi
-for suite in "TCPToggleProxyR3Tests" "TCPToggleProxyR4Tests" "I3ConcurrencyExperiment"; do
-  want=no
-  [[ ( "$mode" == base || "$mode" == r3cmp ) && "$suite" != I3Concurrency* ]] && want=yes
-  [[ ( "$mode" == r3x || "$mode" == r3cmp ) && "$suite" == I3Concurrency* ]] && want=yes
-  got=no; has "$suite" && got=yes
-  echo "compilado «${suite}»: ${got} (esperado: ${want})" | tee -a "$out/summary.txt"
-  [[ "$got" == "$want" ]] || compiled_ok=0
-done
-if [[ -z "$bundle" || $compiled_ok -ne 1 ]]; then
-  echo "compilación rc=97 · el paquete de pruebas no contiene exactamente lo esperado para el modo ${mode}: cuenta como fallo" | tee -a "$out/summary.txt"
+# Uso: check_compiled <configuración> <¿R3/R4? yes|no> <¿R3X? yes|no> [carpeta de compilación]
+check_compiled() {
+  local config="$1" want_load="$2" want_exp="$3" derived="${4:-build/DerivedData}" bundle symbols bin suite want got ok=1
+  bundle="$(find "$derived/Build/Products" -type d -name 'QSymIntegrationTests.xctest' 2>/dev/null | head -1)"
+  symbols="$(mktemp)"  # fuera de los artefactos: puede ser grande
+  if [[ -n "$bundle" ]]; then
+    while IFS= read -r bin; do
+      file -b "$bin" | grep -q 'Mach-O' || continue
+      echo "[${config}] binario examinado: ${bin#"$bundle"/}" >> "$out/summary.txt"
+      nm -U "$bin" 2>/dev/null >> "$symbols" || true
+    done < <(find "$bundle" -type f)
+  fi
+  if grep -qF "TCPToggleProxyTests" "$symbols"; then
+    echo "[${config}] compilado (control) «TCPToggleProxyTests»: yes (esperado: yes)" | tee -a "$out/summary.txt"
+  else
+    echo "[${config}] compilado (control) «TCPToggleProxyTests»: no (esperado: yes) · comprobación no válida" | tee -a "$out/summary.txt"
+    ok=0
+  fi
+  for suite in TCPToggleProxyR3Tests TCPToggleProxyR4Tests I3ConcurrencyExperiment; do
+    want=$want_load; [[ "$suite" == I3Concurrency* ]] && want=$want_exp
+    got=no; grep -qF "$suite" "$symbols" && got=yes
+    echo "[${config}] compilado «${suite}»: ${got} (esperado: ${want})" | tee -a "$out/summary.txt"
+    [[ "$got" == "$want" ]] || ok=0
+  done
+  rm -f "$symbols"
+  if [[ -z "$bundle" || $ok -ne 1 ]]; then
+    echo "compilación-${config} rc=97 · el paquete de pruebas no contiene exactamente lo esperado: cuenta como fallo" | tee -a "$out/summary.txt"
+  else
+    echo "[${config}] comprobación de lo compilado conforme" | tee -a "$out/summary.txt"
+  fi
+}
+
+case "$mode" in
+  base)  check_compiled base yes no ;;
+  r3x)   check_compiled r3x no yes ;;
+  r3cmp) check_compiled r3cmp yes yes ;;
+  *)     check_compiled "$mode" no no ;;
+esac
+
+# compcheck: valida el verificador en las otras tres configuraciones (R3/R4, R3X, ambas), cada una
+# compilada en el mismo equipo; la configuración normal ya se comprobó arriba.
+if [[ "$mode" == compcheck ]]; then
+  for config in carga experimento ambas; do
+    case "$config" in
+      carga)       flags='SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) QSYM_I3_LOAD_TESTS'; wl=yes; we=no ;;
+      experimento) flags='SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) QSYM_I3_EXPERIMENT'; wl=no; we=yes ;;
+      ambas)       flags='SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) QSYM_I3_LOAD_TESTS QSYM_I3_EXPERIMENT'; wl=yes; we=yes ;;
+    esac
+    SECONDS=0
+    xcodebuild build-for-testing "${common[@]}" "$flags" >"$out/build-${config}.log" 2>&1
+    rc=$?
+    echo "build-for-testing-${config} rc=$rc ${SECONDS}s" | tee -a "$out/summary.txt"
+    [[ $rc -eq 0 ]] && check_compiled "$config" "$wl" "$we"
+  done
+  # Se vuelve a la compilación normal para la ejecución de las pruebas unitarias.
+  SECONDS=0
+  xcodebuild build-for-testing "${common[@]}" >"$out/build-normal-final.log" 2>&1
+  rc=$?
+  echo "build-for-testing-normal-final rc=$rc ${SECONDS}s" | tee -a "$out/summary.txt"
+  [[ $rc -eq 0 ]] && check_compiled normal-final no no
 fi
 
-if [[ "$mode" == i6 ]]; then
+# i8cmp: variante anterior de I-8 en una carpeta de compilación aparte. Es exactamente el
+# `FirestoreMessageRepository.swift` anterior a la corrección (commit d2d302b, retirada síncrona en
+# `onTermination`) más la definición de `LiveListenerLifecycle`, que la variante anterior no usa pero
+# que las pruebas nuevas necesitan para compilar. Después se restaura el archivo y se comprueba que
+# vuelve a ser idéntico al del commit.
+if [[ "$mode" == i8cmp ]]; then
+  repo_file="Packages/QSymKit/Sources/QSymInfrastructure/Firebase/FirestoreMessageRepository.swift"
+  pre_fix="d2d302b25e9fb598bb3dec646eb55026118b8d8d"
+  backup="$(mktemp)"
+  cp "$repo_file" "$backup"
+  git fetch --no-tags --depth=1 origin "$pre_fix" >"$out/fetch-anterior.log" 2>&1
+  if git show "${pre_fix}:${repo_file}" > "$repo_file" 2>>"$out/fetch-anterior.log"; then
+    echo >> "$repo_file"
+    sed -n '/^\/\/\/ I-8 · Ciclo de vida de una escucha en vivo/,$p' "$backup" >> "$repo_file"
+    if grep -qF 'continuation.onTermination = { _ in box.registration.remove() }' "$repo_file" \
+       && grep -qF 'final class LiveListenerLifecycle' "$repo_file" \
+       && ! grep -qF 'lifecycle.attach' "$repo_file"; then
+      echo "variante anterior preparada: retirada síncrona en onTermination (d2d302b) + definición de LiveListenerLifecycle sin usar" | tee -a "$out/summary.txt"
+      SECONDS=0
+      xcodebuild build-for-testing -project QSym.xcodeproj -scheme QSym -derivedDataPath build/DerivedData-anterior \
+        -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile \
+        -destination "platform=iOS Simulator,id=$udid" >"$out/build-anterior.log" 2>&1
+      rc=$?
+      echo "build-for-testing-anterior rc=$rc ${SECONDS}s" | tee -a "$out/summary.txt"
+      [[ $rc -eq 0 ]] && check_compiled anterior no no build/DerivedData-anterior
+    else
+      echo "variante-anterior rc=92 · la variante anterior no tiene la forma esperada: cuenta como fallo" | tee -a "$out/summary.txt"
+    fi
+  else
+    echo "variante-anterior rc=92 · no se pudo obtener el archivo de d2d302b (ver fetch-anterior.log): cuenta como fallo" | tee -a "$out/summary.txt"
+  fi
+  cp "$backup" "$repo_file"; rm -f "$backup"
+  if git diff --quiet -- "$repo_file"; then
+    echo "archivo restaurado: idéntico al del commit" | tee -a "$out/summary.txt"
+  else
+    echo "restauración rc=92 · el archivo no quedó idéntico al del commit: cuenta como fallo" | tee -a "$out/summary.txt"
+  fi
+fi
+
+if [[ "$mode" == i6 || "$mode" == compcheck ]]; then
   bash scripts/ci/i3-runs.sh
 else
   npx --yes "firebase-tools@${FIREBASE_TOOLS_VERSION}" emulators:exec --config firebase.c0-draft.json \
