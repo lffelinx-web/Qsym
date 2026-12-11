@@ -151,3 +151,79 @@ Como referencia de la carga del equipo se usa lo que tardaron dos ejecuciones de
 - I-1 e I-5 son pruebas de integración contra el emulador.
 
 **Conclusión:** con estos datos no se puede afirmar ni descartar una causa común. Lo que sí está demostrado es que I-2 e I-6 se dan también con el proxy corregido y sin que intervenga.
+
+## 9. Resultados de la fase 2b (ejecución 48686660163, commit `10f5c1a`)
+
+| Trabajo | Resultado |
+|---|---|
+| Windows | Correcto |
+| Investigación | **Falla por R3**; el resto, correcto |
+| `ios` (suite completa) | **Falla** por una prueba de persistencia (§9.3) |
+
+### 9.1 Suite normal y repeticiones (trabajo de investigación)
+
+| Prueba | Fase 2 (`d206146`) | Fase 2b (`10f5c1a`) |
+|---|---|---|
+| R1 · `.ready` retenido > 5 s | Error explícito a los 5089 ms | Error explícito a los 5031 ms |
+| R6 · liberación tras R1 | 0 vivos (base 0), con el recuento global | Recuento de la prueba: registrados 1, vivos 0, liberación en 0 ms. **También correcto dentro de la suite completa** (antes fallaba) |
+| R1b · `.ready` a 1,5 s | Correcto (1506 ms) | Correcto (1515 ms) |
+| R2 · destino caído | Cierre en 53 ms | Cierre en 23 ms (1683 ms en la suite completa; correcto) |
+| R5 · 1 MiB | 26 ms, idénticos | 17 ms, idénticos |
+| R7 · resolución única | Correcto | Correcto |
+| Red (10 repeticiones) | 10/10 | 10/10 |
+| Persistencia (10 repeticiones) | 9/10 (I-2, 2.ª vez) | **10/10**: I-2 no reapareció |
+| Puerto 0 / reintentos del par | 0 / 0 | 0 / 0 |
+| Reaperturas normales | 158, todas al 1.er intento | 160, todas al 1.er intento |
+
+En la suite completa, las pruebas del paquete pasaron enteras (las 94, en 1,5 s): **I-6 no reapareció**.
+
+### 9.2 R3 y R4 aisladas, cada una en su propio proceso
+
+**R4: correcta.**
+- 100 ciclos sin fallos; reapertura p50 113 / p95 142 / máx 271 ms.
+- 99 de 100 reaperturas necesitaron un 2.º enlace (EADDRINUSE en el 1.º), ahora registrado y dentro del límite.
+- Al cerrar: registrados 200, vivos 0, liberación en 103 ms.
+
+**R3: falla.** 77 de las 200 creaciones terminaron con el error explícito «no llegó a .ready (timeout, ~5030 ms)».
+- En ningún caso hubo puerto 0, y los 123 proxys creados fueron todos conectables.
+- **Liberación:** se cerraron los 200 proxys. Quedaron registrados 200 y vivos 0, con la liberación confirmada en 2232 ms; ningún puerto siguió reenviando. **Tampoco hubo fugas en las creaciones fallidas.**
+- **Medición separada:**
+
+| Medida | p50 | p95 | Máx. |
+|---|---|---|---|
+| Llegada de `.ready` a la cola de red | 3659 ms | 4652 ms | 4825 ms |
+| Reanudación de la tarea | 3659 ms | 4652 ms | 4825 ms |
+| Espera del planificador (diferencia) | 0 ms | 1 ms | 87 ms |
+
+**Lo que queda demostrado:** el tiempo no se pierde en el planificador de Swift, sino en la llegada misma de `.ready` desde Network.framework cuando se arrancan 200 listeners a la vez. Esto descarta la explicación de §5.3: aquella diferencia con la fase 1 no se debe al pool cooperativo.
+
+**Lo que no está demostrado:** queda por explicar por qué en la fase 1 (código original) la mediana de creación era de 2 ms.
+
+**Hipótesis, sin verificar:** el código original era síncrono. Cada creación bloqueaba un hilo del pool hasta `.ready`, así que en la práctica solo había unas pocas creaciones simultáneas (≈ número de núcleos). El código corregido es asíncrono y arranca las 200 a la vez. Si es así, la latencia depende de cuántos listeners arrancan simultáneamente, y no de un defecto de la corrección. Hay que comprobarlo con un experimento antes de afirmarlo (§10).
+
+R3 es obligatoria para aceptar la corrección, así que **la corrección no se puede aceptar con este resultado**. El criterio de R3 no se ha cambiado.
+
+### 9.3 Fallo nuevo en la suite completa: `.outcomeUnknown` en `PersistenceIntegrationTests.cacheIsolation`
+- **Dónde:** `PersistenceIntegrationTests.swift:297`, a las 01:24:12 UTC, tras 58,7 s, en el trabajo `ios`.
+- **Error:** `.outcomeUnknown`.
+- **Proxy:** sus dos proxys se crearon con normalidad (`.ready` en 1 ms).
+- **Repeticiones:** la misma suite pasó 10/10 en las repeticiones aisladas.
+- **Relación con I-1:** el síntoma, un envío que termina en `outcomeUnknown`, es el de I-1, pero en otra prueba.
+- **Propuesta:** registrarlo como **I-7**, con referencia a I-1 por el síntoma y sin atribuir una causa común. Queda pendiente de la decisión de LF’AZ.
+
+## 10. Propuesta de investigación específica (pendiente de autorización)
+
+**R3 · concurrencia de arranque.** Las mismas 200 creaciones, con el pool saturado igual que en R3, en tandas de 1, 3, 10, 50 y 200 simultáneas.
+- Se midieron la llegada de `.ready` y los errores en cada tanda.
+- Se repite con el código **original** (fase 1, incorporado solo como referencia de prueba en la rama de investigación, sin usarlo en ninguna otra prueba), en las mismas condiciones y con las mismas tandas.
+- Esto distingue entre una limitación de Network.framework ante muchos arranques simultáneos y un defecto de la corrección.
+- No cambia el límite de 5 s ni el criterio de R3. Cualquier cambio de criterio lo decidiría LF’AZ a la vista de los datos.
+
+**I-2 (dos apariciones en 20+ ejecuciones).** Instrumentar `transactionAliveBeyondGrace` con marcas de tiempo:
+- de cada llamada al transporte;
+- de cada abandono y de cada confirmación tardía;
+- de la duración real de cada transacción en el emulador.
+
+Se ejecutaría 30 veces de forma aislada. Solo cambia la prueba de integración; no `QSymKit` ni el motor.
+
+**I-6.** No reapareció. Se propone repetir 20 veces las pruebas del paquete en un trabajo aislado, registrando la duración y la carga del equipo (sin modificar `QSymKit`).
