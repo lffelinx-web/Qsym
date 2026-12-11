@@ -165,17 +165,29 @@ struct MessageSyncEngineTests {
     func relaunchWithPending() async throws {
         let dir = try LocalMessagingStorage.directory(for: alicePersist, root: temporaryRoot())
         let repo = ScriptedMessageRepository(), network = NetworkFlag(false)
-        let before = MessageSyncEngine(me: alicePersist, outbox: FileOutboxStore(me: alicePersist, identityDirectory: dir), repository: repo, isOnline: { network.isOnline }, configuration: quickConfig())
+        // I-9 · cada motor recibe un envoltorio que etiqueta sus llamadas a `store` y las reenvía al
+        // mismo doble `repo` (mismas respuestas y mismo orden; solo medida, §19 de I3-COMPARATIVE).
+        let storeLog = I9StoreLog()
+        let before = MessageSyncEngine(me: alicePersist, outbox: FileOutboxStore(me: alicePersist, identityDirectory: dir), repository: I9TaggedRepository(repo, engine: "antes", log: storeLog), isOnline: { network.isOnline }, configuration: quickConfig())
         var ids: [MessageID] = []
         for i in 0..<20 { ids.append(try await before.send(outgoingPersist("antes de cerrar \(i)", at: Double(i))).id) }
         await before.stop()
+        storeLog.mark("motor «antes» detenido")
 
-        let after = MessageSyncEngine(me: alicePersist, outbox: FileOutboxStore(me: alicePersist, identityDirectory: dir), repository: repo, isOnline: { network.isOnline }, configuration: quickConfig())
+        let after = MessageSyncEngine(me: alicePersist, outbox: FileOutboxStore(me: alicePersist, identityDirectory: dir), repository: I9TaggedRepository(repo, engine: "después", log: storeLog), isOnline: { network.isOnline }, configuration: quickConfig())
         #expect(await after.entries().map(\.id) == ids)
         network.set(true)
+        storeLog.mark("red disponible")
         await after.flush()
-        #expect(await after.waitUntilIdle(timeout: .seconds(20)))
+        let idle = await after.waitUntilIdle(timeout: .seconds(20))
+        storeLog.mark("waitUntilIdle=\(idle)")
+        #expect(idle)
         let server = try await repo.base.page(in: cidPersist, after: nil, limit: 100).messages.map(\.id)
+        let calls = repo.storeCalls
+        print("EVIDENCIA I-9 · llamadas a store=\(calls.count) · servidor=\(server.count) · esperadas=\(ids.count)")
+        if !(server == ids && calls == ids) {
+            print(storeLog.report(expected: ids, server: server, storeCalls: calls))
+        }
         #expect(server == ids && repo.storeCalls == ids, "Exactamente esos, en orden y una vez")
     }
 
@@ -620,4 +632,114 @@ struct OverlapBeyondGraceTests {
         }
         run.watching.cancel()
     }
+}
+
+// MARK: I-9 · Instrumentación de `relaunchWithPending` (solo medidas)
+
+/// I-9 · Registro de las llamadas a `store` de cada motor. Solo guarda índices, la etiqueta del motor,
+/// identificadores sintéticos (ULID de la prueba) y tiempos: ni cuerpos de mensaje, ni credenciales, ni tokens.
+final class I9StoreLog: Sendable {
+    private struct Entry: Sendable {
+        let index: Int
+        let engine: String
+        let id: MessageID
+        let startMs: Int
+        var endMs: Int?
+        var outcome: String?
+    }
+
+    private let clock = ContinuousClock()
+    private let start: ContinuousClock.Instant
+    private let entries = Mutex<[Entry]>([])
+    private let marks = Mutex<[String]>([])
+
+    init() { start = clock.now }
+
+    private var elapsedMs: Int {
+        let d = clock.now - start
+        return Int(d.components.seconds) * 1000 + Int(d.components.attoseconds / 1_000_000_000_000_000)
+    }
+
+    func begin(_ engine: String, _ id: MessageID) -> Int {
+        let t = elapsedMs
+        return entries.withLock { list in
+            let position = list.count
+            list.append(Entry(index: position + 1, engine: engine, id: id, startMs: t))
+            return position
+        }
+    }
+
+    func finish(_ position: Int, _ outcome: String) {
+        let t = elapsedMs
+        entries.withLock { list in
+            list[position].endMs = t
+            list[position].outcome = outcome
+        }
+    }
+
+    func mark(_ text: String) {
+        let t = elapsedMs
+        marks.withLock { $0.append("t=\(t) ms · \(text)") }
+    }
+
+    /// Detalle para cuando la comprobación falla: orden, cantidad, identificadores y motor de cada llamada.
+    func report(expected: [MessageID], server: [MessageID], storeCalls: [MessageID]) -> String {
+        let list = entries.withLock { $0 }
+        let p = "EVIDENCIA I-9 · DETALLE ·"
+        var lines = ["\(p) la comprobación falló · esperadas=\(expected.count) · servidor=\(server.count) (igual a las esperadas: \(server == expected)) · llamadas a store=\(storeCalls.count)"]
+        let byEngine = Dictionary(grouping: list, by: \.engine).map { "\($0.key)=\($0.value.count)" }.sorted().joined(separator: " ")
+        lines.append("\(p) llamadas por motor: \(byEngine)")
+        lines.append("\(p) registro del envoltorio coincide con el del doble: \(list.map(\.id) == storeCalls)")
+        for mark in marks.withLock({ $0 }) { lines.append("\(p) hito · \(mark)") }
+        for e in list {
+            let position = expected.firstIndex(of: e.id).map { "\($0 + 1)" } ?? "no esperado"
+            lines.append("\(p) #\(e.index) · motor=\(e.engine) · id=\(e.id.rawValue) · posición esperada=\(position) · inicio=\(e.startMs) ms · fin=\(e.endMs.map { "\($0) ms" } ?? "sin terminar") · resultado=\(e.outcome ?? "sin resultado")")
+        }
+        let repeated = Dictionary(grouping: storeCalls.indices, by: { storeCalls[$0] }).filter { $0.value.count > 1 }
+        for (id, indices) in repeated.sorted(by: { $0.value[0] < $1.value[0] }) {
+            lines.append("\(p) repetido · id=\(id.rawValue) · llamadas #\(indices.map { "\($0 + 1)" }.joined(separator: ", #"))")
+        }
+        let missing = expected.filter { !storeCalls.contains($0) }
+        let extra = storeCalls.filter { !expected.contains($0) }
+        if !missing.isEmpty { lines.append("\(p) sin llamada: \(missing.map(\.rawValue).joined(separator: ", "))") }
+        if !extra.isEmpty { lines.append("\(p) no esperadas: \(extra.map(\.rawValue).joined(separator: ", "))") }
+        if let first = zip(storeCalls, expected).enumerated().first(where: { $0.element.0 != $0.element.1 })?.offset {
+            lines.append("\(p) primera diferencia de orden en la llamada #\(first + 1)")
+        }
+        return lines.joined(separator: "\n")
+    }
+}
+
+/// I-9 · Envoltorio de pruebas: etiqueta cada `store` con el motor que lo hace y lo reenvía al mismo
+/// doble. Mismas respuestas y mismo orden: no cambia el comportamiento del motor ni del doble.
+final class I9TaggedRepository: MessageRepository {
+    private let inner: ScriptedMessageRepository
+    private let engine: String
+    private let log: I9StoreLog
+
+    init(_ inner: ScriptedMessageRepository, engine: String, log: I9StoreLog) {
+        self.inner = inner
+        self.engine = engine
+        self.log = log
+    }
+
+    func store(_ message: OutgoingMessage) async throws(MessagingError) -> StoreReceipt {
+        let position = log.begin(engine, message.id)
+        do throws(MessagingError) {
+            let receipt = try await inner.store(message)
+            log.finish(position, "\(receipt.outcome)")
+            return receipt
+        } catch {
+            log.finish(position, "error · \(error)")
+            throw error
+        }
+    }
+
+    func page(in id: ConversationID, after: MessageCursor?, limit: Int) async throws(MessagingError) -> MessagePage {
+        try await inner.page(in: id, after: after, limit: limit)
+    }
+    func page(in id: ConversationID, before: MessageCursor?, limit: Int) async throws(MessagingError) -> MessagePage {
+        try await inner.page(in: id, before: before, limit: limit)
+    }
+    func live(in id: ConversationID, after: MessageCursor?) -> MessagingStream<[ServerMessage]> { inner.live(in: id, after: after) }
 }
