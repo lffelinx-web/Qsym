@@ -534,3 +534,94 @@ Si no aparece ningún fallo, se informará como «no observado en N repeticiones
 1. Implementar la instrumentación de §16.3 y el modo `i17` de §16.4, solo en la rama de investigación.
 2. El límite por repetición de §14.5, del que dependen los escenarios.
 3. Una nueva ejecución de CI. Esa misma ejecución verificaría también la opción A (§15).
+
+## 17. Fase 4 · Plan aprobado por LF’AZ sobre §14.5 y §16.6 (documentado antes de implementarlo)
+
+Solo en la rama de investigación. No se modifican `QSymKit/Sources`, el motor de mensajería ni el código de producción. No se tocan `QSYM_REQUIRE_NO_SKIPS=1` ni `summarize-tests.sh`. **I-3 sigue sin aceptarse.**
+
+### 17.1 Límite global por repetición: justificación
+
+**Qué es.** Un tope de tiempo para **una repetición completa**, es decir, una invocación de `xcodebuild test-without-building`, controlado por el script desde fuera.
+- **No cambia ningún plazo interno de las pruebas** (5 s del proxy, 8 s de `store`, 60 s de las operaciones, esperas de las propias pruebas).
+- **No reintenta nada.**
+- Una repetición que lo supera **cuenta como fallo «COLGADA»** (`rc=124`) y nunca como éxito.
+
+**Por qué hace falta.** En I-8, una sola espera sin fin consumió las 3,5 h restantes del trabajo e impidió 28 de las 30 observaciones de I-2. El límite no evita el fallo: lo **registra con diagnóstico** y deja que las demás repeticiones se observen.
+
+**Valor elegido**, a partir de lo medido en todas las fases (duración total de cada repetición con éxito, arranque del simulador incluido):
+
+| Clase | Máximo observado con éxito | Límite | Margen |
+|---|---|---|---|
+| Una suite o una prueba (`-only-testing`) | 782 s (i2-1, fase 3: 744 s de arranque del simulador por la carga); siguiente: 454 s | **1800 s** | 2,3 × el máximo; 4 × el siguiente |
+| Todos los objetivos (escenario B de I-1/I-7) | Paso de pruebas completo del trabajo `ios`: ≈ 13 min | **2400 s** | ≈ 3 × |
+| Referencia: I-8 | Sin terminar a los 12 700 s | — | — |
+
+Además, el límite queda muy por encima de la suma de esperas acotadas de la prueba más larga de la suite de persistencia (180 s + 120 s + operaciones de 60 s). Una prueba lenta pero que avanza no se corta.
+
+**Presupuesto del trabajo.** Cada trabajo tiene 240 min; el script usa 225 y deja margen para guardar los registros.
+- Si a una repetición le queda menos tiempo que su límite, el límite se reduce a lo que queda.
+- Si quedan menos de 10 min, la repetición **no se ejecuta** y se registra como `rc=93`: incompleta, cuenta como fallo.
+
+**Ante una repetición colgada, antes de terminarla** (`<etiqueta>.diag.txt`) se guarda:
+- la lista de procesos;
+- `sample` de 5 s de cada proceso de prueba (pilas de todos los hilos);
+- sus sockets (`lsof`);
+- los listeners TCP del equipo;
+- las conexiones con el emulador;
+- el registro unificado del simulador de los últimos 10 min;
+- las últimas 3000 líneas de `firestore-debug.log`.
+
+Después se termina `xcodebuild`, primero con TERM y con KILL solo si sigue vivo a los 60 s, y luego la app anfitriona.
+
+**Liberación entre repeticiones.** Antes de la siguiente repetición se comprueba que no quedan:
+- procesos de prueba vivos;
+- listeners de esos procesos;
+- conexiones de cliente con el emulador (las instancias del SDK viven en ese proceso).
+
+Se espera hasta 30 s. Si algo sigue vivo, se guarda un diagnóstico, se termina y la repetición cuenta como fallo (`rc=96`).
+
+**Selección de pruebas individuales.** La 1.ª repetición de cada batería individual es también la verificación: deben constar exactamente 1 prueba ejecutada, 0 omitidas (en el registro y en el `.xcresult`) y su evidencia. Si no, **la batería no se ejecuta** y se registra `rc=95`.
+
+**Sin relanzamientos.** Esta fase se ejecuta **una sola vez**. Si no produce evidencia nueva, no se relanzará sin una nueva autorización.
+
+### 17.2 I-8 · Registro formal y análisis previo (con los registros ya disponibles)
+
+I-8 queda registrada en la tabla de incidencias (Q2-RESULTS §6). Del análisis de los 99 registros de repeticiones de las fases 2, 2b y 3, más los dos del trabajo `ios`, salen dos observaciones:
+
+| Observación | Dónde aparece | Lectura (sin presuponer causalidad) |
+|---|---|---|
+| `GOAWAY … too_many_pings` del emulador (6) y `Stream removed` (5) | **Solo** en i2-2, la repetición colgada: 0 de los otros 100 registros | Coinciden con el cuelgue, pero aparecen **unos 90 s después** del último punto con evidencia (03:50:19 → 03:51:51). `too_many_pings` es la respuesta de un servidor gRPC a los *keepalive* de un cliente cuya conexión lleva tiempo **sin tráfico útil**. Encaja tanto con una **consecuencia** de la espera (conexión ociosa) como con un factor que la agrava. No se puede distinguir con estos datos |
+| Renovaciones de token de Auth rechazadas contra el puerto 57174 | **Solo** en i2-2 (14) | 57174 era el proxy de Auth del par B de la 1.ª prueba de la suite, ya cerrado. Las pruebas no eliminan sus instancias de Firebase al terminar (diseño actual), así que su Auth intenta renovar el token. La 1.ª renovación aparece unos 55 min después de crear la instancia, cuando el token se acerca a su caducidad. Por eso **solo puede verse en una repetición que dure más de una hora**: es un efecto visible por la duración, no una causa demostrada |
+
+Instrumentación de esta fase:
+- **Traza por paso de `accumulatedThreeHundred`** (`EVIDENCIA I-8 t=… utc=…`). Desde el par A hasta las métricas finales, cada llamada que puede esperar registra su inicio y su fin; en un cuelgue, el último «inicio» sin «fin» señala el paso.
+- **Progreso de los envíos y de la espera**: cada 100 mensajes enviados, y cada 10 s de la espera de sincronización (con lectura del número de mensajes en la caché propia).
+- **Sonda del planificador.**
+- **Registro de cada instancia de Firebase creada** (nombre y puertos de Auth/Firestore), para atribuir cualquier petición residual a su instancia.
+- **Lista de instancias vivas** en el proceso (`FirebaseApp.allApps`, solo lectura), al empezar y al terminar.
+- **Recuento por repetición** en el resumen: GOAWAY, flujos cortados y renovaciones de token rechazadas.
+
+La única interacción añadida es esa lectura de la caché propia cada 10 s (un archivo local), que no cambia el comportamiento. No cambia ningún plazo ni comprobación.
+
+### 17.3 Trabajos de esta fase (cada uno en su propio equipo, aislados entre sí)
+
+| Trabajo | Compila además | Qué ejecuta |
+|---|---|---|
+| `base` | R3/R4 | Igual que en la fase 3, con la verificación de la opción A (§15) |
+| `r3cmp` | R3/R4 y R3X | 5 × R3 (sin cambios) y 5 × R3X corregido-200, alternando cuál va primero en cada par |
+| `i2` | — | 30 × suite de persistencia, con las trazas de I-2 e I-8 |
+| `i6` | — | 30 × `QSymInfrastructureTests` completo (las mismas condiciones en que apareció I-6), con la traza de I-6 |
+| `i17s` | — | 30 × `identitySwitchInSameInstance` (I-1), cada una en su proceso |
+| `i17c` | — | 30 × `cacheIsolation` (I-7), cada una en su proceso |
+| `i17b` | — | 10 × todos los objetivos, como la CI normal (I-1/I-7 en la suite completa) |
+
+**I-6.** Las tres pruebas están en `Packages/QSymKit/Tests/QSymInfrastructureTests/SyncEngineTests.swift`, que es **código de pruebas** del paquete. Solo se modifica ese archivo:
+- traza en el doble `ScriptedMessageRepository`, con cada `store`, su comportamiento y su resultado;
+- en las tres pruebas: momento de la suscripción, cada emisión de estados, resultado de cada espera con las métricas del motor, historial registrado y sonda del planificador.
+
+`git diff -- Packages/QSymKit/Sources` está vacío. Las comprobaciones y los plazos no cambian.
+
+**Clasificación final.** Al concluir esta fase se presentará una clasificación de las ocho incidencias según su impacto potencial sobre:
+- el producto;
+- la infraestructura de pruebas;
+- los criterios de aceptación de First Connection.
