@@ -51,7 +51,7 @@ Son exactamente los valores de I-2 (Q1, ejecución 48372319812). En esa repetici
 - sin puerto 0;
 - sin reintentos del par.
 
-**Propuesta:** registrarlo como **I-2 (2.ª vez)**, con una frecuencia observada de 1 en 10 repeticiones. Se registra sin atribuirle causa.
+**Registrada** como **I-2 (2.ª vez)** (aprobado por LF’AZ), con una frecuencia observada de 1 en 10 repeticiones, sin causa atribuida.
 
 ## 5. Puntos abiertos (sin resolver; no se ocultan)
 
@@ -97,7 +97,7 @@ Fallaron 6 pruebas unitarias del motor de sincronización (C3) de `Packages/QSym
 - Ninguna usa el proxy.
 - Esta rama no cambia `QSymKit`.
 
-Es la misma familia temporal que I-2. **Propuesta:** registrarlo como **I-6**, sin causa atribuida.
+Pertenece, por su forma, a la misma familia de pruebas temporales de C3 que I-2. **Registrada** como **I-6** (aprobado por LF’AZ), sin causa atribuida.
 
 ## 6. Conclusión
 
@@ -113,3 +113,41 @@ Es la misma familia temporal que I-2. **Propuesta:** registrarlo como **I-6**, s
 - la nueva I-6.
 
 Nada de lo anterior se ha resuelto aumentando plazos, desactivando pruebas ni añadiendo reintentos.
+
+## 7. Fase 2b · Cambios aprobados (solo en la rama de investigación)
+
+Aprobados por LF’AZ sobre este informe. Ninguno cambia plazos, desactiva pruebas ni añade reintentos.
+No se modifica `QSymKit` ni el motor de sincronización.
+
+| Punto | Cambio |
+|---|---|
+| 5.1 · R6 | Cada prueba pasa su propio recuento (`ledger`) al proxy. R6 comprueba que la prueba registró exactamente 1 listener y que su liberación se confirmó con `.cancelled`; ya no cuenta proxys de otras suites |
+| 5.2 · R3 | R3 cierra explícitamente sus 200 proxys (`stop()`), espera la liberación confirmada de todos sus listeners y comprueba que ningún puerto cerrado siga reenviando |
+| 5.3 · R3 | Cada creación mide por separado la llegada de `.ready` a la cola de red y la reanudación de la tarea; R3 informa ambas y su diferencia (espera del planificador). «listo en» conserva su significado anterior (reanudación) para mantener la comparación |
+| Separación | R3 y R4 pasan a suites propias, activas solo con `QSYM_I3_EXPERIMENT=1`. El trabajo de investigación las ejecuta una tras otra, cada una en su propio proceso. Siguen siendo **obligatorias** para aceptar la corrección: si no llegan a ejecutarse, el resumen lo marca como fallo (`rc=99`). En la suite normal aparecen como omitidas, con el motivo |
+
+Todos los resultados anteriores (§1–§5) se conservan sin cambios.
+
+## 8. Relación temporal entre I-1, I-2, I-5 e I-6
+
+Análisis descriptivo, sin presuponer una causa común. Todas las apariciones fueron en equipos macOS de GitHub (`macos-26-arm64`).
+Como referencia de la carga del equipo se usa lo que tardaron dos ejecuciones de pruebas del paquete que no usan red ni emulador:
+- la de 37 pruebas: 16–18 s cuando no hay fallos;
+- la de 94 pruebas: 1,5–6,7 s cuando no hay fallos.
+
+| Incidencia | Ejecución · intento | Hora del fallo (UTC) | Equipo | 37 pruebas | 94 pruebas |
+|---|---|---|---|---|---|
+| I-1 | 48340860970 · 1 | 09-12 16:16:34 | n.º 798 | 18,5 s | 1,5 s |
+| I-2 | 48372319812 · 2 | 09-12 19:00:04 | n.º 813 | 16,6 s | 6,7 s |
+| I-1 (2.ª) | 48458496729 · 1 | 10-12 03:03:08 | n.º 827 | **62,7 s** | 1,8 s |
+| I-5 | 48466675076 · 1 | 10-12 04:07:17 | n.º 830 | **49,5 s** | 1,8 s |
+| I-6 | 48645862852 · 1 (`ios`) | 10-12 21:15:47 | n.º 870 | 32,3 s | **44,9 s** |
+| I-2 (2.ª) | 48645862852 · 1 (investigación) | 10-12 22:43–22:44 | n.º 873 | — | — |
+
+**Observaciones:**
+- Las seis apariciones fueron en equipos distintos. No se repite una franja horaria.
+- En tres casos (I-1 2.ª, I-5 e I-6), alguna de las ejecuciones de referencia tardó bastante más de lo habitual. En otros dos (I-1 1.ª e I-2 1.ª) las referencias fueron normales. Por tanto, la lentitud del equipo **no** acompaña a todas las apariciones.
+- I-2 e I-6 tienen la misma forma: pruebas de C3 que esperan un número de intentos o un estado dentro de un plazo, y agotan sus esperas internas (~30 s).
+- I-1 e I-5 son pruebas de integración contra el emulador.
+
+**Conclusión:** con estos datos no se puede afirmar ni descartar una causa común. Lo que sí está demostrado es que I-2 e I-6 se dan también con el proxy corregido y sin que intervenga.

@@ -2,7 +2,7 @@
 # I-3 · Investigación de TCPToggleProxy (docs/I3-INVESTIGATION-001-C5.md §5). Solo rama investigation/i3-tcp-proxy.
 #   1. Compila una vez para pruebas.
 #   2. Con Firebase Emulator Suite (demo-qsym) en marcha:
-#      · R1–R6: TCPToggleProxyTests (sin emulador como destino; servidor de eco local).
+#      · R1, R1b, R2, R5–R7: TCPToggleProxyTests; R3 y R4 aisladas, una tras otra (servidor de eco local).
 #      · 10 repeticiones de NetworkInterruptionTests y 10 de PersistenceIntegrationTests.
 # Registra TODAS las ejecuciones (código, duración, fallos y líneas «EVIDENCIA I-3») en
 # build/ci/i3/summary.txt, sin descartar ninguna. Nunca contacta proyectos reales.

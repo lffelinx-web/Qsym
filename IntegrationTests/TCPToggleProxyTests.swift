@@ -6,6 +6,9 @@ import Testing
 /// corregido (API asíncrona), más R1b (llegada tardía de .ready dentro del límite) y R7
 /// (resolución única de la continuación). Todas las medidas se imprimen como «EVIDENCIA I-3 R…».
 /// No usan el emulador: el destino es un servidor de eco local.
+/// R3 y R4 (carga y reapertura) están en TCPToggleProxyLoadTests.swift: se ejecutan una tras
+/// otra, cada una en su propio proceso, en el trabajo de investigación (aislamiento experimental).
+/// Siguen siendo OBLIGATORIAS para aceptar la corrección de I-3.
 @Suite("I-3 · TCPToggleProxy (fase 2: código corregido)", .serialized, .enabled(if: Integration.isEnabled))
 struct TCPToggleProxyTests {
 
@@ -13,14 +16,15 @@ struct TCPToggleProxyTests {
     func r1LateReadyNeverPortZero() async throws {
         let echo = try await I3EchoServer.start()
         defer { echo.stop() }
-        let baseline = TCPToggleProxy.live.value
+        // R6: recuento propio de esta prueba (no cuenta proxys de otras suites que corran en paralelo).
+        let ledger = LiveListenerCount()
         let gate = DispatchGroup()
         gate.enter()   // el listener no puede arrancar (ni llegar a .ready) hasta gate.leave()
         let clock = ContinuousClock()
         let started = clock.now
         let outcome: Result<UInt16, any Error>
         do {
-            outcome = .success(try await TCPToggleProxy.start(targetPort: echo.port, readinessGate: gate).port)
+            outcome = .success(try await TCPToggleProxy.start(targetPort: echo.port, readinessGate: gate, ledger: ledger).port)
         } catch {
             outcome = .failure(error)
         }
@@ -36,9 +40,10 @@ struct TCPToggleProxyTests {
             #expect(timedOut, "R1: se esperaba «no llegó a .ready (timeout)», no \(error)")
             #expect(elapsed >= 4_900 && elapsed < 7_000, "R1: el límite operativo es 5 s (\(elapsed) ms)")
         }
-        let leftover = await Self.awaitLiveCount(baseline)
-        print("EVIDENCIA I-3 R6 · tras R1: listeners vivos \(leftover) (base \(baseline))")
-        #expect(leftover == baseline, "R6: quedan \(leftover - baseline) listeners sin liberar tras R1")
+        let release = await Self.awaitRelease(ledger)
+        print("EVIDENCIA I-3 R6 · tras R1: listeners de la prueba registrados=\(ledger.registered) vivos=\(release.live) · liberación en \(release.ms) ms")
+        #expect(ledger.registered == 1, "R6: la prueba debía registrar exactamente 1 listener (\(ledger.registered))")
+        #expect(release.live == 0, "R6: quedan \(release.live) listeners de la prueba sin liberar tras R1")
     }
 
     @Test("R1b · .ready retenido 1,5 s (dentro del límite): el proxy se crea con puerto real y reenvía")
@@ -72,82 +77,6 @@ struct TCPToggleProxyTests {
             _ = try await I3Client.roundTrip(port: proxy.port, payload: Data("hola".utf8), timeout: 10)
         }
         print("EVIDENCIA I-3 R2 · destino caído · cierre tras \(i3Milliseconds(clock.now - started)) ms · puerto=\(proxy.port)")
-    }
-
-    @Test("R3 · Carga: 200 proxys en paralelo con el pool cooperativo saturado; todos con puerto ≠ 0 y conectables")
-    func r3ParallelUnderLoad() async throws {
-        let echo = try await I3EchoServer.start()
-        defer { echo.stop() }
-        let stop = LockedFlag()
-        let cores = ProcessInfo.processInfo.activeProcessorCount
-        let blockers = (0..<(cores * 2)).map { _ in
-            Task.detached {
-                let until = Date().addingTimeInterval(3)
-                while !stop.value, Date() < until { i3BlockCurrentThread(0.05) }
-            }
-        }
-        let clock = ContinuousClock()
-        let results: [(Int, Result<TCPToggleProxy, any Error>)] = await withTaskGroup(of: (Int, Result<TCPToggleProxy, any Error>).self) { group in
-            for _ in 0..<200 {
-                group.addTask {
-                    let started = clock.now
-                    do {
-                        let proxy = try await TCPToggleProxy.start(targetPort: echo.port)
-                        return (i3Milliseconds(clock.now - started), .success(proxy))
-                    } catch {
-                        return (i3Milliseconds(clock.now - started), .failure(error))
-                    }
-                }
-            }
-            var all: [(Int, Result<TCPToggleProxy, any Error>)] = []
-            for await item in group { all.append(item) }
-            return all
-        }
-        stop.set()
-        for blocker in blockers { _ = await blocker.value }
-
-        let latencies = results.map(\.0).sorted()
-        let proxies = results.compactMap { try? $0.1.get() }
-        let errors = results.compactMap { result -> String? in
-            if case .failure(let error) = result.1 { return "\(error)" } else { return nil }
-        }
-        let zeroPorts = proxies.filter { $0.port == 0 }.count
-        var unreachable = 0
-        for proxy in proxies {
-            do { _ = try await I3Client.roundTrip(port: proxy.port, payload: Data("r3".utf8), timeout: 10) } catch { unreachable += 1 }
-        }
-        print("EVIDENCIA I-3 R3 · núcleos=\(cores) proxys=\(results.count) errores=\(errors.count) puerto0=\(zeroPorts) inalcanzables=\(unreachable) · creación ms p50=\(Self.percentile(latencies, 50)) p95=\(Self.percentile(latencies, 95)) máx=\(latencies.last ?? -1)")
-        for error in errors.prefix(10) { print("EVIDENCIA I-3 R3 · error: \(error)") }
-        #expect(zeroPorts == 0, "R3: \(zeroPorts) proxys con puerto 0")
-        #expect(unreachable == 0, "R3: \(unreachable) proxys no conectables")
-        #expect(errors.isEmpty, "R3: \(errors.count) proxys no se pudieron crear (error explícito de infraestructura)")
-    }
-
-    @Test("R4 · Reapertura: refuse → forward 100 veces; siempre escucha y reenvía, o falla con error explícito")
-    func r4ReopenCycles() async throws {
-        let echo = try await I3EchoServer.start()
-        defer { echo.stop() }
-        let proxy = try await TCPToggleProxy.start(targetPort: echo.port)
-        let clock = ContinuousClock()
-        var failures: [String] = []
-        var reopenMs: [Int] = []
-        for cycle in 1...100 {
-            try await proxy.setMode(.refuse)
-            let started = clock.now
-            do {
-                try await proxy.setMode(.forward)
-            } catch {
-                failures.append("ciclo \(cycle): reapertura: \(error)")
-                continue
-            }
-            reopenMs.append(i3Milliseconds(clock.now - started))
-            do { _ = try await I3Client.roundTrip(port: proxy.port, payload: Data("r4-\(cycle)".utf8), timeout: 10) }
-            catch { failures.append("ciclo \(cycle): eco: \(error)") }
-        }
-        reopenMs.sort()
-        print("EVIDENCIA I-3 R4 · ciclos=100 fallos=\(failures.count) · reapertura ms p50=\(Self.percentile(reopenMs, 50)) p95=\(Self.percentile(reopenMs, 95)) máx=\(reopenMs.last ?? -1)")
-        for failure in failures.prefix(10) { print("EVIDENCIA I-3 R4 · \(failure)") }
-        #expect(failures.isEmpty, "R4: \(failures.count) ciclos sin escucha o sin reenvío")
     }
 
     @Test("R5 · Integridad: 1 MiB de ida y vuelta a través del proxy, byte a byte")
@@ -195,13 +124,29 @@ struct TCPToggleProxyTests {
         return sorted[index]
     }
 
-    /// Espera (máx. 3 s, sondeando) a que el recuento vuelva a `baseline` y devuelve el valor final.
-    static func awaitLiveCount(_ baseline: Int) async -> Int {
-        for _ in 0..<30 where TCPToggleProxy.live.value != baseline {
+    /// Espera (máx. 3 s, sondeando, como en las fases anteriores) a que todos los listeners del
+    /// recuento de la prueba confirmen su liberación (`.cancelled`). Devuelve los que siguen vivos
+    /// y el tiempo medido.
+    static func awaitRelease(_ ledger: LiveListenerCount) async -> (live: Int, ms: Int) {
+        let clock = ContinuousClock()
+        let started = clock.now
+        for _ in 0..<30 where ledger.value != 0 {
             try? await Task.sleep(for: .milliseconds(100))
         }
-        return TCPToggleProxy.live.value
+        return (ledger.value, i3Milliseconds(clock.now - started))
     }
+}
+
+/// Las pruebas de carga y reapertura (R3, R4) solo se ejecutan cuando el trabajo de investigación
+/// lo pide expresamente, cada una en su propio proceso y una tras otra. No es una exclusión de
+/// cobertura: son obligatorias para aceptar la corrección de I-3, y el resumen de la investigación
+/// marca como fallo cualquier ejecución en la que no hayan llegado a correr.
+enum I3Experiment {
+    static var isEnabled: Bool {
+        Integration.isEnabled && ProcessInfo.processInfo.environment["QSYM_I3_EXPERIMENT"] == "1"
+    }
+    static let skipReason: Comment =
+        "R3/R4: se ejecutan aisladas en el trabajo de investigación de I-3 (obligatorias para aceptar la corrección)"
 }
 
 final class LockedCounter: @unchecked Sendable {

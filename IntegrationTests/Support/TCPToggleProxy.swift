@@ -48,34 +48,59 @@ final class TCPToggleProxy: @unchecked Sendable {
     /// Listeners creados y aún no liberados (medida de liberación de recursos).
     static let live = LiveListenerCount()
 
+    /// Tiempos de la creación, medidos por separado (I-3 fase 2b):
+    /// - `readySignalMs`: llegada de `.ready` a la cola de red del listener;
+    /// - `resumedMs`: reanudación de la tarea que espera la creación (incluye el planificador).
+    struct CreationTiming: Sendable {
+        let readySignalMs: Int
+        let resumedMs: Int
+    }
+
     let port: UInt16
+    let timing: CreationTiming
     private let target: NWEndpoint.Port
     private let queue: DispatchQueue
+    /// Recuentos a los que se apuntan los listeners de este proxy: el global y, si la prueba
+    /// lo pide, el suyo propio (`ledger`), para medir la liberación sin contar otras pruebas.
+    private let counters: [LiveListenerCount]
     private let lock = NSLock()
     private var listener: NWListener?
     private var connections: [ObjectIdentifier: NWConnection] = [:]
     private var mode: Mode = .forward
     private var lateFailure: String?
 
-    private init(port: UInt16, target: NWEndpoint.Port, queue: DispatchQueue) {
+    private init(port: UInt16, timing: CreationTiming, target: NWEndpoint.Port, queue: DispatchQueue,
+                 counters: [LiveListenerCount]) {
         self.port = port
+        self.timing = timing
         self.target = target
         self.queue = queue
+        self.counters = counters
     }
 
     /// Crea el proxy y devuelve solo cuando escucha de verdad en un puerto real.
     /// `readinessGate` (solo pruebas) retiene el arranque del listener hasta `leave()`.
-    static func start(targetPort: UInt16, readinessGate: DispatchGroup? = nil) async throws -> TCPToggleProxy {
+    /// `ledger` (solo pruebas) cuenta únicamente los listeners de la prueba que lo pasa.
+    static func start(targetPort: UInt16, readinessGate: DispatchGroup? = nil,
+                      ledger: LiveListenerCount? = nil) async throws -> TCPToggleProxy {
         guard let target = NWEndpoint.Port(rawValue: targetPort), targetPort != 0 else { throw Failure.invalidPort(targetPort) }
         let queue = DispatchQueue(label: "qsym.proxy")
-        let opened = try await openListener(on: .any, queue: queue, gate: readinessGate, timeout: readinessLimit)
-        let proxy = TCPToggleProxy(port: opened.port, target: target, queue: queue)
+        let counters = [live] + (ledger.map { [$0] } ?? [])
+        let opened = try await openListener(on: .any, queue: queue, gate: readinessGate, timeout: readinessLimit,
+                                            counters: counters)
+        let timing = CreationTiming(readySignalMs: opened.readySignalMs, resumedMs: opened.readyMs)
+        let proxy = TCPToggleProxy(port: opened.port, timing: timing, target: target, queue: queue, counters: counters)
         proxy.install(opened)
-        print("EVIDENCIA I-3 proxy · creado · puerto=\(opened.port) destino=\(targetPort) listo en \(opened.readyMs) ms")
+        // «listo en» conserva el significado de las fases anteriores (reanudación de la tarea).
+        print("EVIDENCIA I-3 proxy · creado · puerto=\(opened.port) destino=\(targetPort) listo en \(opened.readyMs) ms · señal .ready en \(opened.readySignalMs) ms")
         return proxy
     }
 
     deinit { shutdown() }
+
+    /// Cierre explícito: cancela el listener y todas las conexiones. La liberación efectiva del
+    /// listener la confirma su `.cancelled` (recuento global y, si lo hay, el de la prueba).
+    func stop() { shutdown() }
 
     func setMode(_ newMode: Mode) async throws {
         let (old, toCancel, failure) = swapMode(newMode)
@@ -129,7 +154,8 @@ final class TCPToggleProxy: @unchecked Sendable {
             attempts += 1
             do {
                 let opened = try await Self.openListener(on: requested, queue: queue, gate: nil,
-                                                         timeout: Self.readinessLimit - (clock.now - started))
+                                                         timeout: Self.readinessLimit - (clock.now - started),
+                                                         counters: counters)
                 guard opened.port == port else {
                     opened.listener.cancel()
                     throw Failure.invalidPort(opened.port)
@@ -166,10 +192,11 @@ final class TCPToggleProxy: @unchecked Sendable {
         let port: UInt16
         let monitor: ListenerMonitor
         let readyMs: Int
+        let readySignalMs: Int
     }
 
     private static func openListener(on requested: NWEndpoint.Port, queue: DispatchQueue, gate: DispatchGroup?,
-                                     timeout: Duration) async throws -> Opened {
+                                     timeout: Duration, counters: [LiveListenerCount]) async throws -> Opened {
         let params = NWParameters.tcp
         params.allowLocalEndpointReuse = true
         let listener: NWListener
@@ -178,7 +205,7 @@ final class TCPToggleProxy: @unchecked Sendable {
         } catch {
             throw Failure.notReady(state: "creación: \(error)", elapsedMs: 0)
         }
-        let token = live.register()
+        let token = LiveListenerCount.register(in: counters)
         let monitor = ListenerMonitor()
         let clock = ContinuousClock()
         let started = clock.now
@@ -190,6 +217,7 @@ final class TCPToggleProxy: @unchecked Sendable {
                     let ms = i3Milliseconds(clock.now - started)
                     switch state {
                     case .ready:
+                        monitor.recordReadySignal(ms)
                         if let p = listener?.port?.rawValue, p != 0 {
                             monitor.resolve(.success(p))
                         } else {
@@ -219,7 +247,8 @@ final class TCPToggleProxy: @unchecked Sendable {
                     listener.start(queue: queue)
                 }
             }
-            return Opened(listener: listener, port: port, monitor: monitor, readyMs: i3Milliseconds(clock.now - started))
+            return Opened(listener: listener, port: port, monitor: monitor, readyMs: i3Milliseconds(clock.now - started),
+                          readySignalMs: monitor.readySignalMs ?? -1)
         } catch {
             listener.cancel()
             // Un listener que nunca arrancó no entrega .cancelled: se libera aquí (una sola vez).
@@ -276,6 +305,13 @@ final class ListenerMonitor: @unchecked Sendable {
     private var started = false
     private var lateFailureHandler: (@Sendable (String) -> Void)?
     private var pendingLateFailure: String?
+    private var readySignal: Int?
+
+    /// Momento (ms desde el inicio) en que llegó `.ready` a la cola de red; se guarda el primero.
+    func recordReadySignal(_ ms: Int) {
+        lock.lock(); if readySignal == nil { readySignal = ms }; lock.unlock()
+    }
+    var readySignalMs: Int? { lock.lock(); defer { lock.unlock() }; return readySignal }
 
     func arm(_ continuation: CheckedContinuation<UInt16, any Error>) {
         lock.lock(); self.continuation = continuation; lock.unlock()
@@ -342,20 +378,30 @@ final class LockedFlag: @unchecked Sendable {
 }
 
 /// Cuenta los listeners vivos: cada uno se registra al crearse y se libera una sola vez.
+/// Un mismo listener puede apuntarse a varios recuentos (el global y el de su prueba).
 final class LiveListenerCount: @unchecked Sendable {
     final class Token: @unchecked Sendable {
         private let lock = NSLock()
         private var released = false
-        private let owner: LiveListenerCount
-        init(owner: LiveListenerCount) { self.owner = owner }
+        private let owners: [LiveListenerCount]
+        init(owners: [LiveListenerCount]) { self.owners = owners }
         func release() {
             lock.lock(); let first = !released; released = true; lock.unlock()
-            if first { owner.decrement() }
+            if first { owners.forEach { $0.decrement() } }
         }
     }
     private let lock = NSLock()
     private var count = 0
+    private var total = 0
+    /// Listeners vivos (registrados y aún no liberados).
     var value: Int { lock.lock(); defer { lock.unlock() }; return count }
-    func register() -> Token { lock.lock(); count += 1; lock.unlock(); return Token(owner: self) }
-    func decrement() { lock.lock(); count -= 1; lock.unlock() }
+    /// Listeners registrados en total: demuestra que la medida no está vacía.
+    var registered: Int { lock.lock(); defer { lock.unlock() }; return total }
+    static func register(in owners: [LiveListenerCount]) -> Token {
+        owners.forEach { $0.increment() }
+        return Token(owners: owners)
+    }
+    func register() -> Token { Self.register(in: [self]) }
+    private func increment() { lock.lock(); count += 1; total += 1; lock.unlock() }
+    fileprivate func decrement() { lock.lock(); count -= 1; lock.unlock() }
 }

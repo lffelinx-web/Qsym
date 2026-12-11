@@ -57,7 +57,7 @@ jobs:
           retention-days: 30
 
   # I-3 · Solo en la rama aislada investigation/i3-tcp-proxy (docs/I3-INVESTIGATION-001-C5.md §5).
-  # R1–R6 y 10 repeticiones de las pruebas de red y de persistencia, con registro de todas las ejecuciones.
+  # R1, R1b, R2, R5–R7; R3 y R4 aisladas una tras otra; 10 repeticiones de las pruebas de red y de persistencia, con registro de todas las ejecuciones.
   i3-investigation:
     name: I-3 · Investigación TCPToggleProxy (rama aislada)
     if: github.ref == 'refs/heads/investigation/i3-tcp-proxy'
@@ -82,7 +82,7 @@ jobs:
         id: sim
         run: echo "udid=$(scripts/ci/select-simulator.sh)" >> "$GITHUB_OUTPUT"
 
-      - name: I-3 · R1–R6 y 10 repeticiones de red y persistencia (emulador)
+      - name: I-3 · R1–R7 (R3 y R4 aisladas) y 10 repeticiones de red y persistencia (emulador)
         run: scripts/ci/i3-investigation.sh "${{ steps.sim.outputs.udid }}"
 
       - name: Conservar registros de la investigación
