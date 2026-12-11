@@ -56,13 +56,21 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
-  # I-3 · Solo en la rama aislada investigation/i3-tcp-proxy (docs/I3-INVESTIGATION-001-C5.md §5).
-  # R1, R1b, R2, R5–R7; R3 y R4 aisladas una tras otra; 10 repeticiones de las pruebas de red y de persistencia, con registro de todas las ejecuciones.
+  # I-3 · Solo en la rama aislada investigation/i3-tcp-proxy (docs/I3-COMPARATIVE-001-C5.md §10–§11).
+  # Cuatro trabajos independientes (cada uno en su propio equipo):
+  #   base: R1, R1b, R2, R5–R7; R3 y R4 aisladas; 10 repeticiones de red y de persistencia.
+  #   r3x : experimento de concurrencia controlada de R3 (original/corregido × 1, 3, 10, 50, 200).
+  #   i2  : 30 repeticiones aisladas de persistencia con la traza de I-2.
+  #   i6  : 20 repeticiones aisladas de QSymInfrastructureTests.
   i3-investigation:
-    name: I-3 · Investigación TCPToggleProxy (rama aislada)
+    name: I-3 · Investigación (${{ matrix.mode }})
     if: github.ref == 'refs/heads/investigation/i3-tcp-proxy'
     runs-on: macos-26
-    timeout-minutes: 180
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [base, r3x, i2, i6]
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       FIREBASE_TOOLS_VERSION: 15.38.1
@@ -82,17 +90,17 @@ jobs:
         id: sim
         run: echo "udid=$(scripts/ci/select-simulator.sh)" >> "$GITHUB_OUTPUT"
 
-      - name: I-3 · R1–R7 (R3 y R4 aisladas) y 10 repeticiones de red y persistencia (emulador)
-        run: scripts/ci/i3-investigation.sh "${{ steps.sim.outputs.udid }}"
+      - name: I-3 · Investigación, modo ${{ matrix.mode }} (todas las ejecuciones registradas)
+        run: scripts/ci/i3-investigation.sh "${{ steps.sim.outputs.udid }}" "${{ matrix.mode }}"
 
       - name: Conservar registros de la investigación
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: qsym-i3-${{ github.run_id }}-${{ github.run_attempt }}
+          name: qsym-i3-${{ matrix.mode }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            build/ci/i3/*.log
-            build/ci/i3/*.txt
+            build/ci/i3-${{ matrix.mode }}/*.log
+            build/ci/i3-${{ matrix.mode }}/*.txt
           if-no-files-found: warn
           retention-days: 30
 

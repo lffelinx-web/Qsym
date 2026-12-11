@@ -1,37 +1,53 @@
 #!/usr/bin/env bash
-# I-3 · Investigación de TCPToggleProxy (docs/I3-INVESTIGATION-001-C5.md §5). Solo rama investigation/i3-tcp-proxy.
-#   1. Compila una vez para pruebas.
-#   2. Con Firebase Emulator Suite (demo-qsym) en marcha:
-#      · R1, R1b, R2, R5–R7: TCPToggleProxyTests; R3 y R4 aisladas, una tras otra (servidor de eco local).
-#      · 10 repeticiones de NetworkInterruptionTests y 10 de PersistenceIntegrationTests.
-# Registra TODAS las ejecuciones (código, duración, fallos y líneas «EVIDENCIA I-3») en
-# build/ci/i3/summary.txt, sin descartar ninguna. Nunca contacta proyectos reales.
+# I-3 · Investigación (docs/I3-INVESTIGATION-001-C5.md, docs/I3-COMPARATIVE-001-C5.md). Solo rama
+# investigation/i3-tcp-proxy. Uso: i3-investigation.sh <udid> <modo>
+#   base : R1, R1b, R2, R5–R7; R3 y R4 aisladas; 10 repeticiones de red y 10 de persistencia.
+#   r3x  : experimento de concurrencia controlada (original/corregido × 1, 3, 10, 50, 200).
+#   i2   : 30 repeticiones aisladas de PersistenceIntegrationTests con la traza de I-2.
+#   i6   : 20 repeticiones aisladas de QSymInfrastructureTests (sin emulador).
+# Registra TODAS las ejecuciones en build/ci/i3-<modo>/summary.txt, sin descartar ninguna, y la carga
+# del equipo cada 5 s en load.txt. Nunca contacta proyectos reales (emulador demo-qsym).
 set -uo pipefail
 udid="${1:?UDID requerido}"
+mode="${2:?modo requerido (base|r3x|i2|i6)}"
 phase="$(git log -1 --format=%s)"
 FIREBASE_TOOLS_VERSION="${FIREBASE_TOOLS_VERSION:-15.38.1}"
-out=build/ci/i3
+out="build/ci/i3-${mode}"
 mkdir -p "$out"
 
 export TEST_RUNNER_QSYM_INTEGRATION=1
 export TEST_RUNNER_QSYM_EMULATOR_HOST=127.0.0.1
 export TEST_RUNNER_QSYM_OPERATION_TIMEOUT_SECONDS=60
-export I3_UDID="$udid" I3_OUT="$out"
+export I3_UDID="$udid" I3_OUT="$out" I3_MODE="$mode"
 
 common=(-project QSym.xcodeproj -scheme QSym -derivedDataPath build/DerivedData
         -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile
         -destination "platform=iOS Simulator,id=$udid")
+extra=()
+# El experimento R3X (y el proxy original de referencia) solo se compila en su propio trabajo.
+[[ "$mode" == r3x ]] && extra=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) QSYM_I3_EXPERIMENT')
 
-echo "== I-3 · fase: $phase · commit: $(git rev-parse --short HEAD)" | tee "$out/summary.txt"
+echo "== I-3 · modo: ${mode} · fase: ${phase} · commit: $(git rev-parse --short HEAD)" | tee "$out/summary.txt"
+echo "equipo: $(sysctl -n hw.model) · núcleos: $(sysctl -n hw.ncpu) · macOS $(sw_vers -productVersion)" | tee -a "$out/summary.txt"
+
+# Carga del equipo durante todo el trabajo (hora UTC y loadavg 1/5/15 min).
+( while :; do echo "$(date -u +%H:%M:%S) $(sysctl -n vm.loadavg)"; sleep 5; done ) > "$out/load.txt" 2>&1 &
+sampler=$!
+trap 'kill "$sampler" 2>/dev/null || true' EXIT
+
 SECONDS=0
-xcodebuild build-for-testing "${common[@]}" >"$out/build.log" 2>&1
+xcodebuild build-for-testing "${common[@]}" ${extra[@]+"${extra[@]}"} >"$out/build.log" 2>&1
 rc=$?
 echo "build-for-testing rc=$rc ${SECONDS}s" | tee -a "$out/summary.txt"
 [[ $rc -eq 0 ]] || { tail -40 "$out/build.log"; exit $rc; }
 
-npx --yes "firebase-tools@${FIREBASE_TOOLS_VERSION}" emulators:exec --config firebase.c0-draft.json \
-  --only auth,firestore --project demo-qsym "bash scripts/ci/i3-runs.sh" 2>&1 | tee "$out/emulators.log"
-mv -f firestore-debug.log "$out/" 2>/dev/null || true
+if [[ "$mode" == i6 ]]; then
+  bash scripts/ci/i3-runs.sh
+else
+  npx --yes "firebase-tools@${FIREBASE_TOOLS_VERSION}" emulators:exec --config firebase.c0-draft.json \
+    --only auth,firestore --project demo-qsym "bash scripts/ci/i3-runs.sh" 2>&1 | tee "$out/emulators.log"
+  mv -f firestore-debug.log "$out/" 2>/dev/null || true
+fi
 
 echo "== Resumen" ; cat "$out/summary.txt"
 failed=$(grep -c ' rc=[1-9]' "$out/summary.txt" || true)

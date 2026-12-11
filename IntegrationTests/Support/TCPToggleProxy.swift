@@ -81,13 +81,15 @@ final class TCPToggleProxy: @unchecked Sendable {
     /// Crea el proxy y devuelve solo cuando escucha de verdad en un puerto real.
     /// `readinessGate` (solo pruebas) retiene el arranque del listener hasta `leave()`.
     /// `ledger` (solo pruebas) cuenta únicamente los listeners de la prueba que lo pasa.
+    /// `pendingGauge` (solo el experimento R3X) mide cuántos listeners están arrancados y aún sin
+    /// resolver (ni `.ready`, ni fallo, ni plazo agotado): la concurrencia EFECTIVA, no las tareas.
     static func start(targetPort: UInt16, readinessGate: DispatchGroup? = nil,
-                      ledger: LiveListenerCount? = nil) async throws -> TCPToggleProxy {
+                      ledger: LiveListenerCount? = nil, pendingGauge: I3PendingGauge? = nil) async throws -> TCPToggleProxy {
         guard let target = NWEndpoint.Port(rawValue: targetPort), targetPort != 0 else { throw Failure.invalidPort(targetPort) }
         let queue = DispatchQueue(label: "qsym.proxy")
         let counters = [live] + (ledger.map { [$0] } ?? [])
         let opened = try await openListener(on: .any, queue: queue, gate: readinessGate, timeout: readinessLimit,
-                                            counters: counters)
+                                            counters: counters, pendingGauge: pendingGauge)
         let timing = CreationTiming(readySignalMs: opened.readySignalMs, resumedMs: opened.readyMs)
         let proxy = TCPToggleProxy(port: opened.port, timing: timing, target: target, queue: queue, counters: counters)
         proxy.install(opened)
@@ -196,7 +198,8 @@ final class TCPToggleProxy: @unchecked Sendable {
     }
 
     private static func openListener(on requested: NWEndpoint.Port, queue: DispatchQueue, gate: DispatchGroup?,
-                                     timeout: Duration, counters: [LiveListenerCount]) async throws -> Opened {
+                                     timeout: Duration, counters: [LiveListenerCount],
+                                     pendingGauge: I3PendingGauge? = nil) async throws -> Opened {
         let params = NWParameters.tcp
         params.allowLocalEndpointReuse = true
         let listener: NWListener
@@ -207,6 +210,8 @@ final class TCPToggleProxy: @unchecked Sendable {
         }
         let token = LiveListenerCount.register(in: counters)
         let monitor = ListenerMonitor()
+        let pending = pendingGauge?.token()
+        monitor.setOnResolve { pending?.end() }
         let clock = ContinuousClock()
         let started = clock.now
         listener.newConnectionHandler = { $0.cancel() }
@@ -241,9 +246,10 @@ final class TCPToggleProxy: @unchecked Sendable {
                 }
                 if let gate {
                     gate.notify(queue: queue) {
-                        if monitor.markStartedIfUnresolved() { listener.start(queue: queue) }
+                        if monitor.markStartedIfUnresolved() { pending?.begin(); listener.start(queue: queue) }
                     }
                 } else if monitor.markStartedIfUnresolved() {
+                    pending?.begin()
                     listener.start(queue: queue)
                 }
             }
@@ -325,9 +331,17 @@ final class ListenerMonitor: @unchecked Sendable {
         resolved = true
         let c = continuation
         continuation = nil
+        let hook = onResolve
         lock.unlock()
+        hook?()
         c?.resume(with: result)
         return true
+    }
+
+    private var onResolve: (@Sendable () -> Void)?
+    /// Se llama una sola vez, en el momento de la resolución (antes de reanudar la tarea).
+    func setOnResolve(_ hook: @escaping @Sendable () -> Void) {
+        lock.lock(); onResolve = hook; lock.unlock()
     }
 
     var isResolved: Bool { lock.lock(); defer { lock.unlock() }; return resolved }

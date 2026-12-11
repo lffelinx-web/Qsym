@@ -227,3 +227,85 @@ R3 es obligatoria para aceptar la corrección, así que **la corrección no se p
 Se ejecutaría 30 veces de forma aislada. Solo cambia la prueba de integración; no `QSymKit` ni el motor.
 
 **I-6.** No reapareció. Se propone repetir 20 veces las pruebas del paquete en un trabajo aislado, registrando la duración y la carga del equipo (sin modificar `QSymKit`).
+
+## 11. Fase 3 · Investigaciones específicas (aprobadas por LF’AZ sobre §10)
+
+Solo en la rama de investigación. No se modifica `QSymKit` ni el código de producción. No se aumentan plazos, no se ocultan errores, no se reduce la cobertura y no se reintentan pruebas. **La corrección de I-3 sigue sin aceptar.** Que una incidencia no aparezca en ejecuciones nuevas **no** la da por resuelta.
+
+### 11.1 Registro de I-7
+Queda registrada en la tabla de incidencias, con referencia a I-1 por el síntoma (`outcomeUnknown`) y sin atribuirles una causa común (§9.3).
+
+### 11.2 Hallazgo propio: la separación de R3/R4 hace fallar el control de pruebas omitidas
+Desde `10f5c1a`, el paso «5 · Resumen de resultados» del trabajo `ios` falla con «Hay 2 pruebas omitidas; en CI todas deben ejecutarse». El trabajo exige que no haya pruebas omitidas (`QSYM_REQUIRE_NO_SKIPS=1`), y R3/R4 aparecen como omitidas en la suite normal. **Lo causó mi cambio de la fase 2b y no lo detecté en el análisis de §9.** En esta fase seguirá ocurriendo, porque no he tocado ese control. Las alternativas están en §13, pendientes de decisión.
+
+### 11.3 R3X · Experimento de concurrencia controlada
+Escenarios: código `original` (836b47c, incorporado solo como referencia de control) o `corregido`, con simultaneidad máxima de 1, 3, 10, 50 o 200.
+- Son 10 escenarios de **200 creaciones** cada uno, **cada uno en su propio proceso**.
+- El orden original/corregido se alterna en cada nivel, para no favorecer a ninguno con la deriva del equipo.
+- Las condiciones son las mismas que en R3: el mismo servidor de eco, el mismo bloqueo del pool cooperativo (2 × núcleos durante 3 s) y el mismo **límite de 5 s**.
+- El experimento y el código original solo se compilan en su propio trabajo (`QSYM_I3_EXPERIMENT`). No forman parte de la suite normal ni aparecen en ella como omitidos.
+
+| Requisito | Medida |
+|---|---|
+| 1 · 200 creaciones; niveles 1, 3, 10, 50, 200 | Ventana deslizante: nunca hay más creaciones programadas que el nivel |
+| 2 · Original frente a corregido | Mismo procedimiento, misma prueba y mismo trabajo; solo cambia la creación |
+| 3 · Concurrencia efectiva | Contador de **listeners pendientes**: arrancados y sin resolver (ni `.ready`, ni fallo, ni plazo agotado). Pico y media ponderada en el tiempo, junto a las **tareas en curso** (pico y media) |
+| 4 · Medidas por separado | Disponibilidad (llegada de `.ready`), reanudación, plazos agotados, liberación (registrados, vivos, tiempo, puertos que siguen reenviando tras el cierre) y carga (loadavg antes y después, CPU del proceso, muestreo del equipo cada 5 s en `load.txt`) |
+| 5 · Éxitos frente a plazos agotados | Las latencias de disponibilidad y reanudación son **solo de las creaciones listas**; los plazos agotados se cuentan y miden aparte (tiempo hasta el error) |
+| 6 · Límite y criterio | El límite sigue en 5 s. R3, con su criterio original, se sigue ejecutando sin cambios en el trabajo `base` |
+
+En el código corregido el experimento comprueba sus invariantes:
+- sin puerto 0;
+- todos los proxys listos conectables;
+- todos los listeners liberados;
+- ningún puerto reenviando tras el cierre.
+
+En el código original no se comprueban, porque es el control y sus defectos son conocidos (puerto 0 y fuga). Sus resultados se registran igualmente.
+
+### 11.4 I-2 · Instrumentación y 30 repeticiones aisladas
+La traza `EVIDENCIA I-2 t=… ms` registra:
+- cada llamada al transporte (inicio, comportamiento programado, apertura de compuerta);
+- la duración de cada transacción real contra el emulador;
+- cada cambio de estado de los mensajes;
+- las métricas del motor en cada punto de control.
+
+No cambia el comportamiento, los plazos ni las comprobaciones. Se ejecuta 30 veces, cada una en su propio proceso.
+
+### 11.5 I-6 · 20 repeticiones aisladas
+`QSymInfrastructureTests` (94 pruebas, incluidas las de `SyncEngineTests`) se ejecuta 20 veces, cada una en su propio proceso, con la carga del equipo antes de cada ejecución y muestreada cada 5 s.
+
+### 11.6 Código original como control
+- **R3X:** se incluye (§11.3).
+- **I-2 e I-6:** `git diff 6a48ab4 HEAD -- Packages QSym` está vacío. El código de producción y `QSymKit` son idénticos a los de First Connection anteriores a la investigación. Además, la prueba de I-2 no usa el proxy (`proxied: false`), y `QSymInfrastructureTests` no lo enlaza. Un control con «el código original» ejecutaría exactamente el mismo código, así que no aporta una comparación nueva.
+- **Defecto preexistente:** I-2 ya apareció por primera vez en Q1 (48372319812), antes de cualquier cambio de I-3. I-6 apareció con el mismo `QSymKit` que First Connection. **Ninguna de las dos puede ser una regresión de la corrección de I-3.** Que sean defectos del motor, del entorno o de las pruebas sigue sin determinarse.
+
+## 12. Propuesta de investigación conjunta de I-1 e I-7 (pendiente de autorización; sin cambios en el motor)
+
+**Hechos:**
+- I-1 apareció dos veces en `SecurityIsolationIntegrationTests.identitySwitchInSameInstance` (20,8 s y 12,7 s).
+- I-7 apareció en `PersistenceIntegrationTests.cacheIsolation` (58,7 s).
+- Las tres apariciones terminaron en `outcomeUnknown`, siempre en la **suite completa**, con suites en paralelo.
+- La suite de I-7 pasó 20/20 en las repeticiones aisladas de las fases 2 y 2b.
+
+**Hipótesis que hay que distinguir (sin presuponer ninguna):**
+
+| Hipótesis | Qué la distinguiría |
+|---|---|
+| (a) Latencia del emulador bajo la carga de la suite completa, que supera el plazo de la operación | Duración de la operación que termina en `outcomeUnknown` frente a su plazo; tiempos del emulador (`firestore-debug.log`) en el mismo instante |
+| (b) Clasificación del error en el motor: un error de otra clase acaba como `outcomeUnknown` | Error subyacente del SDK antes de su clasificación, solo observado en la prueba, sin cambiar el motor |
+| (c) Interferencia entre identidades o instancias del SDK en el mismo proceso | Frecuencia en ejecución aislada frente a ejecución con las suites en paralelo |
+
+**Plan propuesto:**
+1. Instrumentar, solo en las dos pruebas, qué llamada produce `outcomeUnknown`. Se registraría su inicio y fin, el plazo aplicable y el estado de red, con el mismo patrón de traza que I-2.
+2. **Escenario A:** las dos pruebas, aisladas, 30 veces.
+3. **Escenario B:** la suite de integración completa (en paralelo, como en la CI normal), 10 veces.
+4. Correlacionar cada aparición con `firestore-debug.log` y con la carga del equipo (`load.txt`).
+5. Comparar las frecuencias de A y B. Solo con esos datos se propondría, para su autorización, cualquier cambio en el motor de mensajería.
+
+## 13. Decisión pendiente: R3/R4 y el control de pruebas omitidas
+
+| Opción | Efecto |
+|---|---|
+| **A (recomendada)** | R3/R4 se compilan solo en los trabajos de investigación (como R3X). La suite normal no las contiene y el control de omitidas queda **intacto**. Siguen siendo obligatorias en el trabajo `base` |
+| B | Excepción explícita en el control solo para esas dos pruebas, nombradas. Cualquier otra omisión sigue fallando. **Modifica un control** |
+| C | Devolver R3/R4 a la suite normal. Deshace el aislamiento aprobado |

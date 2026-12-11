@@ -177,9 +177,14 @@ struct PersistenceIntegrationTests {
 
     @Test("Transacción viva más allá del margen y nuevo intento con el mismo MessageID: sin duplicados, sin pérdidas, sin regresiones")
     func transactionAliveBeyondGrace() async throws {
+        // I-2 · Instrumentación (solo medidas, sin cambiar el comportamiento ni los plazos):
+        // marcas de tiempo de cada llamada al transporte, del servidor real, de cada estado y de las métricas.
+        let trace = I2Trace()
+        trace.event("inicio")
         let a = try await Self.peer("ovra", proxied: false), b = try await Self.peer("ovrb", proxied: false)
         let cid = try await Self.conversation(a, b)
-        let scripted = FirestoreScripted(a.repository)
+        trace.event("pares y conversación listos")
+        let scripted = FirestoreScripted(a.repository, trace: trace)
         let firstOld = IntegrationGate(), secondOld = IntegrationGate(), secondNew = IntegrationGate()
         // Caso 1: la vieja (retenida) llega al servidor después de que el nuevo intento confirmara.
         // Caso 2: dos transacciones reales vivas del mismo mensaje; confirma la nueva y después la vieja.
@@ -188,7 +193,16 @@ struct PersistenceIntegrationTests {
         let engine = MessageSyncEngine(me: a.id, outbox: outbox, repository: scripted, configuration: .init(
             attemptTimeout: .seconds(1), overlapGrace: .seconds(2),
             retry: RetryPolicy(maxAttempts: 1, baseDelay: .milliseconds(100), maxDelay: .milliseconds(500), jitter: 0), offlinePoll: .milliseconds(200)))
-        let watching = Task { for await entries in await engine.updates() { await recorder.record(entries) } }
+        let watching = Task {
+            var seen: [MessageID: String] = [:]
+            for await entries in await engine.updates() {
+                await recorder.record(entries)
+                for entry in entries where seen[entry.id] != "\(entry.state)" {
+                    seen[entry.id] = "\(entry.state)"
+                    trace.event("estado · id=…\(String("\(entry.id)".suffix(6))) · \(entry.state)")
+                }
+            }
+        }
         func message(_ text: String) throws -> OutgoingMessage {
             OutgoingMessage(id: ULIDGenerator.shared.next(), conversationID: cid, senderID: a.id, body: try MessageBody(text))
         }
@@ -197,24 +211,37 @@ struct PersistenceIntegrationTests {
             for _ in 0..<600 { if await condition() { return true }; try? await Task.sleep(for: .milliseconds(50)) }
             return false
         }
+        func checkpoint(_ label: String) async {
+            trace.event("\(label) · llamadas=\(scripted.calls.count) · métricas \(await engine.metrics)")
+        }
 
         let first = try await engine.send(try message("viva tras el margen"))
         let following = try await engine.send(try message("posterior"))
+        trace.event("enviados · primero=…\(String("\(first.id)".suffix(6))) · posterior=…\(String("\(following.id)".suffix(6)))")
         let bothSent = await eventually { let x = await isSent(first.id); let y = await isSent(following.id); return x && y }
+        await checkpoint("ambos enviados=\(bothSent)")
         #expect(bothSent)
         #expect(try await Self.storedCount(cid) == 2)
         firstOld.open()
+        trace.event("compuerta firstOld abierta")
         let lateApplied = await eventually { await engine.metrics.lateReceipts >= 1 }
+        await checkpoint("recibo tardío 1 aplicado=\(lateApplied)")
         #expect(lateApplied, "La transacción vieja confirma contra el servidor real: alreadyStored")
 
         let second = try await engine.send(try message("dos transacciones vivas"))
+        trace.event("enviado · segundo=…\(String("\(second.id)".suffix(6)))")
         let bothAlive = await eventually { scripted.calls.count == 5 }
+        await checkpoint("cinco llamadas (dos vivas)=\(bothAlive)")
         #expect(bothAlive, "El nuevo intento empezó con la vieja aún viva")
         secondNew.open()
+        trace.event("compuerta secondNew abierta")
         let secondSent = await eventually { await isSent(second.id) }
+        await checkpoint("segundo enviado=\(secondSent)")
         #expect(secondSent)
         secondOld.open()
+        trace.event("compuerta secondOld abierta")
         let secondLate = await eventually { await engine.metrics.lateReceipts >= 2 }
+        await checkpoint("recibo tardío 2 aplicado=\(secondLate)")
         #expect(secondLate)
 
         let server = try await Self.serverTimeline(a.repository, cid).map(\.id)
@@ -343,27 +370,47 @@ final class FirestoreScripted: MessageRepository {
     let base: FirestoreMessageRepository
     private let script = Mutex<[ScriptedMessageBehavior]>([])
     private let recorded = Mutex<[MessageID]>([])
+    /// I-2 · traza opcional (solo medidas): no cambia el comportamiento.
+    private let trace: I2Trace?
 
-    init(_ base: FirestoreMessageRepository) { self.base = base }
+    init(_ base: FirestoreMessageRepository, trace: I2Trace? = nil) { self.base = base; self.trace = trace }
     func then(_ behaviors: ScriptedMessageBehavior...) { script.withLock { $0 += behaviors } }
     var calls: [MessageID] { recorded.withLock { $0 } }
 
     func store(_ message: OutgoingMessage) async throws(MessagingError) -> StoreReceipt {
-        recorded.withLock { $0.append(message.id) }
-        switch script.withLock({ $0.isEmpty ? ScriptedMessageBehavior.pass : $0.removeFirst() }) {
+        let n = recorded.withLock { ids -> Int in ids.append(message.id); return ids.count }
+        let behavior = script.withLock({ $0.isEmpty ? ScriptedMessageBehavior.pass : $0.removeFirst() })
+        trace?.event("llamada \(n) · inicio · id=…\(String("\(message.id)".suffix(6))) · \(behavior.label)")
+        switch behavior {
         case .pass:
-            return try await base.store(message)
+            return try await serverStore(message, n)
         case .storeThenFail(let error):
-            _ = try await base.store(message)
+            _ = try await serverStore(message, n)
             throw error
         case .delayResult(let delay):
-            let receipt = try await base.store(message)
+            let receipt = try await serverStore(message, n)
             try? await Task.sleep(for: delay)
             return receipt
         case .hold(let gate):
             // La transacción real empieza cuando la prueba abre la compuerta (sigue «viva» hasta entonces).
             await gate.wait()
-            return try await base.store(message)
+            trace?.event("llamada \(n) · compuerta abierta")
+            return try await serverStore(message, n)
+        }
+    }
+
+    /// Transacción real contra el emulador, con su duración en la traza.
+    private func serverStore(_ message: OutgoingMessage, _ n: Int) async throws(MessagingError) -> StoreReceipt {
+        guard let trace else { return try await base.store(message) }
+        let started = trace.ms
+        trace.event("llamada \(n) · servidor · inicio")
+        do throws(MessagingError) {
+            let receipt = try await base.store(message)
+            trace.event("llamada \(n) · servidor · fin correcto en \(trace.ms - started) ms · \(receipt)")
+            return receipt
+        } catch {
+            trace.event("llamada \(n) · servidor · error en \(trace.ms - started) ms · \(error)")
+            throw error
         }
     }
 
@@ -381,6 +428,15 @@ enum ScriptedMessageBehavior: Sendable {
     case storeThenFail(MessagingError)
     case delayResult(Duration)
     case hold(IntegrationGate)
+
+    var label: String {
+        switch self {
+        case .pass: "pasa"
+        case .storeThenFail(let error): "guarda y falla (\(error))"
+        case .delayResult(let delay): "resultado retrasado \(delay)"
+        case .hold: "retenida hasta abrir su compuerta"
+        }
+    }
 }
 
 /// Compuerta que la prueba abre para que una transacción retenida llegue al servidor.
