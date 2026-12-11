@@ -56,15 +56,33 @@ echo "build-for-testing rc=$rc ${SECONDS}s" | tee -a "$out/summary.txt"
 
 # Opción A: comprobación explícita de lo compilado en el paquete de pruebas de integración.
 # R3/R4 deben estar en `base` y en ningún otro trabajo; el experimento R3X solo en `r3x`.
-# Se buscan los nombres visibles de las suites (literales que solo existen si se compilaron),
-# no los nombres de tipo, que podrían aparecer en la información de depuración de un archivo vacío.
+# Corrección (fase 4, error propio): la versión anterior buscaba el nombre visible de las suites
+# con grep en el paquete y dio «no» también donde R3/R4/R3X se compilaron y se ejecutaron
+# (falsos negativos en r3cmp y base, ejecución 48833534518). Ahora se leen los símbolos definidos
+# (`nm -U`) de los binarios Mach-O del paquete y se buscan los nombres de tipo de las suites,
+# que con `#if` no existen si no se compilan. Un control positivo (TCPToggleProxyTests, que se
+# compila siempre) valida el método: si no aparece, la comprobación no es válida y cuenta como fallo.
 bundle="$(find build/DerivedData/Build/Products -type d -name 'QSymIntegrationTests.xctest' | head -1)"
-has() { [[ -n "$bundle" ]] && grep -raqF "$1" "$bundle"; }
+symbols="$(mktemp)"  # fuera de los artefactos: puede ser grande
+if [[ -n "$bundle" ]]; then
+  while IFS= read -r bin; do
+    file -b "$bin" | grep -q 'Mach-O' || continue
+    echo "binario examinado: ${bin#"$bundle"/}" >> "$out/summary.txt"
+    nm -U "$bin" 2>/dev/null >> "$symbols" || true
+  done < <(find "$bundle" -type f)
+fi
+has() { grep -qF "$1" "$symbols"; }
 compiled_ok=1
-for suite in "I-3 · R3 · Carga (aislada)" "I-3 · R4 · Reapertura (aislada)" "I-3 · R3X · Concurrencia controlada (experimento)"; do
+if has "TCPToggleProxyTests"; then
+  echo "compilado (control) «TCPToggleProxyTests»: yes (esperado: yes)" | tee -a "$out/summary.txt"
+else
+  echo "compilado (control) «TCPToggleProxyTests»: no (esperado: yes) · comprobación no válida" | tee -a "$out/summary.txt"
+  compiled_ok=0
+fi
+for suite in "TCPToggleProxyR3Tests" "TCPToggleProxyR4Tests" "I3ConcurrencyExperiment"; do
   want=no
-  [[ ( "$mode" == base || "$mode" == r3cmp ) && "$suite" != *R3X* ]] && want=yes
-  [[ ( "$mode" == r3x || "$mode" == r3cmp ) && "$suite" == *R3X* ]] && want=yes
+  [[ ( "$mode" == base || "$mode" == r3cmp ) && "$suite" != I3Concurrency* ]] && want=yes
+  [[ ( "$mode" == r3x || "$mode" == r3cmp ) && "$suite" == I3Concurrency* ]] && want=yes
   got=no; has "$suite" && got=yes
   echo "compilado «${suite}»: ${got} (esperado: ${want})" | tee -a "$out/summary.txt"
   [[ "$got" == "$want" ]] || compiled_ok=0
