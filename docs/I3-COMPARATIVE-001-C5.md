@@ -438,3 +438,14 @@ En todos los escenarios:
 3. **R3 frente a R3X:** ejecutar R3 sin cambios y R3X corregido-200, ambos en el **mismo** trabajo y alternando el orden, varias veces (por ejemplo, 5 + 5). Así se separa la diferencia de procedimiento de la del equipo. No se cambia el criterio ni el límite de R3.
 4. **I-6:** instrumentar solo en `SyncEngineTests` (sin tocar `QSymKit`) las tres pruebas afectadas. Se registraría el instante de cada llamada al repositorio falso y de cada estado emitido, para ver qué evento esperado no llega. Después, 30 repeticiones aisladas.
 5. **I-1/I-7:** el procedimiento se documenta en el siguiente commit (aprobado en §12), teniendo en cuenta estos resultados.
+
+## 15. Opción A implementada (commit independiente; sin verificar todavía en CI)
+
+| Pieza | Cambio |
+|---|---|
+| `IntegrationTests/TCPToggleProxyLoadTests.swift` | Todo el archivo (R3 y R4) queda dentro de `#if QSYM_I3_LOAD_TESTS`. **Sin cambios en el cuerpo de las pruebas, sus criterios ni su límite de 5 s** |
+| `scripts/ci/i3-investigation.sh` | Cada trabajo compila solo lo suyo: `base` → `QSYM_I3_LOAD_TESTS` (R3/R4) · `r3x` → `QSYM_I3_EXPERIMENT` (R3X y proxy original) · `i2` e `i6` → nada. Tras compilar, comprueba en el paquete de pruebas que están exactamente las suites esperadas para el modo; si no, registra `rc=97` y el trabajo falla |
+| `scripts/ci/i3-runs.sh` | R3 y R4 exigen, además de su evidencia de cierre (`rc=99` si falta), **exactamente 1 prueba ejecutada y 0 omitidas**, según el registro y según el `.xcresult`. Si no consta, registra `rc=98` y el trabajo falla |
+| Trabajo `ios` | Sin cambios. No compila R3/R4, así que no aparecen como omitidas. `QSYM_REQUIRE_NO_SKIPS=1` y `summarize-tests.sh` quedan **intactos** |
+
+Una cancelación del trabajo `base` deja el trabajo sin éxito en GitHub, y nunca se considera satisfactoria. La verificación de estos cambios requiere una nueva ejecución de CI, **pendiente de autorización**.

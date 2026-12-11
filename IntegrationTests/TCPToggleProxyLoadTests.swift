@@ -1,10 +1,14 @@
+#if QSYM_I3_LOAD_TESTS
 import Foundation
 import Testing
 
-/// I-3 · R3 y R4, separadas de la suite normal para aislarlas experimentalmente
-/// (docs/I3-COMPARATIVE-001-C5.md §5). Cada una va en su propia suite para que el trabajo de
-/// investigación las ejecute una tras otra, cada una en su propio proceso. Siguen siendo
-/// OBLIGATORIAS para aceptar la corrección de I-3: si no llegan a correr, el resumen lo marca como fallo.
+/// I-3 · R3 y R4 (opción A de docs/I3-COMPARATIVE-001-C5.md §13, aprobada por LF’AZ).
+/// Solo se compilan en el trabajo de investigación `base` (`QSYM_I3_LOAD_TESTS`): la suite normal no
+/// las contiene, así que ni se ejecutan ni aparecen como omitidas, y el control de omitidas del
+/// trabajo `ios` queda intacto. Siguen siendo OBLIGATORIAS para aceptar la corrección de I-3: el
+/// trabajo `base` comprueba que se compilaron y que cada una se ejecutó (una prueba, ninguna omitida,
+/// evidencia de cierre); su ausencia, cancelación u omisión cuenta como fallo.
+/// Cada una va en su propia suite y se ejecuta en su propio proceso, una tras otra.
 /// Ninguna cambia plazos ni reintenta pruebas: el límite operativo sigue siendo 5 s.
 
 @Suite("I-3 · R3 · Carga (aislada)", .serialized, .enabled(if: I3Experiment.isEnabled, I3Experiment.skipReason))
@@ -121,3 +125,4 @@ struct TCPToggleProxyR4Tests {
         #expect(release.live == 0, "R4: \(release.live) listeners sin liberar tras el cierre")
     }
 }
+#endif

@@ -24,8 +24,12 @@ common=(-project QSym.xcodeproj -scheme QSym -derivedDataPath build/DerivedData
         -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile
         -destination "platform=iOS Simulator,id=$udid")
 extra=()
-# El experimento R3X (y el proxy original de referencia) solo se compila en su propio trabajo.
-[[ "$mode" == r3x ]] && extra=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) QSYM_I3_EXPERIMENT')
+# Cada trabajo experimental compila solo lo suyo (aislados entre sí; la suite normal no contiene nada de esto):
+#   base → R3/R4 (QSYM_I3_LOAD_TESTS) · r3x → experimento R3X y proxy original (QSYM_I3_EXPERIMENT).
+case "$mode" in
+  base) extra=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) QSYM_I3_LOAD_TESTS') ;;
+  r3x)  extra=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) QSYM_I3_EXPERIMENT') ;;
+esac
 
 echo "== I-3 · modo: ${mode} · fase: ${phase} · commit: $(git rev-parse --short HEAD)" | tee "$out/summary.txt"
 echo "equipo: $(sysctl -n hw.model) · núcleos: $(sysctl -n hw.ncpu) · macOS $(sw_vers -productVersion)" | tee -a "$out/summary.txt"
@@ -40,6 +44,25 @@ xcodebuild build-for-testing "${common[@]}" ${extra[@]+"${extra[@]}"} >"$out/bui
 rc=$?
 echo "build-for-testing rc=$rc ${SECONDS}s" | tee -a "$out/summary.txt"
 [[ $rc -eq 0 ]] || { tail -40 "$out/build.log"; exit $rc; }
+
+# Opción A: comprobación explícita de lo compilado en el paquete de pruebas de integración.
+# R3/R4 deben estar en `base` y en ningún otro trabajo; el experimento R3X solo en `r3x`.
+# Se buscan los nombres visibles de las suites (literales que solo existen si se compilaron),
+# no los nombres de tipo, que podrían aparecer en la información de depuración de un archivo vacío.
+bundle="$(find build/DerivedData/Build/Products -type d -name 'QSymIntegrationTests.xctest' | head -1)"
+has() { [[ -n "$bundle" ]] && grep -raqF "$1" "$bundle"; }
+compiled_ok=1
+for suite in "I-3 · R3 · Carga (aislada)" "I-3 · R4 · Reapertura (aislada)" "I-3 · R3X · Concurrencia controlada (experimento)"; do
+  want=no
+  [[ "$mode" == base && "$suite" != *R3X* ]] && want=yes
+  [[ "$mode" == r3x && "$suite" == *R3X* ]] && want=yes
+  got=no; has "$suite" && got=yes
+  echo "compilado «${suite}»: ${got} (esperado: ${want})" | tee -a "$out/summary.txt"
+  [[ "$got" == "$want" ]] || compiled_ok=0
+done
+if [[ -z "$bundle" || $compiled_ok -ne 1 ]]; then
+  echo "compilación rc=97 · el paquete de pruebas no contiene exactamente lo esperado para el modo ${mode}: cuenta como fallo" | tee -a "$out/summary.txt"
+fi
 
 if [[ "$mode" == i6 ]]; then
   bash scripts/ci/i3-runs.sh

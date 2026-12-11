@@ -7,8 +7,8 @@ common=(-project QSym.xcodeproj -scheme QSym -derivedDataPath build/DerivedData
         -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile
         -destination "platform=iOS Simulator,id=$udid")
 
-run() { # etiqueta, objetivo/suite[, línea de evidencia obligatoria]
-  local label="$1" only="$2" required="${3:-}" start=$SECONDS rc load
+run() { # etiqueta, objetivo/suite[, línea de evidencia obligatoria[, número de pruebas exigido]]
+  local label="$1" only="$2" required="${3:-}" expected="${4:-}" start=$SECONDS rc load
   load="$(sysctl -n vm.loadavg)"
   xcodebuild test-without-building "${common[@]}" -resultBundlePath "$out/$label.xcresult" \
     -only-testing:"$only" >"$out/$label.log" 2>&1
@@ -18,9 +18,25 @@ run() { # etiqueta, objetivo/suite[, línea de evidencia obligatoria]
     rc=99
     echo "${label}: NO SE EJECUTÓ (falta «${required}»): cuenta como fallo" | tee -a "$out/summary.txt"
   fi
+  # Opción A: para las obligatorias con número de pruebas exigido (R3, R4) se verifica además que se
+  # ejecutaron de verdad: exactamente ese número de pruebas ejecutadas y ninguna omitida, según el
+  # registro y según el .xcresult. Ausencia, omisión o resultado ilegible cuentan como fallo.
+  if [[ -n "$expected" ]]; then
+    local ran skipped_log summary x_total x_skipped
+    ran=$(grep -aE '(✔|✘) Test run with [0-9]+ tests?' "$out/$label.log" | tail -1 | sed -E 's/.*Test run with ([0-9]+) tests?.*/\1/')
+    skipped_log=$(grep -acE '(➜|↳).* skipped' "$out/$label.log" || true)
+    summary=$(xcrun xcresulttool get test-results summary --path "$out/$label.xcresult" 2>/dev/null || true)
+    x_total=$(printf '%s' "$summary" | jq -r '.totalTestCount // empty' 2>/dev/null || true)
+    x_skipped=$(printf '%s' "$summary" | jq -r '.skippedTests // empty' 2>/dev/null || true)
+    echo "${label} · ejecución verificada: registro pruebas=${ran:-?} omitidas=${skipped_log} · xcresult total=${x_total:-?} omitidas=${x_skipped:-?} (exigido: ${expected} ejecutada(s), 0 omitidas)" | tee -a "$out/summary.txt"
+    if [[ "${ran:-}" != "$expected" || "$skipped_log" != "0" || "${x_total:-}" != "$expected" || "${x_skipped:-}" != "0" ]]; then
+      [[ $rc -eq 0 ]] && rc=98
+      echo "${label}: NO CONSTA SU EJECUCIÓN COMPLETA: cuenta como fallo" | tee -a "$out/summary.txt"
+    fi
+  fi
   local issues tests zero retries
   issues=$(grep -c '✘ Test .* recorded an issue' "$out/$label.log" || true)
-  tests=$(grep -aE '(✔|✘) Test run with [0-9]+ tests' "$out/$label.log" | tail -1 | sed -E 's/.*Test run with ([0-9]+) tests.*/\1/')
+  tests=$(grep -aE '(✔|✘) Test run with [0-9]+ tests?' "$out/$label.log" | tail -1 | sed -E 's/.*Test run with ([0-9]+) tests?.*/\1/')
   zero=$(grep -ac '127\.0\.0\.1:0[ /]' "$out/$label.log" || true)
   retries=$(grep -ac 'EVIDENCIA I-3 peer · reintento' "$out/$label.log" || true)
   echo "$label rc=$rc $((SECONDS - start))s pruebas=${tests:-?} incidencias=$issues puerto0=$zero reintentos_peer=$retries · loadavg antes: $load" | tee -a "$out/summary.txt"
@@ -48,10 +64,11 @@ case "$mode" in
   base)
     # R1, R1b, R2, R5, R6 (dentro de R1) y R7: suite normal.
     run R QSymIntegrationTests/TCPToggleProxyTests "EVIDENCIA I-3 R7"
-    # R3 y R4: aisladas, una tras otra, cada una en su propio proceso. Obligatorias.
+    # R3 y R4: solo compiladas en este trabajo (opción A); aisladas, una tras otra, cada una en su
+    # propio proceso. Obligatorias: evidencia de cierre y exactamente 1 prueba ejecutada, 0 omitidas.
     export TEST_RUNNER_QSYM_I3_EXPERIMENT=1
-    run R3 QSymIntegrationTests/TCPToggleProxyR3Tests "EVIDENCIA I-3 R3 · cierre"
-    run R4 QSymIntegrationTests/TCPToggleProxyR4Tests "EVIDENCIA I-3 R4 · cierre"
+    run R3 QSymIntegrationTests/TCPToggleProxyR3Tests "EVIDENCIA I-3 R3 · cierre" 1
+    run R4 QSymIntegrationTests/TCPToggleProxyR4Tests "EVIDENCIA I-3 R4 · cierre" 1
     unset TEST_RUNNER_QSYM_I3_EXPERIMENT
     for i in $(seq 1 10); do
       run "red-$i" QSymIntegrationTests/NetworkInterruptionTests
