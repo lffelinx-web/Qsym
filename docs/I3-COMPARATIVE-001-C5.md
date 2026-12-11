@@ -214,8 +214,8 @@ R3 es obligatoria para aceptar la corrección, así que **la corrección no se p
 ## 10. Propuesta de investigación específica (pendiente de autorización)
 
 **R3 · concurrencia de arranque.** Las mismas 200 creaciones, con el pool saturado igual que en R3, en tandas de 1, 3, 10, 50 y 200 simultáneas.
-- Se midieron la llegada de `.ready` y los errores en cada tanda.
-- Se repite con el código **original** (fase 1, incorporado solo como referencia de prueba en la rama de investigación, sin usarlo en ninguna otra prueba), en las mismas condiciones y con las mismas tandas.
+- Se medirían la llegada de `.ready` y los errores en cada tanda.
+- Se repetiría con el código **original** (fase 1, incorporado solo como referencia de prueba en la rama de investigación, sin usarlo en ninguna otra prueba), en las mismas condiciones y con las mismas tandas.
 - Esto distingue entre una limitación de Network.framework ante muchos arranques simultáneos y un defecto de la corrección.
 - No cambia el límite de 5 s ni el criterio de R3. Cualquier cambio de criterio lo decidiría LF’AZ a la vista de los datos.
 
