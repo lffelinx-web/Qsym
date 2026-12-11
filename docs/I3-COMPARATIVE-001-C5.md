@@ -309,3 +309,132 @@ No cambia el comportamiento, los plazos ni las comprobaciones. Se ejecuta 30 vec
 | **A (recomendada)** | R3/R4 se compilan solo en los trabajos de investigación (como R3X). La suite normal no las contiene y el control de omitidas queda **intacto**. Siguen siendo obligatorias en el trabajo `base` |
 | B | Excepción explícita en el control solo para esas dos pruebas, nombradas. Cualquier otra omisión sigue fallando. **Modifica un control** |
 | C | Devolver R3/R4 a la suite normal. Deshace el aislamiento aprobado |
+
+LF’AZ aprobó la **opción A**, con estas condiciones:
+- R3 y R4 siguen siendo obligatorias para aceptar I-3.
+- Hay que verificar explícitamente que se compilaron y se ejecutaron. Si faltan, se cancelan o se omiten, nunca cuenta como satisfactorio.
+- No se cambian sus criterios ni se reduce la cobertura.
+- Los trabajos experimentales siguen aislados entre sí.
+
+Se implementará en un commit independiente, después de este informe.
+
+## 14. Resultados de la fase 3 (ejecución 48705845975, commit `5a052cf`)
+
+Todos los trabajos se ejecutaron en `VirtualMac2,1` con 3 núcleos y macOS 26.7.2 (26.7.3 en i6), cada uno en un equipo distinto. La ejecución no se canceló ni se relanzó.
+
+| Trabajo | Resultado | Resumen |
+|---|---|---|
+| Windows | ✅ | Sin cambios |
+| `ios` | ❌ solo en «5 · Resumen de resultados» | Todas las pruebas pasaron, incluidas las 94 del paquete y las 65 de integración. Falla únicamente el control de omitidas, por R3/R4 (§11.2, ya conocido). **No reaparecen I-1, I-6 ni I-7 en este trabajo** (no se declaran resueltas) |
+| `r3x` | ✅ 10/10 escenarios | §14.1 |
+| `base` | ❌ | **R3 falla:** 196 de 200 creaciones agotaron el plazo. Todo lo demás pasa (§14.2) |
+| `i6` | ❌ | **I-6 reaparece en 2 de 20 repeticiones** (§14.3) |
+| `i2` | ❌ cancelado al alcanzar su límite de 240 min | **Incidencia nueva, I-8:** la 2.ª repetición quedó colgada unas 3,5 h. Solo se completaron 2 de las 30 repeticiones previstas (§14.4) |
+
+**Carga.** El `loadavg` de 1 minuto fue muy alto en todos los equipos: entre 100 y 500 con 3 núcleos, con picos al arrancar el simulador. Se registra como dato. **No es una variable controlada** y no se le atribuye ningún fallo.
+
+### 14.1 R3X · Concurrencia controlada
+
+200 creaciones por escenario, límite de 5 s, mismos bloqueos que R3. «Pendientes» son listeners arrancados y todavía sin resolver. Las latencias de disponibilidad son solo de las creaciones listas.
+
+| Nivel | Código | Listos / plazos agotados | Tareas en curso (pico · media) | **Listeners pendientes (pico · media)** | Disponibilidad p50 / p95 / máx (ms) | Fase de creación | loadavg antes |
+|---|---|---|---|---|---|---|---|
+| 1 | corregido | **199 / 1** (5537 ms) | 1 · 1,0 | 1 · 0,9 | 0 / 30 / 573 | 7923 ms | 340 |
+| 1 | original | 200 / 0 | 1 · 1,0 | 1 · 1,0 | 0 / 8 / **4371** | 9649 ms | 348 |
+| 3 | original | 200 / 0 | 3 · 3,0 | 3 · 3,0 | 2 / 50 / 205 | 809 ms | 214 |
+| 3 | corregido | 200 / 0 | 3 · 3,0 | 3 · 2,8 | 1 / 7 / 94 | 274 ms | 211 |
+| 10 | corregido | 200 / 0 | 10 · 10,0 | 10 · 9,4 | 22 / 324 / 868 | 1411 ms | 219 |
+| 10 | original | 200 / 0 | **3** · 3,0 | **3** · 3,0 | 4 / 200 / 559 | 2309 ms | 180 |
+| 50 | original | 200 / 0 | **3** · 3,0 | **3** · 3,0 | 2 / 45 / 135 | 632 ms | 191 |
+| 50 | corregido | 200 / 0 | 50 · 48,8 | 50 · 48,6 | 120 / 1998 / 2026 | 2338 ms | 164 |
+| 200 | corregido | 200 / 0 | 200 · 152,0 | 200 · 156,3 | 282 / 343 / 349 | 365 ms | 183 |
+| 200 | original | 200 / 0 | **3** · 3,0 | **3** · 3,0 | 5 / 171 / 956 | 2247 ms | 184 |
+
+En todos los escenarios:
+- puerto 0 = 0;
+- inalcanzables = 0;
+- otros errores = 0;
+- liberación completa (200 registrados, 0 vivos, entre 310 y 949 ms);
+- 0 puertos reenviando tras el cierre;
+- espera del planificador p95 ≤ 12 ms.
+
+**Lo que muestran los datos:**
+1. **El código original nunca tuvo más de 3 listeners pendientes ni más de 3 tareas en curso**, aunque se pidieran 10, 50 o 200. Coincide con los 3 núcleos del equipo: la espera síncrona del original ocupa los hilos del pool cooperativo e impide arrancar más tareas. Queda medido directamente, no solo inferido.
+2. **El código corregido alcanza la simultaneidad pedida**, hasta 200 listeners pendientes a la vez. Con 200 no agotó ningún plazo (p95 343 ms).
+3. **Plazos agotados:** el corregido agotó 1 de 1000 y el original 0 de 1000. El único se produjo con **simultaneidad 1**, en el primer escenario del trabajo y con la carga más alta (340). En el mismo tramo, el original llegó a 4371 ms, muy cerca del límite. Con una sola observación no se puede atribuir el plazo agotado al código ni a la carga.
+4. La disponibilidad del corregido no crece de forma monótona con la simultaneidad: el p95 de 50 (1998 ms) es peor que el de 200 (343 ms). No se interpreta con una sola muestra por escenario.
+
+### 14.2 Trabajo `base`
+
+- **Suite R** (5 pruebas): ✅.
+  - R1: error explícito a los 5033 ms.
+  - R6: registrados 1, vivos 0.
+  - R1b: 1507 ms.
+  - R2: 47 ms.
+  - R5: 1 MiB idéntico.
+  - R7: correcto.
+- **R4 aislada:** ✅. 100 ciclos sin fallos; reapertura p50 109 / p95 146 / máx 687 ms; 200 registrados, 0 vivos, liberación en 103 ms.
+- **Red 10/10 y persistencia 10/10:** ✅. Sin puerto 0. **I-2 no reaparece**, y no se declara resuelta.
+- **R3 aislada: ❌** (fase 2b: 77 de 200).
+  - 196 de 200 creaciones agotaron el plazo (≈ 5070 ms).
+  - Puerto 0 = 0, inalcanzables = 0.
+  - Cierre: 200 registrados, 0 vivos, liberación en 106 ms, 0 reenviando.
+  - Las 196 vencieron prácticamente a la vez (03:42:15 UTC).
+  - Las 4 listas tuvieron `.ready` en 24–26 ms.
+  - El tiempo total de creación tuvo p50 7959 ms: unos 3 s de bloqueo del pool más los 5 s del plazo.
+  - La carga subió de 190 a 498 justo antes y durante R3.
+
+**Discrepancia sin explicar.** R3 (196/200 fallos) y R3X corregido-200 (0/200) usan los mismos bloqueos y el mismo límite. Las cargas son comparables: 355 antes de R3 y 340 en el primer escenario de R3X, que sí agotó un plazo.
+- Diferencias conocidas entre ambos:
+  - R3 lanza las 200 creaciones directamente; R3X usa una ventana deslizante.
+  - R3X registra la concurrencia con un contador adicional.
+  - Se ejecutaron en equipos distintos.
+- **No hay evidencia para atribuir la diferencia** a ninguna de ellas ni a la carga.
+- Hasta aclararlo, **R3 no cumple su criterio** y **I-3 sigue sin aceptarse**.
+
+### 14.3 I-6 · 20 repeticiones aisladas: reaparece en 2
+
+`QSymInfrastructureTests` pasó 94/94 en 18 de 20 repeticiones, con duración total entre 1,5 y 7,4 s.
+
+| Repetición | Duración | Pruebas fallidas (líneas de `SyncEngineTests.swift`) | loadavg antes |
+|---|---|---|---|
+| i6-3 | 21,8 s | «Recibo tardío después de un failed…» (211, 213, 214) · «Un error tardío de un intento anterior se descarta» (228, 230, 232) · «Confirmación perdida → el reintento es alreadyStored» (172 `waitUntilIdle(timeout: 10 s)`, 173: una sola llamada a `store` en vez de dos) | 104 |
+| i6-10 | 14,5 s | «Recibo tardío…» (211, 213, 214) · «Un error tardío…» (228, 230, 232) | 206 |
+
+- Cada prueba fallida tardó entre 12 y 14 s; cuando pasan, tardan unos 2,5 s.
+- `applied` y `discarded` son falsos y el historial queda vacío: el estado esperado no llega a producirse.
+- Las líneas 211/214 y 228/232 son las mismas que en la 1.ª aparición (48645862852). La línea 172/173 es nueva.
+- La carga no distingue los fallos: i6-4 pasó con 333 e i6-3 falló con 104.
+- Proceso del paquete, sin proxy ni emulador. `QSymKit` es idéntico a First Connection.
+- **Frecuencia observada: 2 de 20.** No se atribuye causa.
+
+### 14.4 I-2 e incidencia nueva I-8 (prueba colgada)
+
+**I-2.** Solo hay 2 de las 30 repeticiones previstas, por I-8.
+- En las 2, `transactionAliveBeyondGrace` pasó (7,8 s).
+- La traza muestra la secuencia esperada:
+  - 5 llamadas;
+  - 2 intentos abandonados;
+  - los recibos tardíos se aplicaron (`alreadyStored`);
+  - las transacciones contra el emulador duraron entre 28 y 198 ms.
+- **La muestra no basta para el objetivo aprobado** (30 repeticiones). No se saca ninguna conclusión sobre I-2.
+
+**I-8 (nueva).** En la repetición i2-2, `PersistenceIntegrationTests.accumulatedThreeHundred` («300 mensajes acumulados durante la desconexión») empezó a las 03:50:13 y **no terminó**. El trabajo agotó su límite de 240 min a las 07:27.
+- El último punto con evidencia es la **reapertura del proxy de B (línea 300 de la prueba), a las 03:50:19**. La prueba ya había pasado la desconexión y el envío de los 300 mensajes.
+- Lo que sigue no tiene puntos de control: `serverTimeline`, el bucle de espera de 120 s como máximo y las lecturas de la caché. **No se puede localizar dónde se quedó esperando.**
+- A las 03:51:51 el emulador cerró las conexiones gRPC directa (8080) y la del proxy de B con `GOAWAY too_many_pings`. Después, Firestore registra `Stream removed`.
+- Desde entonces, cada ~16 min solo aparece un intento de renovación del token de Auth contra el puerto 57174. Era el proxy de la prueba anterior, ya cerrado: una instancia residual del SDK.
+- Esta prueba pasó en la repetición i2-1 (6,8 s), en las 10 de `base`, en las fases 2 y 2b, y en el trabajo `ios` de esta ejecución.
+- La prueba **no tiene un límite global**, y por eso una espera sin fin consume todo el trabajo.
+- Sin causa atribuida. No se relanza.
+
+### 14.5 Propuestas (pendientes de autorización)
+
+1. **I-8:**
+   - Añadir puntos de control de traza, del mismo tipo que los de I-2, tras cada paso de `accumulatedThreeHundred` desde la línea 300.
+   - Añadir un límite por repetición en el script de investigación: si una ejecución lo supera, se detiene, se registra como **fallo «colgado»** con su registro, y se sigue con la siguiente.
+   - **No es un reintento, ni oculta el fallo, ni amplía ningún plazo de la prueba.** Evita que una sola espera sin fin anule las demás observaciones.
+2. **I-2:** repetir las 30 repeticiones con esa protección.
+3. **R3 frente a R3X:** ejecutar R3 sin cambios y R3X corregido-200, ambos en el **mismo** trabajo y alternando el orden, varias veces (por ejemplo, 5 + 5). Así se separa la diferencia de procedimiento de la del equipo. No se cambia el criterio ni el límite de R3.
+4. **I-6:** instrumentar solo en `SyncEngineTests` (sin tocar `QSymKit`) las tres pruebas afectadas. Se registraría el instante de cada llamada al repositorio falso y de cada estado emitido, para ver qué evento esperado no llega. Después, 30 repeticiones aisladas.
+5. **I-1/I-7:** el procedimiento se documenta en el siguiente commit (aprobado en §12), teniendo en cuenta estos resultados.
