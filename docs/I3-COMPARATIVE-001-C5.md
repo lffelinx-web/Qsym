@@ -449,3 +449,88 @@ En todos los escenarios:
 | Trabajo `ios` | Sin cambios. No compila R3/R4, así que no aparecen como omitidas. `QSYM_REQUIRE_NO_SKIPS=1` y `summarize-tests.sh` quedan **intactos** |
 
 Una cancelación del trabajo `base` deja el trabajo sin éxito en GitHub, y nunca se considera satisfactoria. La verificación de estos cambios requiere una nueva ejecución de CI, **pendiente de autorización**.
+
+## 16. Procedimiento para investigar I-1 e I-7 (aprobado sobre §12; solo instrumentación de pruebas)
+
+Ámbito: solo las dos pruebas afectadas, sus funciones auxiliares de prueba y los scripts de investigación. **No se modifica el motor de mensajería, `QSymKit` ni el código de producción.** Tampoco se cambian plazos, comprobaciones ni reintentos. La ejecución queda **pendiente de autorización** (§16.6).
+
+### 16.1 Hechos nuevos de la revisión de los registros originales
+
+1. **No consta qué llamada falló.** En las tres apariciones, el registro dice `Caught error: .outcomeUnknown` y señala la **línea de declaración de la prueba**:
+   - I-1: `SecurityIsolationIntegrationTests.swift:97:6`, dos veces;
+   - I-7: `PersistenceIntegrationTests.swift:297:6`.
+
+   Es decir, el error salió de la prueba sin capturar. **El registro no dice qué llamada lo lanzó ni de qué tipo era.** La descripción de I-1 en la tabla de incidencias («El envío acabó en `outcomeUnknown`») es por tanto una **suposición, no un hecho comprobado**. Se mantiene la fila original y se añade esta aclaración.
+2. **Qué puede producir el error.** En el código de producción que usan estas pruebas, `.outcomeUnknown` solo puede venir de:
+   - `FirestoreConversationRepository.openDirectConversation`: `:122`, cuando la relectura del servidor no devuelve la conversación;
+   - `FirestoreMessageRepository.store`:
+     - `:201`, al agotarse `storeTimeout`, que es de 8 s en estas pruebas;
+     - `:243`, al agotarse la relectura (`readTimeout`, 60 s en CI);
+     - `:254`, cualquier otro error de la relectura salvo `notAllowed`;
+     - `:256`, cuando la relectura no trae hora.
+
+   `FirebaseIdentityRepository` no lo lanza. `ResilientIdentityRepository` sí, pero estas pruebas no la usan.
+3. **Preparación común.** Las dos pruebas empiezan igual: dos pares, `conversation()` y 3 `store` de A sin proxy. En I-7, la creación de los pares no lanzó ningún error: el reintento existente habría dejado su `EVIDENCIA I-3 peer · reintento`, y no aparece. Los proxys de B estuvieron listos en 1 ms. **I-1 no usa el proxy:** sus dos pares van con `proxied: false`.
+4. **Duración.** I-7 tardó 58,8 s desde el inicio de la prueba. Sin saber qué llamada falló, esa duración no se puede comparar con ningún plazo concreto.
+
+### 16.2 Qué aportan R3X, I-2 e I-6
+
+| Resultado | Consecuencia para el procedimiento |
+|---|---|
+| **R3X** (§14.1): la creación del proxy corregido no limita la concurrencia, y los proxys de I-7 estuvieron listos en 1 ms | La creación del proxy no es un factor observable en I-7, y en I-1 no hay proxy. Aun así, se registra el estado del proxy en cada llamada de B por si cambia durante la prueba |
+| **I-6** (§14.3): fallos intermitentes **sin emulador ni proxy**; los eventos asíncronos esperados no llegan en 12–14 s | La intermitencia también aparece sin emulador. No se puede dar por buena la hipótesis (a) ni descartar retrasos de planificación en el propio proceso. **Se añade una medida de la latencia del planificador** durante la prueba |
+| **I-2** (§14.4): solo 2 de 30 repeticiones | No aporta datos. Se mantiene el mismo patrón de traza, que funcionó |
+| **I-8** (§14.4): una espera sin fin anuló el resto del trabajo | Los escenarios de I-1/I-7 necesitan el **límite por repetición** propuesto en §14.5. Sin él, una sola espera sin fin invalidaría todo el escenario |
+| **Carga** (§14): muy alta y no controlada | Se registra y solo se usa para correlacionar, nunca para atribuir |
+
+### 16.3 Instrumentación (solo en las pruebas; no cambia su comportamiento)
+
+- **Traza por llamada**, con el mismo patrón que I-2 y prefijo `EVIDENCIA I-17 t=… ms`. Cada llamada que puede lanzar un error se registra con:
+  - nombre;
+  - inicio y fin, en ms relativos y en hora UTC con milisegundos (para cruzarla con `firestore-debug.log`);
+  - duración;
+  - resultado, o el error con su **tipo completo** (`String(reflecting:)`, por ejemplo `QSymMessaging.MessagingError.outcomeUnknown`).
+
+  Después **se vuelve a lanzar el mismo error**: la prueba falla igual que ahora.
+- **Llamadas cubiertas:**
+  - **I-7:** creación de A y de B, `conversation()`, cada `store`, `catchUp`, `serverTimeline`, apertura y espera del `Inbox`, `set(.refuse)` y `set(.forward)`.
+  - **I-1:** además, `signOut` y `createIdentity` de C.
+- **Latencia del planificador:** una tarea paralela de solo lectura duerme 100 ms en bucle mientras dura la prueba y registra cuánto se pasa de ese tiempo (p50, p95, máximo y el valor en el instante del fallo).
+- **Contexto:** `load.txt` cada 5 s y `firestore-debug.log`, igual que en los demás trabajos.
+
+### 16.4 Escenarios (nuevo modo `i17`, en su propio trabajo, aislado de los demás)
+
+| Escenario | Qué se ejecuta | Repeticiones | Evidencia obligatoria por repetición |
+|---|---|---|---|
+| A · aislado | Solo las dos pruebas, cada una en su propio proceso | 30 de cada una | Su traza final. Si falta, `rc=99`; si no se ejecutó exactamente 1 prueba o hubo omisiones, `rc=98` (igual que R3/R4) |
+| B · suite completa | La suite de integración completa, con las suites en paralelo, igual que en la CI normal | 10 | La traza de **las dos** pruebas en cada repetición |
+
+En los dos escenarios:
+- se registran todas las repeticiones, incluidas las fallidas;
+- no hay reintentos;
+- con el límite por repetición de §14.5 (si se autoriza), una repetición colgada se registra como fallo «colgado» y se continúa.
+
+La forma de seleccionar una sola prueba (`-only-testing:Objetivo/Suite/función()`) **no está verificada todavía** con Swift Testing en este proyecto. Si no funciona, la evidencia obligatoria lo detecta y la repetición cuenta como fallo, nunca como éxito.
+
+### 16.5 Análisis de cada aparición
+
+| Pregunta | Dato que la responde |
+|---|---|
+| ¿Qué llamada lanzó el error, y de qué tipo era? | Traza por llamada |
+| ¿Agotó su plazo? | Su duración frente al plazo: 8 s en `store`, 60 s en la relectura |
+| ¿El emulador recibió y respondió la petición, y cuándo? | `firestore-debug.log` en la misma ventana de tiempo |
+| ¿Estaba retrasado el planificador del proceso? | Latencia del planificador en ese instante |
+| ¿Depende de las suites en paralelo? | Frecuencia en A frente a B |
+
+Cómo se leerían los datos (orientación, no conclusiones anticipadas):
+- **(a) latencia:** la llamada dura hasta su plazo, y el emulador responde tarde o no recibe la petición.
+- **(b) clasificación:** la llamada termina antes de su plazo por las rutas `:122`, `:254` o `:256`. La prueba no ve el error interno del SDK, así que solo se puede **acotar** la ruta.
+- **(c) interferencia:** el fallo aparece solo en B.
+
+Si no aparece ningún fallo, se informará como «no observado en N repeticiones». **No se declarará resuelto.** Cualquier cambio en el motor se propondría después, aparte y para su autorización.
+
+### 16.6 Pendiente de autorización
+
+1. Implementar la instrumentación de §16.3 y el modo `i17` de §16.4, solo en la rama de investigación.
+2. El límite por repetición de §14.5, del que dependen los escenarios.
+3. Una nueva ejecución de CI. Esa misma ejecución verificaría también la opción A (§15).

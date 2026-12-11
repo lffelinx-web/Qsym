@@ -140,6 +140,8 @@ CI. Quedan registrados así:
 | I-6 (2.ª y 3.ª vez) | 48705845975 · 1, trabajo de investigación I-3 modo `i6` (`5a052cf`, rama aislada), repeticiones 3 y 10 de 20 | `SyncEngineTests`: «Recibo tardío…» (211, 213, 214) y «Un error tardío…» (228, 230, 232) en ambas; «Confirmación perdida…» (172, 173) solo en la 3 | Estados esperados que no llegan; cada prueba tarda entre 12 y 14 s (unos 2,5 s cuando pasa). Ejecución de 94 pruebas en 21,8 y 14,5 s (1,5–7,4 s en las otras 18). La carga no distingue los fallos. Sin proxy ni emulador. Sin causa atribuida (I3-COMPARATIVE §14.3) | Frecuencia observada 2/20; sin relanzar
 | I-8 | 48705845975 · 1, trabajo de investigación I-3 modo `i2` (`5a052cf`, rama aislada), repetición 2 | `PersistenceIntegrationTests.accumulatedThreeHundred` | La prueba no termina: último punto con evidencia, la reapertura del proxy de B (línea 300) a las 03:50:19; a las 03:51:51, `GOAWAY too_many_pings` del emulador. El trabajo agotó su límite de 240 min a las 07:27. Sin causa atribuida (I3-COMPARATIVE §14.4) | Sin relanzar; solo 2 de las 30 repeticiones de I-2 completadas
 
+**Aclaración sobre I-1 e I-7 (I3-COMPARATIVE §16.1):** en las tres apariciones el registro solo dice `Caught error: .outcomeUnknown`, en la línea de declaración de la prueba. No consta qué llamada lanzó el error, así que «el envío» de la fila de I-1 es una suposición, no un hecho comprobado. Las filas originales se conservan sin cambios.
+
 Los dos ocurrieron con código idéntico al que pasó entero, en commits que solo cambiaban documentación,
 contra el emulador de Firestore en los equipos macOS de GitHub.
 
