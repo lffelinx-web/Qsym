@@ -1173,3 +1173,208 @@ struct MessageSyncEngineDeterministicTests {
         await run.finish()
     }
 }
+
+// MARK: - I-9 · Relanzamiento determinista (I3-COMPARATIVE §21.3, autorizado por LF’AZ)
+
+/// D1–D3: relanzamiento con mensajes pendientes en un `FileOutboxStore` real, con el tiempo límite
+/// controlado por la prueba (`ManualAttemptTimer`) y compuertas. Comprueban orden, integridad,
+/// entrega y deduplicación. `relaunchWithPending` se conserva sin cambios como cobertura con el reloj
+/// real. El motor no cambia.
+@Suite("I-9 · Relanzamiento determinista con mensajes pendientes")
+struct RelaunchDeterministicTests {
+    /// Estado en disco y en el servidor tras el relanzamiento.
+    struct Relaunch {
+        let name: String
+        let dir: URL
+        let repo = ScriptedMessageRepository()
+        let log = I9StoreLog()
+        var ids: [MessageID] = []
+        var texts: [String] = []
+
+        init(_ name: String) throws {
+            self.name = name
+            dir = try LocalMessagingStorage.directory(for: alicePersist, root: temporaryRoot())
+        }
+
+        func engine(_ label: String, timer: ManualAttemptTimer?, online: NetworkFlag, grace: Duration = .seconds(2)) -> MessageSyncEngine {
+            let outbox = FileOutboxStore(me: alicePersist, identityDirectory: dir)
+            let repository = I9TaggedRepository(repo, engine: label, log: log)
+            guard let timer else {
+                return MessageSyncEngine(me: alicePersist, outbox: outbox, repository: repository, isOnline: { online.isOnline }, configuration: quickConfig(timeout: .milliseconds(100), grace: grace))
+            }
+            return MessageSyncEngine(me: alicePersist, outbox: outbox, repository: repository, isOnline: { online.isOnline },
+                                     configuration: quickConfig(timeout: timer.timeout, grace: grace), sleep: { try await timer.sleep($0) })
+        }
+
+        mutating func sendAll(_ engine: MessageSyncEngine, count: Int = 20) async throws {
+            for i in 0..<count {
+                let text = "\(name) · pendiente \(i)"
+                ids.append(try await engine.send(outgoingPersist(text, at: Double(i))).id)
+                texts.append(text)
+            }
+        }
+
+        func server() async throws -> [ServerMessage] { try await repo.base.page(in: cidPersist, after: nil, limit: 100).messages }
+
+        /// Lo que queda en disco, leído por un outbox nuevo (como un tercer arranque).
+        func disk() async -> [OutboxEntry] { await FileOutboxStore(me: alicePersist, identityDirectory: dir).entries() }
+
+        func evidence(_ text: String) { print("EVIDENCIA I-9 \(name) · \(text)") }
+
+        /// Detalle de las llamadas solo si una comprobación de llamadas falla.
+        func detailIfNeeded(expectedCalls: [MessageID], server: [MessageID]) {
+            if repo.storeCalls != expectedCalls || server != ids {
+                print(log.report(expected: ids, server: server, storeCalls: repo.storeCalls))
+            }
+        }
+    }
+
+    static func receipt(_ state: OutgoingState?) -> StoreReceipt.Outcome? {
+        if case .sent(let receipt)? = state { receipt.outcome } else { nil }
+    }
+
+    /// Registro de transiciones del motor «después».
+    static func watch(_ engine: MessageSyncEngine, into recorder: StateRecorder) async -> Task<Void, Never> {
+        let stream = await engine.updates()
+        return Task { for await entries in stream { await recorder.record(entries) } }
+    }
+
+    @Test("D1 · Relanzamiento con 20 pendientes y ningún tiempo límite vencido: exactamente esos, en orden, íntegros y una vez")
+    func d1NoTimeout() async throws {
+        var r = try Relaunch("D1")
+        let network = NetworkFlag(false)
+        let before = r.engine("antes", timer: nil, online: network)
+        try await r.sendAll(before)
+        await before.stop()
+        r.log.mark("motor «antes» detenido")
+
+        let timer = ManualAttemptTimer(timeout: .milliseconds(100)), recorder = StateRecorder()
+        let after = r.engine("después", timer: timer, online: network)
+        let watching = await Self.watch(after, into: recorder)
+        #expect(await after.entries().map(\.id) == r.ids)
+        network.set(true)
+        await after.flush()
+        let idle = await after.waitUntilIdle(timeout: .seconds(20))
+        #expect(idle)
+
+        let server = try await r.server()
+        let metrics = await after.metrics
+        r.evidence("llamadas a store=\(r.repo.storeCalls.count) · servidor=\(server.count) · esperadas=\(r.ids.count) · temporizadores armados=\(timer.count) (ninguno vencido) · métricas \(metrics)")
+        r.detailIfNeeded(expectedCalls: r.ids, server: server.map(\.id))
+        #expect(r.repo.storeCalls == r.ids, "Una llamada por mensaje, en orden")
+        #expect(server.map(\.id) == r.ids, "Servidor: exactamente esos, en orden")
+        #expect(server.map(\.body) == r.texts, "Cuerpos idénticos")
+        #expect(metrics.timeouts == 0 && metrics.attempts == r.ids.count)
+        let entries = await after.entries()
+        #expect(entries.map(\.id) == r.ids && entries.allSatisfy { Self.receipt($0.state) == .stored })
+        let disk = await r.disk()
+        #expect(disk.map(\.id) == r.ids && disk.allSatisfy(\.state.isSent), "En disco, los 20 en sent")
+        let settled = await eventually { let h = await recorder.history; return h.count == r.ids.count && h.values.allSatisfy { $0.last?.isSent == true } }
+        #expect(settled)
+        #expect(await recorder.history.values.allSatisfy(neverLeavesSent))
+        await after.stop()
+        watching.cancel()
+    }
+
+    @Test("D2 · Relanzamiento con un store vivo del motor anterior: orden intacto, un documento por mensaje; el resultado tardío del motor detenido no cambia el estado del nuevo")
+    func d2LiveStoreFromStoppedEngine() async throws {
+        var r = try Relaunch("D2")
+        let network = NetworkFlag(true), gate = Gate()
+        r.repo.then(.hold(gate)) // 1.er store (del motor «antes»): vivo hasta abrir la compuerta
+        let beforeTimer = ManualAttemptTimer(timeout: .milliseconds(100)) // nunca vence
+        let before = r.engine("antes", timer: beforeTimer, online: network)
+        try await r.sendAll(before)
+        let held = await eventually { r.repo.storeCalls.count == 1 }
+        #expect(held, "El motor «antes» tiene un store vivo")
+        #expect(r.repo.storeCalls == [r.ids[0]])
+        await before.stop()
+        r.log.mark("motor «antes» detenido con un store vivo")
+
+        let timer = ManualAttemptTimer(timeout: .milliseconds(100)), recorder = StateRecorder()
+        let after = r.engine("después", timer: timer, online: network)
+        let watching = await Self.watch(after, into: recorder)
+        #expect(await after.entries().map(\.id) == r.ids)
+        await after.flush()
+        let idle = await after.waitUntilIdle(timeout: .seconds(20))
+        #expect(idle)
+        let afterBeforeLate = await after.entries()
+
+        gate.open()
+        r.log.mark("compuerta abierta: termina el store del motor detenido")
+        let late = await eventually { await before.metrics.receipts == 1 }
+        #expect(late, "El store del motor detenido termina")
+
+        let server = try await r.server()
+        let expectedCalls = [r.ids[0]] + r.ids
+        let metrics = await after.metrics, beforeMetrics = await before.metrics
+        r.evidence("llamadas a store=\(r.repo.storeCalls.count) · servidor=\(server.count) · esperadas=\(r.ids.count) · métricas «después» \(metrics) · «antes» \(beforeMetrics)")
+        r.detailIfNeeded(expectedCalls: expectedCalls, server: server.map(\.id))
+        #expect(r.repo.storeCalls == expectedCalls, "Un intento adicional por diseño: el del motor detenido")
+        #expect(server.map(\.id) == r.ids, "Servidor: un documento por MessageID, en orden")
+        #expect(server.map(\.body) == r.texts, "Cuerpos idénticos")
+        #expect(beforeMetrics.alreadyStored == 1, "El store tardío del motor detenido se deduplica")
+        #expect(metrics.timeouts == 0 && metrics.alreadyStored == 0 && metrics.attempts == r.ids.count)
+        let entries = await after.entries()
+        #expect(entries == afterBeforeLate, "El resultado tardío del motor detenido no cambia el estado del nuevo")
+        #expect(entries.allSatisfy { Self.receipt($0.state) == .stored })
+        let disk = await r.disk()
+        #expect(disk.map(\.id) == r.ids && disk.allSatisfy(\.state.isSent), "En disco, los 20 en sent")
+        let settled = await eventually { let h = await recorder.history; return h.count == r.ids.count && h.values.allSatisfy { $0.last?.isSent == true } }
+        #expect(settled)
+        #expect(await recorder.history.values.allSatisfy(neverLeavesSent))
+        await after.stop()
+        watching.cancel()
+    }
+
+    @Test("D3 · Tiempo límite vencido durante el envío tras el relanzamiento: el reintento con el mismo MessageID es alreadyStored; exactamente una llamada de más; orden y entrega intactos")
+    func d3TimeoutAfterRelaunch() async throws {
+        var r = try Relaunch("D3")
+        let network = NetworkFlag(false), gate = Gate()
+        let before = r.engine("antes", timer: nil, online: network)
+        try await r.sendAll(before)
+        await before.stop()
+        r.log.mark("motor «antes» detenido")
+
+        // 1.er store del motor «después»: guarda y su respuesta queda retenida; el tiempo límite vence
+        // antes y, con margen 0, el intento se abandona y se reintenta con el mismo MessageID.
+        r.repo.then(.storeThenHold(gate))
+        let timer = ManualAttemptTimer(timeout: .milliseconds(100)), recorder = StateRecorder()
+        let after = r.engine("después", timer: timer, online: network, grace: .zero)
+        let watching = await Self.watch(after, into: recorder)
+        #expect(await after.entries().map(\.id) == r.ids)
+        network.set(true)
+        await after.flush()
+        let armed = await eventually { timer.count >= 1 }
+        #expect(armed, "El tiempo límite del primer intento se arma")
+        timer.fire(0)
+        r.log.mark("tiempo límite del primer intento vencido")
+        let idle = await after.waitUntilIdle(timeout: .seconds(20))
+        #expect(idle)
+        gate.open()
+        r.log.mark("compuerta abierta: llega el recibo tardío del intento abandonado")
+        let late = await eventually { await after.metrics.lateReceipts == 1 }
+        #expect(late, "El recibo tardío del intento abandonado se recibe")
+
+        let server = try await r.server()
+        let expectedCalls = [r.ids[0]] + r.ids
+        let metrics = await after.metrics
+        r.evidence("llamadas a store=\(r.repo.storeCalls.count) · servidor=\(server.count) · esperadas=\(r.ids.count) · métricas \(metrics)")
+        r.detailIfNeeded(expectedCalls: expectedCalls, server: server.map(\.id))
+        #expect(r.repo.storeCalls == expectedCalls, "Exactamente una llamada de más, la del MessageID afectado")
+        #expect(server.map(\.id) == r.ids, "Servidor: un documento por MessageID, en orden")
+        #expect(server.map(\.body) == r.texts, "Cuerpos idénticos")
+        #expect(metrics.timeouts == 1 && metrics.abandonedAttempts == 1 && metrics.alreadyStored == 1)
+        let entries = await after.entries()
+        #expect(Self.receipt(entries.first?.state) == .alreadyStored, "El reintento del afectado se deduplica")
+        #expect(entries.dropFirst().allSatisfy { Self.receipt($0.state) == .stored })
+        let disk = await r.disk()
+        #expect(disk.map(\.id) == r.ids && disk.allSatisfy(\.state.isSent), "En disco, los 20 en sent")
+        let settled = await eventually { let h = await recorder.history; return h.count == r.ids.count && h.values.allSatisfy { $0.last?.isSent == true } }
+        #expect(settled)
+        let histories = await recorder.history
+        #expect(histories.values.allSatisfy(neverLeavesSent))
+        #expect(!histories.values.contains(where: wasFailed))
+        await after.stop()
+        watching.cancel()
+    }
+}
