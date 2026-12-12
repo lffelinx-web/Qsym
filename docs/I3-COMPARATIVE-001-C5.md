@@ -891,3 +891,63 @@ Una ejecución de la CI en la rama aislada, con estos trabajos:
 - el trabajo de Windows.
 
 No se repiten las baterías de I-1, I-2, I-6 ni I-7. Los resultados se añadirán en §19.6.
+
+### 19.6 Resultados (ejecución 48893519272, `ff6bba6`)
+
+Conclusión general de la ejecución: **fallo**. Fallaron `ios`, `compcheck`, `i8cmp` e `i8acc`; en los tres últimos, por el verificador no válido. Se registran todos los resultados, también los desfavorables.
+
+**I-8 · comparación antes y después (`i8cmp`).** Selección individual verificada en la 1.ª repetición. La variante anterior se preparó, se compiló aparte y el archivo de producción se restauró idéntico al del commit.
+
+| Variante | Ejecuciones | Resultado | Cancelación (p50 / p95 / máx.) |
+|---|---|---|---|
+| Anterior (`d2d302b`, retirada síncrona) | 5 | Bloqueo en 5 de 5: ciclo 8 en la 1.ª, ciclo 0 en las otras 4; proceso abortado por el vigilante de 15 s | No vuelve |
+| Corregida (`LiveListenerLifecycle`) | 5 | 5 de 5 conformes: 120 ciclos cada una, «retiradas terminadas=sí», servidor y emisión coinciden | Peor caso por ejecución: p50 ≤ 0,050 ms; p95 ≤ 0,428 ms; máx. ≤ 6,318 ms |
+
+El orden se alternó (en las repeticiones pares, primero la anterior). La carga del equipo antes de cada ejecución fue alta y variable (loadavg de 1 min entre 10,5 y 228), sin un patrón que separe las variantes. Que la variante anterior se bloquee 5 de 5 con esta prueba y la corregida 0 de 5 relaciona el bloqueo con la retirada síncrona en `onTermination`. No demuestra que no queden otros bloqueos.
+
+**I-8 en la suite normal (`ios`).** Las 7 pruebas de `LiveListenerLifecycleTests` pasan, incluido el modelo del orden de cerrojos (el comportamiento anterior detecta el bloqueo; el corregido no se bloquea y retira una vez). `cancelDuringDelivery` pasa: 120 ciclos; cancelación p50 0,046 ms, p95 1,074 ms, máx. 15,096 ms; 350 mensajes en el servidor; retiradas terminadas.
+
+**I-8 · `accumulatedThreeHundred` (`i8acc`).** **30 de 30 conformes** con la corrección. Selección individual verificada en la 1.ª repetición. Cada repetición tiene 1 prueba ejecutada y 0 omitidas, sin bloqueos y con `rc=0`. Las pruebas duraron entre 7,4 y 53,8 s. GOAWAY: 0 en las 30 repeticiones. Flujos cortados: 0 en 5 repeticiones, 1 en 22 y 2 en 3 (la prueba reabre el proxy). El planificador registró como máximo 230 ms de exceso. La carga del equipo antes de las repeticiones llegó a 433 de loadavg. El trabajo terminó en fallo solo por `compilación-i8acc rc=97`, el verificador no válido que se explica más abajo. En la fase 4, la misma prueba se colgó 1 vez en 50 ejecuciones (I-8, 2.ª vez). Su ausencia en 30 repeticiones no basta por sí sola para cerrar I-8; la evidencia principal es la comparación de `i8cmp`.
+
+**I-9 (instrumentación).** La línea `EVIDENCIA I-9` aparece en `ios` y en `compcheck`, con 20 llamadas a `store`, 20 en el servidor y 20 esperadas. La comprobación no falló, así que todavía no hay registro detallado de un fallo. I-9 sigue abierta.
+
+**Verificador de lo compilado (`2023f23`): no válido.** El control positivo (`TCPToggleProxyTests`, que se compila siempre) dio «no» en las 5 configuraciones de `compcheck` y en las 2 de `i8cmp`. Cada una se registró como `compilación-<config> rc=97`, como estaba previsto. La causa es un error propio del método:
+- Swift comprime las palabras repetidas de los nombres codificados: la palabra «Tests» se escribe como referencia al nombre del módulo `QSymIntegrationTests`;
+- por eso no aparece el texto literal de `TCPToggleProxyTests`, `TCPToggleProxyR3Tests` ni `TCPToggleProxyR4Tests`;
+- sí aparece `I3ConcurrencyExperiment` (no termina en «Tests»), que dio «yes» justo en experimento y ambas, y «no» en las demás.
+
+Mientras el verificador no se valide, **no hay evidencia de que R3/R4 se compilen y ejecuten** con el método nuevo. La corrección se describe en §19.7.
+
+**Trabajo `ios`: 289 superadas, 8 fallidas, 0 omitidas** (`QSYM_REQUIRE_NO_SKIPS=1`).
+- **I-6, nueva aparición:** 7 pruebas de `SyncEngineTests`, en las suites C3 y Observación 2 (líneas 228/231, 258/262, 284/287/289, 538/542, 556, 583 y 604). Cada una agotó su espera de unos 15 s. El planificador midió excesos de hasta 2075 ms sobre 100 ms (p95). En «Tiempo agotado con la transacción viva…» (línea 231), `storeCalls` registró **una llamada de más** con el mismo MessageID (3 llamadas; se esperaban 2). Es un comportamiento distinto del esperado, no solo una espera agotada, y se registra así. Sin causa atribuida. En `compcheck`, las mismas 101 pruebas pasaron (con excesos de 715 ms).
+- **I-12 (interfaz):** `test00_DiagnosticsScreen` falló en `UITests/QSymUITests.swift:46` con «Failed to get screenshot: Timed out while requesting screenshot». La pantalla ya mostraba los elementos esperados; lo que no volvió a tiempo fue la captura (unos 44 s). Sin causa atribuida.
+- No se relanzan ni se inician baterías sobre estas incidencias.
+
+### 19.7 Verificador de lo compilado corregido (`0af43ae`, autorizado por LF’AZ)
+
+- **Método:** se leen los símbolos definidos (`nm -U`) de los binarios Mach-O del paquete, se traducen con `swift demangle` y se buscan nombres cualificados por el módulo (`QSymIntegrationTests.<Suite>`).
+- **Controles**; si falla cualquiera, la comprobación no es válida y cuenta como fallo:
+  - positivo: `TCPToggleProxyTests`, que se compila siempre;
+  - negativo: un nombre de tipo inexistente, que no debe aparecer;
+  - traducción: debe haber símbolos traducidos del módulo;
+  - en cada configuración, las suites que no deben compilarse deben dar «no».
+- **Ejecución:** solo el modo `compcheck`. La nueva entrada manual `solo_investigacion` deja fuera `ios` y `windows` en esa ejecución; push y PR no cambian. Los criterios de aceptación y `QSYM_REQUIRE_NO_SKIPS=1` no cambian.
+
+**Resultado (ejecución 48909019198, `0af43ae`): verificador validado; trabajo en fallo por I-6.**
+
+| Configuración | Símbolos traducidos del módulo | Control + | Control − | R3 | R4 | R3X | Veredicto |
+|---|---|---|---|---|---|---|---|
+| normal | 7424 | yes | no | no | no | no | conforme |
+| carga (`QSYM_I3_LOAD_TESTS`) | 7657 | yes | no | **yes** | **yes** | no | conforme |
+| experimento (`QSYM_I3_EXPERIMENT`) | 7707 | yes | no | no | no | **yes** | conforme |
+| ambas | 7940 | yes | no | **yes** | **yes** | **yes** | conforme |
+| normal-final | 7424 | yes | no | no | no | no | conforme |
+
+El método distingue las cinco configuraciones en ambos sentidos: suites presentes cuando se compilan y ausentes cuando no. Es la **validación del verificador**. No sustituye a la verificación de ejecución de R3/R4, que se hace en su trabajo (`base`): R3/R4 siguen siendo obligatorias para aceptar I-3 y no se han ejecutado en esta ejecución.
+
+**`unitarias` (`QSymInfrastructureTests`): 101 ejecutadas, 0 omitidas, 6 incidencias en 3 pruebas (`rc=65`). Es I-6 otra vez.** Las fallidas son de la suite C3:
+- «Tiempo agotado con la transacción viva…» (línea 230): `overlapWaits` fue 0 (se esperaba ≥ 1); `timeouts` y `lateReceipts` fueron 1, como se esperaba;
+- «Recibo tardío después de un failed…» (línea 261): el historial fue `pending → sent` sin pasar por `failed`, que la prueba exige como paso intermedio;
+- «Un error tardío de un intento anterior se descarta» (líneas 284–289): el error no se descartó y el mensaje quedó en `failed`.
+
+Las dos primeras fallaron rápido (unos 2,3 s) y la tercera agotó su espera (13,5 s). Esta firma es distinta de la del trabajo `ios` de 48893519272: allí, esperas de 15 s agotadas y una llamada a `store` de más. La carga del equipo antes de la ejecución fue baja (loadavg de 1 min: 12,3), pero el planificador midió excesos de hasta 761 ms. Sin causa atribuida. La línea `EVIDENCIA I-9` aparece: 20 llamadas a `store`, 20 en el servidor y 20 esperadas. Siguiendo la instrucción, no se relanza ni se inicia ninguna batería.
