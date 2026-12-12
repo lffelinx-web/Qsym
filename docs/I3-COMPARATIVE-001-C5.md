@@ -1212,3 +1212,28 @@ Las cinco cumplen. La señal `.ready` llega en ≤ 13 ms; casi todo el tiempo de
 **I-13 (nueva).** `ios`, `test00_DiagnosticsScreen` (`QSymUITests.swift:125`): tras relanzar la app, «Failed to get matching snapshots: Timed out while evaluating UI query» esperando `diagSessionID`. La consulta se reintentó a los 73,9 s y el elemento existía. Las comprobaciones siguientes de la misma prueba pasaron: «Restaurada del llavero» y la misma huella tras relanzar. El ejecutor de pruebas de interfaz se reinició después y las otras 7 pasaron. Es la misma prueba que I-4 e I-12, con otro síntoma (consulta de accesibilidad, no captura de pantalla); no se le atribuye la misma causa.
 
 **Regla de §2.2 del plan.** I-10 tiene su misma firma. I-13 es de la familia de I-4/I-5/I-12, pero con una firma distinta. Por eso la excepción de un relanzamiento no queda clara para esta ejecución y, además, LF’AZ indicó no relanzar automáticamente. No se relanza.
+
+## 22. Consolidación final de la recuperación funcional
+
+### 22.1 Decisiones de LF’AZ
+
+- **I-6:** se acepta la corrección de las pruebas y se da por satisfecha su condición de desbloqueo de Q4. Se conserva la incertidumbre histórica sobre la llamada de más y la vigilancia en las etapas siguientes.
+- **I-9:** se autoriza implementar D1–D3 (§21.3), sin modificar el motor ni eliminar `relaunchWithPending`.
+- **I-10:** se autoriza sustituir la pausa fija de 200 ms por sincronización mediante eventos, conservando las comprobaciones de aislamiento y verificando el envío del mensaje propio.
+- **I-13:** se incorpora a §2.2 del plan como incidencia bajo aceptación controlada, con firma, evidencia, límites y condiciones de detención propios. No se declara resuelta ni se atribuye exclusivamente al entorno.
+- **I-3/I-11, I-8 y lista de conversaciones:** se conserva la validación experimental alcanzada.
+- Una única ejecución completa; no se repiten las baterías que ya cumplieron su objetivo.
+
+### 22.2 Cambios (commits separados; producción sin cambios)
+
+| Commit | Cambio |
+|---|---|
+| `57f4b32` | I-10: `foreignNeverSent` espera a que el mensaje propio llegue a `sent`. Se conservan `storeCalls == [propio]` e `ignoredForeign >= 1`, y se añaden: el ajeno sigue pendiente y el servidor solo tiene el propio |
+| `4bc771b` | I-9: suite `RelaunchDeterministicTests` con D1–D3, sobre `FileOutboxStore` real, `ManualAttemptTimer` y compuertas. Cada una comprueba `storeCalls` exacto, el servidor en orden, los cuerpos idénticos, el estado en el outbox y en disco (leído por un outbox nuevo) y que ningún mensaje sale de `sent`. D2: el resultado tardío del motor detenido se deduplica (`alreadyStored`) y no cambia el estado del nuevo. D3: exactamente una llamada de más, la del MessageID afectado, con `alreadyStored` |
+| `8404808` | CI: entrada `investigacion` (por defecto `false`). Las baterías `base`, `i8lista` e `i6` solo se ejecutan si se piden. `ios` (con `QSYM_REQUIRE_NO_SKIPS=1`) y `windows` sin cambios. Recuentos de `QSymInfrastructureTests` en `i3-runs.sh`: 111 |
+
+Total de `QSymInfrastructureTests`: 108 + 3 = 111.
+
+### 22.3 Ejecución
+
+Una ejecución completa con `ios` y `windows`, los trabajos obligatorios de la CI. Las baterías de investigación no se repiten: cumplieron su objetivo en 48925307667 (§21.5) y estos cambios solo afectan a pruebas unitarias, que se ejecutan en `ios`. Las suites de R3/R4 y las de carga no cambian.
