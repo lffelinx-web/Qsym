@@ -1269,7 +1269,7 @@ Ninguna incidencia aceptada reaparece en esta ejecución. Su ausencia no las dec
 | `QSYM_REQUIRE_NO_SKIPS=1` y controles existentes | Sí: 0 omitidas; ningún control cambiado |
 | I-8 y patrón en la lista de conversaciones | E1 (aceptado); E2 llega con la integración |
 | I-6 | Condición satisfecha (LF’AZ, §22.1) |
-| I-9 | D1–D3 en verde: el elemento de más en `storeCalls` no afecta al orden, a la integridad, a la entrega ni a la deduplicación en los tres escenarios. Su paso a no bloqueante corresponde a LF’AZ |
+| I-9 | D1–D3 en verde: el elemento de más en `storeCalls` no afecta al orden, a la integridad, a la entrega ni a la deduplicación en los tres escenarios. Deja de ser bloqueante (LF’AZ), con registro y vigilancia |
 | I-3/I-11 | Validación experimental conservada: R3 × 5, R4 y R1–R7 en 48925307667 (§21.5); los sockets BSD no cambian desde entonces |
 | Producción | Solo los dos archivos autorizados (`FirestoreMessageRepository.swift`, `FirestoreConversationRepository.swift`) |
 
