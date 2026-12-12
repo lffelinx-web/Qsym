@@ -156,24 +156,29 @@ if [[ "$mode" == compcheck ]]; then
   [[ $rc -eq 0 ]] && check_compiled normal-final no no
 fi
 
-# i8cmp: variante anterior de I-8 en una carpeta de compilación aparte. Es exactamente el
-# `FirestoreMessageRepository.swift` anterior a la corrección (commit d2d302b, retirada síncrona en
-# `onTermination`) más la definición de `LiveListenerLifecycle`, que la variante anterior no usa pero
-# que las pruebas nuevas necesitan para compilar. Después se restaura el archivo y se comprueba que
-# vuelve a ser idéntico al del commit.
-if [[ "$mode" == i8cmp ]]; then
-  repo_file="Packages/QSymKit/Sources/QSymInfrastructure/Firebase/FirestoreMessageRepository.swift"
-  pre_fix="d2d302b25e9fb598bb3dec646eb55026118b8d8d"
+# Variante anterior (control) de una corrección de I-8, en una carpeta de compilación aparte:
+# se sustituye un archivo de producción por su versión anterior a la corrección, se compila en
+# build/DerivedData-anterior y se restaura el archivo, comprobando que vuelve a ser idéntico al del commit.
+#  - i8cmp : `FirestoreMessageRepository.swift` de d2d302b (retirada síncrona en `onTermination`) más la
+#            definición de `LiveListenerLifecycle`, que esa versión no usa pero que las pruebas necesitan.
+#  - i8lista: `FirestoreConversationRepository.swift` de aadc50a (retirada síncrona en `onTermination`);
+#            `LiveListenerLifecycle` sigue definido en el otro archivo, que no cambia.
+# Uso: prepare_anterior <archivo> <commit anterior> <¿añadir LiveListenerLifecycle? yes|no>
+prepare_anterior() {
+  local repo_file="$1" pre_fix="$2" append="$3" backup shape_ok=1
   backup="$(mktemp)"
   cp "$repo_file" "$backup"
   git fetch --no-tags --depth=1 origin "$pre_fix" >"$out/fetch-anterior.log" 2>&1
   if git show "${pre_fix}:${repo_file}" > "$repo_file" 2>>"$out/fetch-anterior.log"; then
-    echo >> "$repo_file"
-    sed -n '/^\/\/\/ I-8 · Ciclo de vida de una escucha en vivo/,$p' "$backup" >> "$repo_file"
-    if grep -qF 'continuation.onTermination = { _ in box.registration.remove() }' "$repo_file" \
-       && grep -qF 'final class LiveListenerLifecycle' "$repo_file" \
-       && ! grep -qF 'lifecycle.attach' "$repo_file"; then
-      echo "variante anterior preparada: retirada síncrona en onTermination (d2d302b) + definición de LiveListenerLifecycle sin usar" | tee -a "$out/summary.txt"
+    if [[ "$append" == yes ]]; then
+      echo >> "$repo_file"
+      sed -n '/^\/\/\/ I-8 · Ciclo de vida de una escucha en vivo/,$p' "$backup" >> "$repo_file"
+      grep -qF 'final class LiveListenerLifecycle' "$repo_file" || shape_ok=0
+    fi
+    grep -qF 'continuation.onTermination = { _ in box.registration.remove() }' "$repo_file" || shape_ok=0
+    grep -qF 'lifecycle.attach' "$repo_file" && shape_ok=0
+    if [[ $shape_ok -eq 1 ]]; then
+      echo "variante anterior preparada: ${repo_file##*/} de ${pre_fix:0:7} (retirada síncrona en onTermination)$([[ "$append" == yes ]] && echo ' + definición de LiveListenerLifecycle sin usar')" | tee -a "$out/summary.txt"
       SECONDS=0
       xcodebuild build-for-testing -project QSym.xcodeproj -scheme QSym -derivedDataPath build/DerivedData-anterior \
         -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile \
@@ -185,7 +190,7 @@ if [[ "$mode" == i8cmp ]]; then
       echo "variante-anterior rc=92 · la variante anterior no tiene la forma esperada: cuenta como fallo" | tee -a "$out/summary.txt"
     fi
   else
-    echo "variante-anterior rc=92 · no se pudo obtener el archivo de d2d302b (ver fetch-anterior.log): cuenta como fallo" | tee -a "$out/summary.txt"
+    echo "variante-anterior rc=92 · no se pudo obtener el archivo de ${pre_fix:0:7} (ver fetch-anterior.log): cuenta como fallo" | tee -a "$out/summary.txt"
   fi
   cp "$backup" "$repo_file"; rm -f "$backup"
   if git diff --quiet -- "$repo_file"; then
@@ -193,7 +198,14 @@ if [[ "$mode" == i8cmp ]]; then
   else
     echo "restauración rc=92 · el archivo no quedó idéntico al del commit: cuenta como fallo" | tee -a "$out/summary.txt"
   fi
-fi
+}
+
+case "$mode" in
+  i8cmp)   prepare_anterior Packages/QSymKit/Sources/QSymInfrastructure/Firebase/FirestoreMessageRepository.swift \
+             d2d302b25e9fb598bb3dec646eb55026118b8d8d yes ;;
+  i8lista) prepare_anterior Packages/QSymKit/Sources/QSymInfrastructure/Firebase/FirestoreConversationRepository.swift \
+             aadc50aee42da8f1aa40e6aa75e7034f31359ee2 no ;;
+esac
 
 if [[ "$mode" == i6 || "$mode" == compcheck ]]; then
   bash scripts/ci/i3-runs.sh

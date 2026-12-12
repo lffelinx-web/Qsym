@@ -34,13 +34,13 @@ struct LiveCancellationIntegrationTests {
     }
 
     /// Cancela `task` en un hilo propio. Si la cancelación no vuelve en `watchdog` s, aborta el proceso.
-    static func cancelWatched(_ task: Task<Void, any Error>, cycle: Int) async -> Duration {
+    static func cancelWatched(_ task: Task<Void, any Error>, cycle: Int, label: String = "I-8 regresión") async -> Duration {
         await withCheckedContinuation { (continuation: CheckedContinuation<Duration, Never>) in
             let done = DispatchSemaphore(value: 0)
             Thread.detachNewThread {
                 if done.wait(timeout: .now() + Self.watchdog) == .timedOut {
                     // stderr no tiene búfer: la línea queda en el registro aunque el proceso se aborte.
-                    FileHandle.standardError.write(Data("EVIDENCIA I-8 regresión · BLOQUEO · ciclo \(cycle) · la cancelación no volvió en \(Int(Self.watchdog)) s; se aborta el proceso\n".utf8))
+                    FileHandle.standardError.write(Data("EVIDENCIA \(label) · BLOQUEO · ciclo \(cycle) · la cancelación no volvió en \(Int(Self.watchdog)) s; se aborta el proceso\n".utf8))
                     abort()
                 }
             }

@@ -198,7 +198,7 @@ run() {
   # I-8 (regresión) e I-9: resumen, bloqueo detectado y detalle de llamadas cuando falla.
   grep -aoE 'EVIDENCIA (I-8 regresión|I-9) · .*' "$out/$label.log" | sed 's/^/    /' | cut -c1-400 | tee -a "$out/summary.txt"
   if [[ "$kind" == control ]]; then
-    if grep -aqF 'EVIDENCIA I-8 regresión · BLOQUEO' "$out/$label.log"; then
+    if grep -aqE 'EVIDENCIA I-8 regresión( · lista)? · BLOQUEO' "$out/$label.log"; then
       control_reproduced=$((control_reproduced + 1))
       echo "${label} · control: bloqueo reproducido con la variante anterior (esperado) · rc del proceso=$rc" | tee -a "$out/summary.txt"
     else
@@ -297,30 +297,38 @@ case "$mode" in
     # de I-8) para verificar las pruebas unitarias nuevas y la línea de I-9.
     run unitarias QSymInfrastructureTests "EVIDENCIA I-9 · llamadas" 101
     ;;
-  i8cmp)
-    # §19: la prueba de regresión de I-8 con la corrección y con la variante anterior (retirada
-    # síncrona), 5 + 5 en el mismo equipo, alternando cuál va primero. La 1.ª ejecución corregida
-    # verifica la selección individual; si no es conforme, no se ejecuta nada más.
-    only="QSymIntegrationTests/LiveCancellationIntegrationTests/cancelDuringDelivery()"
-    export I3_DERIVED=build/DerivedData; run "i8-corregido-1" "$only" "EVIDENCIA I-8 regresión · resumen" 1
-    if [[ $selection_ok -ne 1 ]]; then
-      echo "i8cmp-bateria rc=95 0s · NO EJECUTADA: selección individual no verificada; cuenta como fallo" | tee -a "$out/summary.txt"
+  i8cmp|i8lista)
+    # Regresión de una corrección de I-8 con la corrección y con su variante anterior (retirada
+    # síncrona), en el mismo equipo, alternando cuál va primero. La 1.ª ejecución corregida verifica
+    # la selección individual; si no es conforme, no se ejecuta nada más.
+    #  - i8cmp  (§19): mensajes, cancelDuringDelivery de LiveCancellationIntegrationTests, 5 + 5;
+    #  - i8lista (§20): lista de conversaciones, ConversationListCancellationIntegrationTests, 3 + 3.
+    if [[ "$mode" == i8cmp ]]; then
+      only="QSymIntegrationTests/LiveCancellationIntegrationTests/cancelDuringDelivery()"
+      evidence="EVIDENCIA I-8 regresión · resumen"; prefix=i8; reps=5
     else
-      echo "i8cmp: selección individual verificada en la 1.ª repetición" | tee -a "$out/summary.txt"
-      export I3_DERIVED=build/DerivedData-anterior; run "i8-anterior-1" "$only" "" "" control
-      for i in 2 3 4 5; do
+      only="QSymIntegrationTests/ConversationListCancellationIntegrationTests/cancelDuringDelivery()"
+      evidence="EVIDENCIA I-8 regresión · lista · resumen"; prefix=i8lista; reps=3
+    fi
+    export I3_DERIVED=build/DerivedData; run "${prefix}-corregido-1" "$only" "$evidence" 1
+    if [[ $selection_ok -ne 1 ]]; then
+      echo "${mode}-bateria rc=95 0s · NO EJECUTADA: selección individual no verificada; cuenta como fallo" | tee -a "$out/summary.txt"
+    else
+      echo "${mode}: selección individual verificada en la 1.ª repetición" | tee -a "$out/summary.txt"
+      export I3_DERIVED=build/DerivedData-anterior; run "${prefix}-anterior-1" "$only" "" "" control
+      for i in $(seq 2 "$reps"); do
         if [[ $((i % 2)) -eq 0 ]]; then order="anterior corregido"; else order="corregido anterior"; fi
         for v in $order; do
           if [[ "$v" == corregido ]]; then
-            export I3_DERIVED=build/DerivedData; run "i8-corregido-$i" "$only" "EVIDENCIA I-8 regresión · resumen" 1
+            export I3_DERIVED=build/DerivedData; run "${prefix}-corregido-$i" "$only" "$evidence" 1
           else
-            export I3_DERIVED=build/DerivedData-anterior; run "i8-anterior-$i" "$only" "" "" control
+            export I3_DERIVED=build/DerivedData-anterior; run "${prefix}-anterior-$i" "$only" "" "" control
           fi
         done
       done
-      echo "i8cmp: variante anterior con bloqueo reproducido en ${control_reproduced} de 5" | tee -a "$out/summary.txt"
+      echo "${mode}: variante anterior con bloqueo reproducido en ${control_reproduced} de ${reps}" | tee -a "$out/summary.txt"
       if [[ $control_reproduced -eq 0 ]]; then
-        echo "i8-control rc=94 · la variante anterior no se bloqueó en ninguna repetición: la prueba no demuestra que discrimine; cuenta como fallo" | tee -a "$out/summary.txt"
+        echo "${prefix}-control rc=94 · la variante anterior no se bloqueó en ninguna repetición: la prueba no demuestra que discrimine; cuenta como fallo" | tee -a "$out/summary.txt"
       fi
     fi
     ;;
