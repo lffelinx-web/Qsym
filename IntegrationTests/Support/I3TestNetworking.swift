@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Network
 
@@ -32,52 +33,75 @@ final class I3Once<T: Sendable>: @unchecked Sendable {
     }
 }
 
-/// Servidor de eco en 127.0.0.1, puerto dinámico. Solo se devuelve una vez en `.ready`.
+/// Servidor de eco en 127.0.0.1, puerto dinámico. Solo se devuelve cuando escucha con un puerto real.
+///
+/// I-11 · C5 §20 (autorizado por LF’AZ): sockets BSD (`I3Sockets.swift`) en lugar de `NWListener`.
+/// La apertura corre en su cola con el mismo plazo de 5 s y el mismo error («eco no listo en 5 s»),
+/// para que una incidencia de infraestructura siga siendo reconocible; cada conexión se atiende en un
+/// hilo propio, fuera del pool cooperativo. `stop()` cierra el puerto y corta las conexiones abiertas.
 final class I3EchoServer: @unchecked Sendable {
     let port: UInt16
-    private let listener: NWListener
-    private let queue: DispatchQueue
+    private let listener: I3SocketListener
+    private let lock = NSLock()
+    private var connections: [I3SocketPipe] = []
+    private var stopped = false
 
-    private init(port: UInt16, listener: NWListener, queue: DispatchQueue) {
-        self.port = port; self.listener = listener; self.queue = queue
+    private init(port: UInt16, listener: I3SocketListener) {
+        self.port = port; self.listener = listener
     }
 
     static func start() async throws -> I3EchoServer {
         let queue = DispatchQueue(label: "qsym.i3.echo")
-        let listener = try NWListener(using: .tcp, on: .any)
-        listener.newConnectionHandler = { connection in
-            connection.start(queue: queue)
-            I3EchoServer.echo(connection)
-        }
-        let port: UInt16 = try await withCheckedThrowingContinuation { continuation in
-            let once = I3Once<UInt16>(continuation)
-            listener.stateUpdateHandler = { state in
-                switch state {
-                case .ready:
-                    if let p = listener.port?.rawValue, p != 0 { once.resume(.success(p)) }
-                    else { once.resume(.failure(I3NetError.failed("eco sin puerto"))) }
-                case .failed(let error): once.resume(.failure(I3NetError.failed("eco: \(error)")))
-                case .cancelled: once.resume(.failure(I3NetError.closed("eco cancelado")))
-                default: break
+        let (fd, port): (Int32, UInt16) = try await withCheckedThrowingContinuation { continuation in
+            let once = I3Once<(Int32, UInt16)>(continuation)
+            queue.asyncAfter(deadline: .now() + 5) {
+                once.resume(.failure(I3NetError.timeout("Infraestructura de prueba: eco no listo en 5 s")))
+            }
+            queue.async {
+                let opened = I3Socket.listenOrError(port: 0)
+                guard let value = opened.value else {
+                    once.resume(.failure(I3NetError.failed("Infraestructura de prueba: eco: \(opened.error ?? "?")")))
+                    return
                 }
+                guard value.port != 0 else {
+                    _ = Darwin.close(value.fd)
+                    once.resume(.failure(I3NetError.failed("Infraestructura de prueba: eco sin puerto")))
+                    return
+                }
+                // Si el plazo ya venció, el socket no se entrega a nadie: se cierra aquí.
+                if !once.resume(.success((value.fd, value.port))) { _ = Darwin.close(value.fd) }
             }
-            queue.asyncAfter(deadline: .now() + 5) { once.resume(.failure(I3NetError.timeout("eco no listo en 5 s"))) }
-            listener.start(queue: queue)
         }
-        return I3EchoServer(port: port, listener: listener, queue: queue)
+        let listener = I3SocketListener(fd: fd, port: port, queue: queue, onClosed: {})
+        let server = I3EchoServer(port: port, listener: listener)
+        listener.setRoute { [weak server] fd in
+            guard let server else { _ = Darwin.close(fd); return }
+            server.serve(fd)
+        }
+        return server
     }
 
-    private static func echo(_ connection: NWConnection) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { data, _, isComplete, error in
-            if let data, !data.isEmpty {
-                connection.send(content: data, completion: .contentProcessed { _ in })
-            }
-            if isComplete || error != nil { connection.cancel(); return }
-            echo(connection)
-        }
+    private func serve(_ fd: Int32) {
+        let connection = I3SocketPipe(inbound: fd)
+        lock.lock()
+        let closed = stopped
+        if !closed { connections.append(connection) }
+        lock.unlock()
+        if closed { connection.cancel(); _ = Darwin.close(fd); return }
+        connection.startEcho()
     }
 
-    func stop() { listener.cancel() }
+    func stop() {
+        lock.lock()
+        stopped = true
+        let open = connections
+        connections.removeAll()
+        lock.unlock()
+        listener.cancel()
+        open.forEach { $0.cancel() }
+    }
+
+    deinit { stop() }
 }
 
 /// Acumulador de bytes protegido para las respuestas del cliente.

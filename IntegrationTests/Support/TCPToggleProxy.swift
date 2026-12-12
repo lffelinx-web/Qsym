@@ -1,5 +1,5 @@
+import Darwin
 import Foundation
-import Network
 import Testing
 
 /// Proxy TCP local entre el SDK de Firebase y el emulador, para producir interrupciones
@@ -9,15 +9,20 @@ import Testing
 /// - `.blackhole`: acepta conexiones pero no reenvía nada (el servidor «no responde»).
 ///
 /// I-3 · CORREGIDO (docs/I3-INVESTIGATION-001-C5.md §4):
-/// - C1/C2: solo se da por bueno en `.ready`, con un puerto real (≠ 0) leído en ese momento.
-///   Tiempo agotado, `.waiting`, `.failed` y `.cancelled` lanzan `Failure`, nunca un proxy.
+/// - C1/C2: solo se da por bueno con el puerto escuchando, con un puerto real (≠ 0) leído en ese momento.
+///   Tiempo agotado y errores de apertura lanzan `Failure`, nunca un proxy.
 /// - C3: creación asíncrona, sin semáforos ni `Thread.sleep` en hilos de Swift Concurrency.
 /// - C4: límite operativo de 5 s, sin cambios, medido en cada creación.
 /// - C5: la reapertura tras `.refuse` lanza un error explícito si no vuelve a escuchar.
-/// - C6: un fallo del listener después de `.ready` se registra y lo informa el siguiente `setMode`.
+/// - C6: un fallo del listener después de estar listo se registra y lo informa el siguiente `setMode`.
 /// - C7: todos los errores se describen como «Infraestructura de prueba: …».
 /// Cada creación resuelve su continuación UNA sola vez (`ListenerMonitor`) y libera el listener
 /// en cualquier camino de error (recuento en `TCPToggleProxy.live`).
+///
+/// I-3 / I-11 · C5 §20 (autorizado por LF’AZ): el transporte es de sockets BSD (`I3Sockets.swift`) en
+/// lugar de `NWListener`/`NWConnection`. «.ready» es ahora «`bind` + `listen` correctos y puerto real
+/// leído con `getsockname`»; la liberación del listener se confirma al cerrar su socket. La API, los
+/// modos, el límite de 5 s, la compuerta de R1/R1b, el recuento de liberación y los errores no cambian.
 final class TCPToggleProxy: @unchecked Sendable {
     enum Mode: String { case forward, refuse, blackhole }
 
@@ -43,13 +48,13 @@ final class TCPToggleProxy: @unchecked Sendable {
         var isTimeout: Bool { if case .notReady(let state, _) = self { state == "timeout" } else { false } }
     }
 
-    /// Límite operativo para llegar a `.ready` (sin cambios respecto al original: 5 s).
+    /// Límite operativo para estar escuchando (sin cambios respecto al original: 5 s).
     static let readinessLimit: Duration = .seconds(5)
     /// Listeners creados y aún no liberados (medida de liberación de recursos).
     static let live = LiveListenerCount()
 
     /// Tiempos de la creación, medidos por separado (I-3 fase 2b):
-    /// - `readySignalMs`: llegada de `.ready` a la cola de red del listener;
+    /// - `readySignalMs`: puerto escuchando (`listen` correcto), en la cola del proxy;
     /// - `resumedMs`: reanudación de la tarea que espera la creación (incluye el planificador).
     struct CreationTiming: Sendable {
         let readySignalMs: Int
@@ -58,18 +63,18 @@ final class TCPToggleProxy: @unchecked Sendable {
 
     let port: UInt16
     let timing: CreationTiming
-    private let target: NWEndpoint.Port
+    private let target: UInt16
     private let queue: DispatchQueue
     /// Recuentos a los que se apuntan los listeners de este proxy: el global y, si la prueba
     /// lo pide, el suyo propio (`ledger`), para medir la liberación sin contar otras pruebas.
     private let counters: [LiveListenerCount]
     private let lock = NSLock()
-    private var listener: NWListener?
-    private var connections: [ObjectIdentifier: NWConnection] = [:]
+    private var listener: I3SocketListener?
+    private var connections: [ObjectIdentifier: any I3Cancellable] = [:]
     private var mode: Mode = .forward
     private var lateFailure: String?
 
-    private init(port: UInt16, timing: CreationTiming, target: NWEndpoint.Port, queue: DispatchQueue,
+    private init(port: UInt16, timing: CreationTiming, target: UInt16, queue: DispatchQueue,
                  counters: [LiveListenerCount]) {
         self.port = port
         self.timing = timing
@@ -79,19 +84,19 @@ final class TCPToggleProxy: @unchecked Sendable {
     }
 
     /// Crea el proxy y devuelve solo cuando escucha de verdad en un puerto real.
-    /// `readinessGate` (solo pruebas) retiene el arranque del listener hasta `leave()`.
+    /// `readinessGate` (solo pruebas) retiene la apertura del puerto hasta `leave()`.
     /// `ledger` (solo pruebas) cuenta únicamente los listeners de la prueba que lo pasa.
     /// `pendingGauge` (solo el experimento R3X) mide cuántos listeners están arrancados y aún sin
-    /// resolver (ni `.ready`, ni fallo, ni plazo agotado): la concurrencia EFECTIVA, no las tareas.
+    /// resolver (ni listos, ni fallo, ni plazo agotado): la concurrencia EFECTIVA, no las tareas.
     static func start(targetPort: UInt16, readinessGate: DispatchGroup? = nil,
                       ledger: LiveListenerCount? = nil, pendingGauge: I3PendingGauge? = nil) async throws -> TCPToggleProxy {
-        guard let target = NWEndpoint.Port(rawValue: targetPort), targetPort != 0 else { throw Failure.invalidPort(targetPort) }
+        guard targetPort != 0 else { throw Failure.invalidPort(targetPort) }
         let queue = DispatchQueue(label: "qsym.proxy")
         let counters = [live] + (ledger.map { [$0] } ?? [])
-        let opened = try await openListener(on: .any, queue: queue, gate: readinessGate, timeout: readinessLimit,
+        let opened = try await openListener(on: 0, queue: queue, gate: readinessGate, timeout: readinessLimit,
                                             counters: counters, pendingGauge: pendingGauge)
         let timing = CreationTiming(readySignalMs: opened.readySignalMs, resumedMs: opened.readyMs)
-        let proxy = TCPToggleProxy(port: opened.port, timing: timing, target: target, queue: queue, counters: counters)
+        let proxy = TCPToggleProxy(port: opened.port, timing: timing, target: targetPort, queue: queue, counters: counters)
         proxy.install(opened)
         // «listo en» conserva el significado de las fases anteriores (reanudación de la tarea).
         print("EVIDENCIA I-3 proxy · creado · puerto=\(opened.port) destino=\(targetPort) listo en \(opened.readyMs) ms · señal .ready en \(opened.readySignalMs) ms")
@@ -100,8 +105,8 @@ final class TCPToggleProxy: @unchecked Sendable {
 
     deinit { shutdown() }
 
-    /// Cierre explícito: cancela el listener y todas las conexiones. La liberación efectiva del
-    /// listener la confirma su `.cancelled` (recuento global y, si lo hay, el de la prueba).
+    /// Cierre explícito: cierra el puerto y todas las conexiones. La liberación efectiva del
+    /// listener la confirma el cierre de su socket (recuento global y, si lo hay, el de la prueba).
     func stop() { shutdown() }
 
     func setMode(_ newMode: Mode) async throws {
@@ -114,12 +119,12 @@ final class TCPToggleProxy: @unchecked Sendable {
     }
 
     /// Sección crítica síncrona (NSLock no se admite directamente en funciones asíncronas).
-    private func swapMode(_ newMode: Mode) -> ([NWConnection], NWListener?, String?) {
+    private func swapMode(_ newMode: Mode) -> ([any I3Cancellable], I3SocketListener?, String?) {
         lock.lock(); defer { lock.unlock() }
         mode = newMode
         let old = Array(connections.values)
         connections.removeAll()
-        var toCancel: NWListener?
+        var toCancel: I3SocketListener?
         if newMode == .refuse {
             toCancel = listener
             listener = nil
@@ -147,7 +152,7 @@ final class TCPToggleProxy: @unchecked Sendable {
     /// unos instantes en liberar el puerto, por eso se reintenta el enlace DENTRO de esos 5 s:
     /// cada intento se mide y, si se agota el límite, se lanza un error explícito.
     private func ensureListener() async throws {
-        guard !hasListener(), let requested = NWEndpoint.Port(rawValue: port) else { return }
+        guard !hasListener() else { return }
         let clock = ContinuousClock()
         let started = clock.now
         var attempts = 0
@@ -155,7 +160,7 @@ final class TCPToggleProxy: @unchecked Sendable {
         while clock.now - started < Self.readinessLimit {
             attempts += 1
             do {
-                let opened = try await Self.openListener(on: requested, queue: queue, gate: nil,
+                let opened = try await Self.openListener(on: port, queue: queue, gate: nil,
                                                          timeout: Self.readinessLimit - (clock.now - started),
                                                          counters: counters)
                 guard opened.port == port else {
@@ -177,7 +182,9 @@ final class TCPToggleProxy: @unchecked Sendable {
     }
 
     private func install(_ opened: Opened) {
-        opened.listener.newConnectionHandler = { [weak self] in self?.accept($0) }
+        opened.listener.setRoute { [weak self] fd in
+            if let self { self.accept(fd) } else { _ = Darwin.close(fd) }
+        }
         opened.monitor.setLateFailureHandler { [weak self] error in self?.recordLateFailure(error) }
         lock.lock(); listener = opened.listener; lock.unlock()
     }
@@ -190,114 +197,98 @@ final class TCPToggleProxy: @unchecked Sendable {
     // MARK: - Apertura con disponibilidad explícita
 
     private struct Opened: @unchecked Sendable {
-        let listener: NWListener
+        let listener: I3SocketListener
         let port: UInt16
         let monitor: ListenerMonitor
         let readyMs: Int
         let readySignalMs: Int
     }
 
-    private static func openListener(on requested: NWEndpoint.Port, queue: DispatchQueue, gate: DispatchGroup?,
+    /// Guarda el listener creado en la cola del proxy para el camino de error de la tarea.
+    private final class OpenedHolder: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored: I3SocketListener?
+        func set(_ listener: I3SocketListener) { lock.lock(); stored = listener; lock.unlock() }
+        var value: I3SocketListener? { lock.lock(); defer { lock.unlock() }; return stored }
+    }
+
+    private static func openListener(on requested: UInt16, queue: DispatchQueue, gate: DispatchGroup?,
                                      timeout: Duration, counters: [LiveListenerCount],
                                      pendingGauge: I3PendingGauge? = nil) async throws -> Opened {
-        let params = NWParameters.tcp
-        params.allowLocalEndpointReuse = true
-        let listener: NWListener
-        do {
-            listener = try NWListener(using: params, on: requested)
-        } catch {
-            throw Failure.notReady(state: "creación: \(error)", elapsedMs: 0)
-        }
         let token = LiveListenerCount.register(in: counters)
         let monitor = ListenerMonitor()
         let pending = pendingGauge?.token()
         monitor.setOnResolve { pending?.end() }
         let clock = ContinuousClock()
         let started = clock.now
-        listener.newConnectionHandler = { $0.cancel() }
+        let holder = OpenedHolder()
         do {
             let port: UInt16 = try await withCheckedThrowingContinuation { continuation in
                 monitor.arm(continuation)
-                listener.stateUpdateHandler = { [weak listener] state in
-                    let ms = i3Milliseconds(clock.now - started)
-                    switch state {
-                    case .ready:
-                        monitor.recordReadySignal(ms)
-                        if let p = listener?.port?.rawValue, p != 0 {
-                            monitor.resolve(.success(p))
-                        } else {
-                            monitor.resolve(.failure(Failure.invalidPort(listener?.port?.rawValue)))
-                        }
-                    case .waiting(let error):
-                        monitor.resolve(.failure(Failure.notReady(state: "waiting(\(error))", elapsedMs: ms)))
-                    case .failed(let error):
-                        if !monitor.resolve(.failure(Failure.notReady(state: "failed(\(error))", elapsedMs: ms))) {
-                            monitor.reportLateFailure("\(error)")
-                        }
-                    case .cancelled:
-                        token.release()
-                        monitor.resolve(.failure(Failure.notReady(state: "cancelled", elapsedMs: ms)))
-                    default:
-                        break
-                    }
-                }
                 queue.asyncAfter(deadline: .now() + .milliseconds(i3Milliseconds(timeout))) {
                     monitor.resolve(.failure(Failure.notReady(state: "timeout", elapsedMs: i3Milliseconds(clock.now - started))))
                 }
-                if let gate {
-                    gate.notify(queue: queue) {
-                        if monitor.markStartedIfUnresolved() { pending?.begin(); listener.start(queue: queue) }
-                    }
-                } else if monitor.markStartedIfUnresolved() {
+                // La apertura entera (socket, bind, listen, getsockname) corre en la cola del proxy, igual
+                // que el plazo: o termina antes del plazo o no empieza.
+                let begin: @Sendable () -> Void = {
+                    guard monitor.markStartedIfUnresolved() else { return }
                     pending?.begin()
-                    listener.start(queue: queue)
+                    let opened = I3Socket.listenOrError(port: requested)
+                    let ms = i3Milliseconds(clock.now - started)
+                    guard let value = opened.value else {
+                        monitor.resolve(.failure(Failure.notReady(state: "failed(\(opened.error ?? "?"))", elapsedMs: ms)))
+                        return
+                    }
+                    let fd = value.fd, actual = value.port
+                    let listener = I3SocketListener(fd: fd, port: actual, queue: queue, onClosed: { token.release() })
+                    listener.setLateErrorHandler { monitor.reportLateFailure($0) }
+                    holder.set(listener)
+                    monitor.recordReadySignal(ms)
+                    if actual != 0 {
+                        monitor.resolve(.success(actual))
+                    } else {
+                        monitor.resolve(.failure(Failure.invalidPort(actual)))
+                    }
+                }
+                if let gate {
+                    gate.notify(queue: queue, execute: begin)
+                } else {
+                    queue.async(execute: begin)
                 }
             }
+            guard let listener = holder.value else { throw Failure.notReady(state: "sin listener", elapsedMs: i3Milliseconds(clock.now - started)) }
             return Opened(listener: listener, port: port, monitor: monitor, readyMs: i3Milliseconds(clock.now - started),
                           readySignalMs: monitor.readySignalMs ?? -1)
         } catch {
-            listener.cancel()
-            // Un listener que nunca arrancó no entrega .cancelled: se libera aquí (una sola vez).
-            if !monitor.wasStarted { token.release() }
+            // Un listener abierto se cierra (su cierre libera el recuento); si nunca llegó a abrirse,
+            // se libera aquí. `release` es idempotente: nunca cuenta dos veces.
+            if let listener = holder.value { listener.cancel() } else { token.release() }
             print("EVIDENCIA I-3 proxy · creación rechazada · \(error)")
             throw error
         }
     }
 
-    // MARK: - Reenvío (sin cambios)
+    // MARK: - Reenvío
 
-    private func accept(_ inbound: NWConnection) {
+    private func accept(_ inbound: Int32) {
         lock.lock()
         let current = mode
-        connections[ObjectIdentifier(inbound)] = inbound
         lock.unlock()
-        inbound.start(queue: queue)
         switch current {
         case .refuse:
-            inbound.cancel()
+            _ = Darwin.close(inbound)
         case .blackhole:
-            break // aceptada, sin reenviar nada
+            let held = I3HeldSocket(inbound) // aceptada, sin reenviar nada
+            register(held)
         case .forward:
-            let outbound = NWConnection(host: "127.0.0.1", port: target, using: .tcp)
-            lock.lock(); connections[ObjectIdentifier(outbound)] = outbound; lock.unlock()
-            outbound.start(queue: queue)
-            pipe(from: inbound, to: outbound)
-            pipe(from: outbound, to: inbound)
+            let pipe = I3SocketPipe(inbound: inbound)
+            register(pipe)
+            pipe.startForwarding(to: target)
         }
     }
 
-    private func pipe(from: NWConnection, to: NWConnection) {
-        from.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [weak self] data, _, isComplete, error in
-            if let data, !data.isEmpty {
-                to.send(content: data, completion: .contentProcessed { _ in })
-            }
-            if isComplete || error != nil {
-                from.cancel()
-                to.cancel()
-                return
-            }
-            self?.pipe(from: from, to: to)
-        }
+    private func register(_ connection: any I3Cancellable) {
+        lock.lock(); connections[ObjectIdentifier(connection)] = connection; lock.unlock()
     }
 }
 
