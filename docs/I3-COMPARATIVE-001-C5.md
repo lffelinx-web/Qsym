@@ -1109,3 +1109,72 @@ Lectura de la traza:
 **Causa identificada (con la evidencia disponible).** Las tres pruebas originales dependen del orden de tiempo real entre un temporizador de 100 ms y retenciones de 0,6–0,7 s. Con excesos del planificador de ese orden, el orden se invierte y el escenario no se construye. No se ha observado ningún defecto del motor. No se declara I-6 cerrada.
 
 **Propuesta de corrección (pendiente de autorización).** No cambiar el motor. Sustituir en esas tres pruebas originales el reloj real por el `ManualAttemptTimer` y las compuertas, como en sus equivalentes deterministas, conservando todas sus expectativas. Así el orden queda fijado por eventos y no por el reloj. Es un cambio en criterios de prueba existentes: requiere aprobación expresa.
+
+## 21. C5 · Consolidación de la recuperación funcional (autorizada por LF’AZ)
+
+Aceptado por LF’AZ como E1: la corrección del patrón de I-8 en la lista de conversaciones (3/3 bloqueos con la variante anterior, 3/3 satisfactorias con la corregida, 360 ciclos). También la evidencia favorable de I-3/I-11 con sockets BSD, sin cerrar las incidencias. I-6 sigue abierta: la explicación del intento adicional histórico es compatible con el diseño, pero no está demostrada retrospectivamente.
+
+### 21.1 I-6 · Las tres pruebas originales con eventos en lugar del reloj real
+
+Solo cambia el código de pruebas (`SyncEngineTests.swift`). El motor y el resto de producción no cambian. El número de pruebas sigue siendo 108.
+
+Herramientas:
+- `ManualAttemptTimer` (de §20.2): el tiempo límite de cada intento vence solo cuando la prueba llama a `fire`. Cualquier otra espera del motor (reintento, sondeo sin red) sigue sin bloquear.
+- Compuertas (`Gate`): la respuesta retenida sale cuando la prueba abre la compuerta, en el punto del escenario que corresponde.
+- Comportamiento nuevo del doble, `storeThenHold(Gate)`: guarda al instante y responde al abrir la compuerta. Es `delayResult` con el orden fijado por un evento.
+
+| Prueba | Antes (reloj real) | Después (eventos) | Lo que no cambia |
+|---|---|---|---|
+| Tiempo agotado con la transacción viva (`lateReceiptAfterTimeout`) | 1.º `delayResult(600 ms)`; el límite de 100 ms tenía que vencer antes de esos 600 ms | 1.º `storeThenHold(gate)`. Evento 1: vence el límite del 1.º intento. Evento 2: con el bucle esperando a la transacción viva, se abre la compuerta | Límite 100 ms y gracia 5 s; `timeouts == 1`, `lateReceipts == 1`, `overlapWaits ≥ 1`; `storeCalls == [primero, segundo]`; nunca `failed`; nunca sale de `sent`; servidor `[primero, segundo]` |
+| Recibo tardío después de un failed (`lateReceiptAfterFailed`) | 1.º `delayResult(700 ms)`, 2.º `fail(.notAllowed)`; el failed del 2.º tenía que llegar antes de esos 700 ms | 1.º `storeThenHold(gate)`, 2.º `fail(.notAllowed)`. Evento 1: vence el límite del 1.º. Tras la gracia, el 2.º falla. Evento 2: con `failed` ya registrado, se abre la compuerta | Límite 100 ms y gracia 50 ms; historial con `failed(notAllowed)` y que termina en `sent`; nunca sale de `sent`; 1 documento en el servidor |
+| Error tardío descartado (`lateErrorDiscarded`) | 1.º `delayThenFail(700 ms, .notAllowed)`, 2.º `pass`; el éxito del 2.º tenía que llegar antes de esos 700 ms | 1.º `hold(gate, failing: .notAllowed)` (no guarda y falla al abrir), 2.º `pass`. Evento 1: vence el límite del 1.º. Tras la gracia, el 2.º guarda. Evento 2: con `sent` ya registrado, se abre la compuerta | Límite 100 ms y gracia 50 ms; `discardedLateErrors ≥ 1`; termina en `sent`; nunca `failed` |
+
+Se conservan la traza de I-6 (`I6Trace`, `I6Outbox`, emisiones y clasificación final) y todas las comprobaciones originales. Las esperas siguen siendo por condición, con el mismo límite de 10 s; no se añaden reintentos.
+
+**Lo que se añade (sin relajar nada).**
+- Cada prueba comprueba también que el tiempo límite llegó a armarse.
+- En la primera, el historial se lee cuando el registrador ya tiene el estado vigente del outbox, como en `5fd7e18`. Antes se leía justo después de `waitUntilIdle`, la misma carrera que afectó a la prueba de la línea 977.
+
+**Lo que sigue dependiendo del reloj real.**
+- La gracia de 50 ms solo puede retrasarse: el siguiente evento se espera por condición, así que un retraso no cambia el orden.
+- La gracia de 5 s de la primera prueba es la original. Solo afectaría si el planificador se detuviera más de 5 s entre dos eventos consecutivos de la propia prueba. No se amplía porque el criterio es no tocar los plazos.
+
+**Cobertura del comportamiento temporal real, que se mantiene aparte.**
+- Las 6 pruebas de la Observación 2 (`OverlapBeyondGraceTests`) siguen con el reloj real: límite 100 ms y gracia 300 ms.
+- `lostConfirmation` y `relaunchWithPending` siguen con el reloj real.
+- Las pruebas de integración contra el emulador siguen con tiempos reales: «Transacción viva más allá del margen…» (límite 1 s, gracia 20 s) y «Confirmación perdida y confirmación tardía tras el tiempo límite…».
+
+### 21.2 I-3/I-11 · Consolidación
+
+En el trabajo `base`, R3 se ejecuta 5 veces (`R3-1` … `R3-5`), cada una en su propio proceso, con 200 creaciones y el límite original de 5 s. Cada repetición exige su evidencia de cierre y exactamente 1 prueba ejecutada y 0 omitidas. R1, R1b, R2 y R4–R7 siguen siendo obligatorias, igual que las 10 + 10 suites de red y persistencia.
+
+### 21.3 I-9 · Propuesta acotada de validación determinista (no implementada)
+
+**Situación.** I-9 sigue bloqueante. Su única aparición (48833534518, i6-15) tenía el servidor correcto: los 20 mensajes, en orden y sin repetidos. Pero `storeCalls` no era exactamente la lista esperada, y entonces no se registraba su contenido. Desde §19.3 está instrumentada (`I9TaggedRepository`) y no ha vuelto a aparecer: 20/20/20 en todas las ejecuciones posteriores.
+
+**Hipótesis compatible, sin demostrar.** `relaunchWithPending` usa el límite de 5 s y la gracia de 2 s con el reloj real. Si el planificador se detuviera más de 5 s durante un `store`, el motor lanzaría otro intento con el mismo MessageID. El servidor respondería `alreadyStored` y `storeCalls` tendría un elemento de más, con el servidor intacto. Es la misma familia de dependencia del reloj que en I-6.
+
+**Propuesta.** Tres pruebas nuevas en `QSymInfrastructureTests`, sin emulador, con `FileOutboxStore` real, `ManualAttemptTimer` y compuertas. Se mantiene `relaunchWithPending` sin cambios como cobertura con el reloj real.
+
+| Escenario | Qué fija | Qué comprueba |
+|---|---|---|
+| D1 · Relanzamiento con 20 pendientes y ningún tiempo límite vencido | El límite nunca vence (`fire` no se llama) | `storeCalls == ids` exactamente; servidor `== ids` en orden; cuerpos idénticos; los 20 en `sent`; ninguno sale de `sent` |
+| D2 · Relanzamiento con un `store` vivo del motor anterior | El 1.º envío del motor «antes» queda retenido por una compuerta; se detiene ese motor; el motor «después» envía; luego se abre la compuerta | Orden del servidor `== ids`; un documento por MessageID; el resultado tardío del motor detenido no cambia el estado del nuevo; clasificación: intento adicional (por diseño), sin documento duplicado ni transición incorrecta |
+| D3 · Tiempo límite vencido durante el envío tras el relanzamiento | Se dispara `fire` en el 1.º intento del motor «después» | El reintento con el mismo MessageID devuelve `alreadyStored`; servidor `== ids`; `storeCalls` tiene exactamente un elemento de más, el del MessageID afectado; orden y entrega intactos |
+
+Cada escenario se ejecuta una vez por ejecución de la suite normal, sin batería. Su resultado demostraría si un elemento de más en `storeCalls` puede afectar al orden, a la integridad, a la entrega o a la deduplicación. No demostraría retrospectivamente la causa de 48833534518. Requiere autorización; no se ha implementado.
+
+### 21.4 Ejecución
+
+Una sola ejecución completa, autorizada, sobre el commit con estos cambios. Trabajos:
+- `ios` (`QSYM_REQUIRE_NO_SKIPS=1`);
+- `windows`;
+- `base`, con R3 × 5;
+- `i8lista`, con su control;
+- `i6`: `QSymInfrastructureTests` completo, 30 veces, para evaluar la corrección de §21.1 y la de `5fd7e18`.
+
+`i6cmp` deja de ejecutarse: su hipótesis quedó descartada como causa única en §20.5.
+
+**Controles.** En `i8lista`, las ejecuciones de la variante anterior se registran como `rc_control` y su veredicto es aparte: «bloqueo reproducido (esperado)» o «NO reproducido». No cuentan como fallo del trabajo ni como aceptación. Si la variante anterior no se bloquea en ninguna repetición, el trabajo falla (`rc=94`), porque la prueba no habría demostrado que discrimina. Un fallo de la variante corregida, o una ejecución incompleta, colgada u omitida, cuenta siempre como fallo.
+
+Los resultados se añadirán en §21.5.
