@@ -344,12 +344,17 @@ struct MessageSyncEngineTests {
     @Test("Un mensaje con otro remitente en el outbox nunca se envía")
     func foreignNeverSent() async throws {
         let repo = ScriptedMessageRepository(), outbox = InMemoryOutboxStore()
-        _ = try await outbox.enqueue(outgoingPersist("de otra identidad", from: bobPersist))
+        let foreign = try await outbox.enqueue(outgoingPersist("de otra identidad", from: bobPersist))
         let engine = MessageSyncEngine(me: alicePersist, outbox: outbox, repository: repo, configuration: quickConfig())
         let mine = try await engine.send(outgoingPersist("mío"))
-        try await Task.sleep(for: .milliseconds(200))
+        // I-10 · antes, una pausa fija de 200 ms. Ahora se espera al evento: el mensaje propio en `sent`.
+        let delivered = await eventually { await engine.entries().first { $0.id == mine.id }?.state.isSent == true }
+        #expect(delivered, "El mensaje propio se envía")
         #expect(repo.storeCalls == [mine.id])
         #expect(await engine.metrics.ignoredForeign >= 1)
+        #expect(await engine.entries().first { $0.id == foreign.id }?.isPending == true, "El mensaje ajeno sigue sin enviarse")
+        #expect(try await repo.base.page(in: cidPersist, after: nil, limit: 10).messages.map(\.id) == [mine.id], "En el servidor solo el propio")
+        await engine.stop()
     }
 
     @Test("Sin espacio al encolar: el motor no lo recibe y no envía nada")
