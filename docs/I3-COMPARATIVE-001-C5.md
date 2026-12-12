@@ -1274,3 +1274,94 @@ Ninguna incidencia aceptada reaparece en esta ejecución. Su ausencia no las dec
 | Producción | Solo los dos archivos autorizados (`FirestoreMessageRepository.swift`, `FirestoreConversationRepository.swift`) |
 
 Con esto se presenta la propuesta definitiva de integración en el plan, §4.1. No se ha creado ninguna rama de integración.
+
+## 23. I-14 · Ejecución experimental comparativa (autorizada por LF’AZ, opción A)
+
+### 23.1 Pregunta y diseño
+
+**Pregunta:** el fallo de `identitySwitchInSameInstance` en 48993494503 (C en `catchingUp` a los 3 s) ¿es una regresión de I-8, un defecto real de aislamiento o una dependencia temporal de la prueba?
+
+**Rama:** `investigation/i14-identity-switch`, desde `4d406a6`. Commits: `c60c6da` (registro), `d3e9c91` y `4c5f5b8` (instrumentación, solo registro y vigilancia), `118f1cb` y `31d231c` (script y trabajo de CI). Producción sin cambios.
+
+**Variantes:**
+- **actual:** First Connection tal cual.
+- **anterior:** control experimental. Solo en el equipo de la CI, `FirestoreMessageRepository.swift` de `6a48ab4` (retirada síncrona en `onTermination`; 14 líneas de diferencia, exactamente la corrección de I-8), más la definición de `LiveListenerLifecycle` sin usar. Restaurado e idéntico al del commit.
+
+**Repeticiones:** 10 + 10, alternadas, cada una en su proceso, con las 63 pruebas de integración salvo las dos de regresión de I-8. Plazos y comprobaciones originales; límite por repetición de 1200 s; sin reintentos.
+
+**Criterios fijados antes de ejecutar:**
+- defecto de aislamiento: cualquier violación en cualquier variante;
+- regresión de I-8: el fallo a los 3 s solo o claramente más con la actual, y la denegación más lenta en ella;
+- dependencia temporal: tiempos comparables en las dos variantes;
+- si no se reproduce: evidencia y límites, sin baterías adicionales.
+
+### 23.2 Resultados de la ejecución 48999163717 (`31d231c`)
+
+- Compilaciones: actual 205 s; anterior 190 s. Variante anterior preparada y archivo restaurado idéntico.
+- 20/20 repeticiones completas, 63 pruebas y 0 omitidas en cada una (registro y `.xcresult`); ninguna colgada.
+- Carga: loadavg de 1 min antes de cada repetición entre 77 y 408 (3 núcleos); 29 antes de la primera.
+- El trabajo terminó **en fallo** por I-15 (§23.4), en `actual-6`.
+
+| Repetición | Actual: inicio de C → denegado (ms) | Anterior: inicio de C → denegado (ms) |
+|---|---|---|
+| 1 | 218 | 38 |
+| 2 | 47 | 30 |
+| 3 | 46 | 30 |
+| 4 | 30 | 280 |
+| 5 | 41 | 33 |
+| 6 | 360 | 80 |
+| 7 | 15 | 46 |
+| 8 | 16 | 8 |
+| 9 | 100 | 66 |
+| 10 | 124 | 40 |
+| **Mediana · máximo** | **~46 · 360** | **~39 · 280** |
+
+(Medido desde el evento «inicio del sincronizador de C» hasta el primer `.offline(.notAllowed)`. En 3 repeticiones de la variante anterior el flujo de estados, que guarda solo el último, no llegó a mostrar `catchingUp`; el evento de inicio lo cubre.)
+
+| Indicador | Actual | Anterior |
+|---|---|---|
+| Fallos del cambio de identidad | 0/10 | 0/10 |
+| Estado a los 3 s | `notAllowed` en 10/10 | `notAllowed` en 10/10 |
+| Escucha del SDK para C | terminó en `notAllowed` en 10/10 | terminó en `notAllowed` en 10/10 |
+| Violaciones de aislamiento (vigilancia cada 200 ms durante todo el proceso) | 0 | 0 |
+| Archivos de A–B en la carpeta de C | 0 | 0 |
+| «Backend didn't respond within 10 seconds» | 5/10 | 4/10 |
+
+### 23.3 Clasificación de I-14 (con los criterios de §23.1)
+
+- **No reproducida:** 0/20.
+- **Aislamiento: evidencia favorable.** 0 violaciones en 20 repeticiones con vigilancia continua, y en la ejecución fallida (48993494503) también se mantuvo.
+- **Regresión de I-8: no respaldada.** Tiempos comparables en las dos variantes, todos muy por debajo de 3 s. Con 10 + 10 no se puede descartar un efecto pequeño.
+- **Hipótesis principal: dependencia temporal de la prueba.**
+  - La prueba lee el estado tras una espera fija de 3 s.
+  - El corte de conexión del SDK con el emulador («Backend didn't respond within 10 seconds») aparece en 9 de las 20 repeticiones, sin consecuencias en ellas. En 48993494503 apareció 1,7 s después de la lectura, así que coincidió con la primera consulta de C.
+  - Es una hipótesis, no una causa demostrada. **No se atribuye definitivamente al entorno.**
+- **I-14 no se declara resuelta.** Se propone la corrección de la prueba de §23.5.
+
+### 23.4 I-15 · Fallos de conexión en la repetición `actual-6`
+
+En los primeros ~14 s de la repetición (17:41:22–17:41:35 UTC; loadavg 172), 6 pruebas de 5 suites fallaron con errores de conexión:
+
+| Prueba | Línea | Error |
+|---|---|---|
+| «Se distinguen servidor caído, tiempo agotado y permisos denegados» | `NetworkInterruptionTests.swift:39` | Se esperaba `IdentityError.timedOut`; llegó `.temporarilyUnavailable` |
+| «Persistencia: una instancia nueva del repositorio restaura la misma identidad» | `IdentityIntegrationTests.swift:55` | `.temporarilyUnavailable` (a los 0,96 s) |
+| «Asociación privada: nadie más puede leerla ni escribirla» | `IdentityRulesTests.swift:80` | Firestore código 14, «the client is offline» |
+| «50 mensajes creados sin conexión…» | `PersistenceIntegrationTests.swift:97` | `.offline` |
+| «Listeners concurrentes sin red…» | `SecurityIsolationIntegrationTests.swift:33` | `.outcomeUnknown` |
+| «Comunicación bidireccional entre dos clientes independientes, byte a byte» | `MessagingIntegrationTests.swift:82` | Una de las dos confirmaciones no fue `.stored` |
+
+- **Sin causa atribuida.** Las firmas se parecen a I-3/I-5 (`.temporarilyUnavailable`) y a I-1/I-7 (`.outcomeUnknown`); no se les atribuye una causa común.
+- **No se atribuye a I-8:** se dio una sola vez, con la variante actual (0/10 con la anterior). Pero falló también una prueba sin escuchas en vivo (`restoresSession`, a los 0,96 s).
+- **Impacto, revisado con la evidencia existente (sin baterías nuevas):**
+  - **Integridad y entrega:** en `MessagingIntegrationTests:82`, los dos mensajes llegaron byte a byte en ambos sentidos, con la misma hora del servidor, y el servidor tenía exactamente 2 documentos. No hubo pérdida ni duplicado. Solo el resultado de una confirmación no fue `.stored`; el registro no dice cuál fue.
+  - **Aislamiento:** ninguna violación observada en esa repetición; la prueba del cambio de identidad pasó.
+  - **Límite:** las pruebas de aislamiento con escuchas concurrentes, de persistencia de 50 mensajes y de asociación privada fallaron antes de llegar a sus comprobaciones. En esa repetición **no aportan evidencia**, ni a favor ni en contra.
+- **Estado:** registrada y vigilada; no se declara resuelta. Una aparición en la CI obligatoria bloquea, porque afecta a pruebas de aislamiento y persistencia (§2.2 no le es aplicable).
+
+### 23.5 Corrección de la prueba de I-14 [autorizada por LF’AZ]
+
+- **El umbral de 3 s no es un requisito funcional.** La especificación (SPEC-001-C §418) exige que tras un cambio de identidad no se vea ni se envíe nada de la otra, sin plazo. Además, en la 0.2.0 no se puede cambiar de identidad sin perder la sesión (§535).
+- **Qué se conserva:** las comprobaciones de aislamiento de los primeros 3 s.
+- **Qué cambia:** el estado `.offline(.notAllowed)` se espera por evento, con un máximo de 30 s, y se registra si superó los 3 s originales.
+- **Dónde:** se integra en First Connection por su propia rama y PR.
