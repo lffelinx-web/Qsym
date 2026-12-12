@@ -1365,3 +1365,25 @@ En los primeros ~14 s de la repetición (17:41:22–17:41:35 UTC; loadavg 172), 
 - **Qué se conserva:** las comprobaciones de aislamiento de los primeros 3 s.
 - **Qué cambia:** el estado `.offline(.notAllowed)` se espera por evento, con un máximo de 30 s, y se registra si superó los 3 s originales.
 - **Dónde:** se integra en First Connection por su propia rama y PR.
+
+### 23.6 Cambio del criterio temporal de la prueba (commit `6b3fcb8`)
+
+Cambio expreso de un criterio existente, **autorizado por LF’AZ**. Prueba: `SecurityIsolationIntegrationTests.identitySwitchInSameInstance`.
+
+**El umbral de 3 s no es un requisito funcional:**
+- SPEC-001-C §418 exige que tras un cambio de identidad no se vea ni se envíe nada de la otra, sin plazo.
+- En la 0.2.0 no se puede cambiar de identidad sin perder la sesión (§535).
+- Los 3 s eran solo la espera de la prueba.
+
+| Aspecto | Antes | Ahora |
+|---|---|---|
+| Comprobaciones de aislamiento de los primeros 3 s (caché propia de C vacía, 0 emisiones de la caché del SDK) | A los 3 s | **Sin cambios**, a los 3 s |
+| Denegación del servidor al sincronizador de C | Leída una vez tras una espera fija de 3 s | Esperada **por evento** (flujo de estados) hasta **30 s** desde el inicio de C; se exige `.offline(.notAllowed)` |
+| Otras formas de denegación explícita | Lectura directa de C → `notAllowed` | Igual, y además: la escucha del SDK para C debe terminar con `notAllowed` (en el mismo plazo) |
+| Vigilancia del aislamiento | Solo los momentos de comprobación | **Desde antes de arrancar C hasta el final de la prueba**: por evento, emisiones del sincronizador de C, emisiones de la caché del SDK y paso a `.live` (fallan en el acto); por muestreo (200 ms), cachés propias de C y B y archivos de C |
+| Cachés de cada identidad | B intacta; C vacía y sin archivos de A–B | Igual, comprobado también al final de la vigilancia |
+| Registro | Estado a los 3 s | `EVIDENCIA I-14 denegación`: latencia real y si supera el umbral original de 3 s. `EVIDENCIA I-14 aislamiento`: número de violaciones |
+
+- **Garantías que no se reducen:** cualquier violación de aislamiento falla en el acto; las comprobaciones de los primeros 3 s se conservan; la denegación explícita sigue siendo obligatoria.
+- **Lo único que cambia:** el plazo de la denegación, de 3 s a 30 s, con la espera por evento.
+- **Producción sin cambios.**
