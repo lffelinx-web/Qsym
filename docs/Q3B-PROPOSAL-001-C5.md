@@ -207,3 +207,43 @@ Se listan los identificadores sin modificar nada:
 - **Orden de reversión:** el inverso al de aplicación, P5 → P4 → P3 → P2 → P1. Se puede revertir una sola protección.
 - **Verificación tras revertirlo todo:** `QSYM_EXPECT_SECRETS=7 bash scripts/github/verify-protections.sh` → **14/14**.
 - Ninguna reversión toca secretos, variables ni las etiquetas `identity-preview/v1…v7`.
+
+## 10. Candidato de distribución de Q4 y compatibilidad con P1–P5 (solo lectura, 2026-12-12)
+
+> LF’AZ considera `b83588b` un candidato válido para una evaluación posterior. **No se crea ninguna etiqueta y Q4 no está autorizado.**
+
+### 10.1 Equivalencia con `af4e35a`
+
+- `git diff b83588b af4e35a`: vacío. Los dos tienen el mismo árbol, `079dd24`.
+- `af4e35a` es la fusión de la PR #5 (padres `4d406a6` y `b83588b`).
+- `b83588b` está en la historia de First Connection.
+
+### 10.2 Procedencia de la CI satisfactoria
+
+| Dato | Valor |
+|---|---|
+| Ejecución | 49011092834, evento `pull_request` (PR #5), intento 1 |
+| Commit probado | `ccc12ee`, la fusión de prueba de `b83588b` sobre `4d406a6` que GitHub crea para la PR. La base no cambió antes de fusionar, así que su árbol es el de `b83588b` |
+| Trabajos | Windows, iOS (unitarias, integración 65, interfaz 8, ensayo de reglas, detención inmediata) e I-3 · R3/R4: **todos en verde en la misma ejecución**, 0 omitidas con `QSYM_REQUIRE_NO_SKIPS=1` |
+| Guardián `verify-ref.sh` | Cuenta las ejecuciones de `ci.yml` con éxito cuyo `head_sha` es el commit etiquetado: `b83588b` → **1**; `af4e35a` → **0** |
+
+**Matiz:** la ejecución satisfactoria es de la PR, no de un `push` a First Connection (C5-EXPERIMENTAL-ACCEPTANCE §1).
+
+### 10.3 `distribute.yml` frente a P1–P5
+
+Con un lanzamiento a mano sobre una etiqueta, GitHub ejecuta el workflow **de esa etiqueta**. Basta con que exista en `main` para poder lanzarlo, y existe.
+- **En `b83588b`:** el trabajo `first-connection` solo corre con etiquetas `refs/tags/first-connection/v*`, usa el entorno `testflight` y tiene permisos `contents: read` y `actions: read` (los que necesita `verify-ref.sh`).
+- **En `main`:** sigue la versión 0.1.0, que no se usa con estas etiquetas.
+
+| Protección | Efecto sobre la distribución desde `first-connection/v1` → `b83588b` | Compatible |
+|---|---|---|
+| P1 (etiquetas inmutables) | La etiqueta no se podrá mover ni borrar: si se crea por error, se pasa a `v2` | Sí |
+| P2 (creación solo Admin) | La crea LF’AZ con la cuenta propietaria | Sí |
+| P3 (entorno solo `tag:first-connection/v*`) | Es la protección que **permite** la ejecución: hoy el entorno la rechaza antes de entregar ningún secreto | Sí (necesaria) |
+| P4 (ramas `sprint/**`) | Sin efecto: la distribución no escribe en ramas | Sí |
+| P5 (acciones fijadas por SHA) | `distribute.yml`, `ci.yml` y `b4-prototype.yml` usan solo `actions/checkout@3d3c42e…` y `actions/upload-artifact@cf430e0…`, fijadas por SHA, en `b83588b` y en `main` | Sí |
+
+**Barreras que quedan en Q4**, sin cambios:
+- `APPLE_UPLOAD_ENABLED` (hoy `false`);
+- la entrada `authorization = UPLOAD_INTERNAL_TESTFLIGHT`;
+- el revisor obligatorio del entorno.
