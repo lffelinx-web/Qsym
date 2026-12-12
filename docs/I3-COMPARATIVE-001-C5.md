@@ -951,3 +951,116 @@ El método distingue las cinco configuraciones en ambos sentidos: suites present
 - «Un error tardío de un intento anterior se descarta» (líneas 284–289): el error no se descartó y el mensaje quedó en `failed`.
 
 Las dos primeras fallaron rápido (unos 2,3 s) y la tercera agotó su espera (13,5 s). Esta firma es distinta de la del trabajo `ios` de 48893519272: allí, esperas de 15 s agotadas y una llamada a `store` de más. La carga del equipo antes de la ejecución fue baja (loadavg de 1 min: 12,3), pero el planificador midió excesos de hasta 761 ms. Sin causa atribuida. La línea `EVIDENCIA I-9` aparece: 20 llamadas a `store`, 20 en el servidor y 20 esperadas. Siguiendo la instrucción, no se relanza ni se inicia ninguna batería.
+
+## 20. C5 · Fase de recuperación funcional (autorizada por LF’AZ)
+
+Cada intervención va en su propio commit en `investigation/i3-tcp-proxy`:
+
+| Commit | Intervención |
+|---|---|
+| `7406e22` | Patrón de I-8 en la lista de conversaciones: corrección y regresión |
+| `5a2fcb6` | I-6: instrumentación y escenarios deterministas (solo pruebas) |
+| `7418f17` | I-6: pruebas de modelo de I-8 sin bloquear el pool cooperativo (hipótesis) y modo `i6cmp` |
+| `4ffefa0` | I-3/I-11: sockets BSD en `TCPToggleProxy` e `I3EchoServer` (solo pruebas) |
+| `50dca3b` | CI de la rama aislada: trabajos `base`, `i8lista` e `i6cmp` |
+
+El único cambio de producción es `FirestoreConversationRepository.swift`; el motor de sincronización no cambia.
+
+### 20.1 Patrón de I-8 en `conversations(of:)`
+
+**Cambio:** el mismo `LiveListenerLifecycle` que en los mensajes. La terminación del flujo nunca retira el listener en su propio hilo. La retirada ocurre una sola vez, en una cola aparte. Los callbacks que llegan después de terminar, con datos o con error, se descartan. Ninguna otra función de producción cambia.
+
+**Prueba de regresión `ConversationListCancellationIntegrationTests.cancelDuringDelivery`:**
+- B tiene 200 conversaciones con interlocutores ficticios más una real con A;
+- durante toda la prueba se actualiza `createdAt` de una conversación ficticia cada ~100 ms, así que la lista de B recibe instantáneas continuamente. Las conversaciones ficticias se escriben de forma administrativa en el emulador (`EmulatorAdmin.writeConversation`, solo pruebas), con los campos exactos del esquema;
+- 120 ciclos: abrir la lista, esperar la primera entrega y cancelar con un retardo de 0–79 ms, con el mismo vigilante de 15 s que aborta el proceso;
+- al final comprueba:
+  - que todas las retiradas han terminado;
+  - que una lista nueva de B contiene exactamente sus 201 conversaciones, sin duplicados ni ajenas;
+  - que la lista de A contiene solo la suya (aislamiento).
+
+**Control (`i8lista`):** el archivo de producción de `aadc50a` (retirada síncrona) se compila aparte y se restaura idéntico. Se ejecutan 3 corregidas y 3 anteriores, alternadas. Si la anterior no se bloquea nunca, la prueba no demuestra que discrimine, y eso cuenta como fallo.
+
+### 20.2 I-6 · Instrumentación, análisis y escenarios deterministas
+
+**Instrumentación** (solo pruebas; las comprobaciones originales no cambian):
+- `I6Outbox` registra cada operación del motor sobre el outbox:
+  - intento iniciado, con su número;
+  - recibo (`stored`/`alreadyStored`);
+  - error reintentable o definitivo, con el intento del que viene;
+  - estado antes y después, y si tuvo efecto.
+- El doble ya registraba cada llamada a `store`, con su comportamiento y su resultado.
+- Al final, cada una de las 9 pruebas afectadas imprime una clasificación con tres ejes:
+  - **intento adicional**: más de una llamada a `store` con el mismo MessageID;
+  - **documento duplicado**: más de un documento con el mismo MessageID en el servidor;
+  - **transición incorrecta**: un mensaje sale de `sent`, o un error de un intento no vigente cambia el estado.
+- La medida añade dos lecturas del outbox por operación: altera el reparto de tiempos, aunque no el comportamiento.
+
+**Garantías de idempotencia y deduplicación**, comprobadas en el código:
+- todos los intentos de un mensaje usan el mismo MessageID;
+- `FirestoreMessageRepository.store` guarda dentro de una transacción: si el documento ya existe con el mismo remitente y los mismos bytes, devuelve `alreadyStored`; si existe con otro contenido, `idCollision`;
+- las reglas 001-C solo permiten **crear** mensajes, nunca modificarlos;
+- el doble de las pruebas guarda por MessageID con la misma regla;
+- un intento adicional no puede producir, por diseño, un segundo documento.
+
+**Análisis de las firmas observadas**, con el código del motor (sin ejecutar nada nuevo):
+
+| Firma (ejecución) | Secuencia compatible con el código | Clase | Qué falló |
+|---|---|---|---|
+| Llamada de más a `store` con el mismo MessageID; servidor `[primero, segundo]` (48893519272, `lateReceiptAfterTimeout`) | El tiempo límite (100 ms) vence. El bucle espera a la transacción viva hasta el margen de gracia (5 s en esta prueba). Si el resultado retenido 600 ms no llega antes, el motor **abandona** el intento y lanza otro con el mismo MessageID, como está diseñado (§15 P2). Las comprobaciones de servidor e historial de esa prueba pasaron | **Intento adicional**, sin documento duplicado ni transición incorrecta | La premisa de tiempos de la prueba («el resultado llega antes que la gracia»). Con excesos del planificador de hasta 2 s y pruebas de 15 s, es compatible. No está demostrado: esa prueba no registraba `abandonedAttempts` |
+| `overlapWaits = 0` con `timeouts = 1` y `lateReceipts = 1` (48909019198) | El recibo tardío se aplica durante la espera de `recordRetryable` (reentrada del actor), antes de que el bucle vuelva a mirar el mensaje. Entonces ya no hay nada que esperar | Ninguna de las tres: comportamiento correcto | La premisa de orden de la prueba |
+| Historial `pending → sent` sin `failed` (48909019198, `lateReceiptAfterFailed`) | El resultado retenido (700 ms) llega antes de que el motor abandone el intento, y el segundo intento (`notAllowed`) no llega a lanzarse | Ninguna de las tres: comportamiento correcto | El escenario de la prueba no se alcanzó |
+| Error tardío no descartado; mensaje en `failed` (48909019198, `lateErrorDiscarded`) | El error retenido (700 ms) llega **antes** de abandonar el intento: es el intento vigente y es definitivo, así que el motor marca `failed`, como está diseñado. El escenario «error de un intento anterior» no se alcanzó | Ninguna de las tres según el diseño, pero la prueba no lo distingue | La premisa de tiempos |
+| Esperas de 10–15 s agotadas en las pruebas de Observación 2 (48893519272) | El motor necesita unos 0,5 s de reloj real (límite, reintento y gracia). Las esperas de 10 s se agotaron | Sin clasificar: la prueba no llegó al punto que comprueba | Falta de avance de las tareas del proceso (los excesos medidos del planificador llegan a 2 s) |
+
+**Conclusión provisional, sin causa demostrada:**
+- todas las firmas observadas son compatibles con comportamientos **diseñados** del motor, alcanzados porque las pruebas dependen del reloj real y el proceso tuvo retrasos grandes;
+- ninguna muestra un documento duplicado ni una salida de `sent`;
+- la instrumentación nueva lo confirmará o lo refutará en la próxima aparición, porque registra el abandono, el intento de cada error y su efecto.
+
+**Hipótesis nueva sobre los retrasos (`7418f17`):**
+- las pruebas de modelo de I-8 añadidas en `ff6bba6` (`LiveListenerLifecycleTests`) eran síncronas y bloqueaban hilos del pool cooperativo con semáforos y `queue.sync {}`; el modelo del comportamiento anterior, hasta 5 s;
+- en la CI, esa suite corrió a la vez que las del motor (registro de `ios`, 48893519272), en equipos de 3 núcleos;
+- desde que existen, I-6 apareció en **2 de las 3** ejecuciones de `QSymInfrastructureTests`; antes de ellas, en **0 de 40** repeticiones (fases 3 y 4);
+- I-6 ya había aparecido 3 veces antes de esas pruebas, así que no pueden ser la única causa;
+- **corrección propuesta y aplicada (solo pruebas):** el escenario del bloqueo corre en hilos propios y las colas se esperan sin bloquear; mismas pruebas y mismas comprobaciones;
+- **evaluación (`i6cmp`):** `QSymInfrastructureTests` completo, 12 veces con cada variante (la bloqueante de `5a2fcb6` y la nueva), alternadas en el mismo equipo.
+
+**Escenarios deterministas (`MessageSyncEngineDeterministicTests`, 7 pruebas):** las mismas situaciones y las mismas comprobaciones que las originales, que se conservan, pero con el orden de los eventos fijado por la prueba:
+- `ManualAttemptTimer`, inyectado por el parámetro `sleep` del motor, hace que el tiempo límite del intento *k* venza solo cuando la prueba lo indica. Las demás esperas por `sleep` (reintento, sin red) vuelven de inmediato;
+- los resultados de `store` se retienen con compuertas (`hold`);
+- el margen de gracia es 60 s cuando el escenario exige esperar a la transacción viva y 0 cuando exige abandonarla. El motor mide la gracia con el reloj real, pero con esos dos valores el resultado no depende de él;
+- límite: `waitForOverlap` y `waitUntilIdle` usan el reloj real del motor y no se pueden inyectar sin cambiar producción. Las pruebas esperan **condiciones**, no tiempos.
+
+**Propuesta de corrección del motor: ninguna por ahora.** No hay evidencia de un defecto del motor. Si la instrumentación muestra uno, se presentará la causa y la propuesta antes de tocar el motor.
+
+### 20.3 I-3 / I-11 · Sockets BSD (solo pruebas) y su equivalencia
+
+| Garantía original | Con `NWListener` | Con sockets BSD |
+|---|---|---|
+| Solo se devuelve un proxy escuchando con puerto real | `.ready` y `listener.port ≠ 0` | `bind` + `listen` correctos y `getsockname ≠ 0`, en la cola del proxy |
+| Límite operativo de 5 s (C4), con error explícito | Plazo en la cola frente a `.ready` | El mismo plazo en la misma cola, frente a la apertura. La apertura o termina antes del plazo o no empieza (`ListenerMonitor`) |
+| Compuerta de R1/R1b | Retiene `listener.start` | Retiene `bind`/`listen` |
+| Resolución única (R7) | `ListenerMonitor` | Sin cambios |
+| Liberación verificable (R6, R3, R4) | `.cancelled` libera el recuento | El cierre del socket de escucha (cancelación de su `DispatchSource`) libera el recuento. Un listener que no llegó a abrirse se libera en el camino de error. `release` es idempotente |
+| Reapertura del mismo puerto (C5, R4) | `allowLocalEndpointReuse` y reintento dentro de 5 s | `SO_REUSEADDR` y el mismo reintento dentro de 5 s |
+| Fallo después de estar listo (C6) | `.failed` posterior | Error de `accept` distinto de `EAGAIN`/`EINTR`/`ECONNABORTED`, informado por el mismo camino |
+| Modos `forward`, `refuse`, `blackhole` | `NWConnection` | Dos hilos propios por conexión, con `read`/`write` bloqueantes fuera del pool cooperativo. `refuse` cierra el puerto (ECONNREFUSED) y corta las conexiones; `blackhole` retiene la conexión sin leer |
+| Errores «Infraestructura de prueba: …» (C7) | Sí | Sí; también los del servidor de eco, que conserva el texto «eco no listo en 5 s» |
+
+**Cambios de comportamiento observables:**
+- solo se escucha en 127.0.0.1; antes, en todas las interfaces. Todas las pruebas se conectan a 127.0.0.1;
+- todos los sockets llevan `SO_NOSIGPIPE`: escribir en una conexión cerrada devuelve un error y no termina el proceso.
+
+**No cambian:** `I3OriginalProxy` (referencia de control de R3X), `I3Client` (el cliente de las pruebas) ni la app.
+
+### 20.4 Ejecución
+
+Ejecución 48914617646 sobre `50dca3b`, con estos trabajos:
+- `ios`: suite normal con `QSYM_REQUIRE_NO_SKIPS=1`, que incluye todo lo anterior;
+- `base`: R1–R7, R3 y R4 obligatorias, y 10 + 10 suites de red y persistencia con el proxy BSD;
+- `i8lista`;
+- `i6cmp`;
+- `windows`.
+
+Los resultados se añadirán en §20.5.

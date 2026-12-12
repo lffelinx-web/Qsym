@@ -1,16 +1,26 @@
-# C5 · Plan de recuperación de First Connection (001-C)
+# C5 · Plan de recuperación de First Connection (001-C) · revisión 2
 
-> **Estado:** propuesta para aprobación de LF’AZ. **No se ha aplicado nada.**
+> **Estado:** revisión 2, según la decisión de LF’AZ «C5 — Fase de recuperación funcional».
 > - Q3b sigue suspendido y Q4 no está autorizado.
 > - Firebase sigue en Spark y `APPLE_UPLOAD_ENABLED=false`.
-> - **Ningún criterio de aceptación existente cambia sin aprobación expresa.** Lo que, de aprobarse, cambiaría cómo se evalúa un criterio está marcado **[requiere aprobación de criterio]**.
+> - **Ningún criterio de aceptación existente cambia sin aprobación expresa.** Lo aprobado en esa decisión
+>   se indica como **[aprobado]**; lo que sigue pendiente de aprobación, como **[requiere aprobación]**.
+> - No se reducen las garantías de seguridad, aislamiento, persistencia ni integridad.
 >
 > Fuentes:
 > - `SPEC-001-C-FIRST-CONNECTION.md` §10 (criterios de cada etapa);
 > - `PROPOSAL-001-C5-PROCEDURE.md` (Q0–Q6);
-> - `Q3B-PROPOSAL-001-C5.md`;
+> - `Q3B-PROPOSAL-001-C5.md` (P1–P5);
 > - `Q2-RESULTS-001-C5.md` §6 (incidencias);
-> - `I3-COMPARATIVE-001-C5.md` §18 (clasificación) y §19 (corrección de I-8).
+> - `I3-COMPARATIVE-001-C5.md` §18 (clasificación), §19 (I-8) y §20 (fase de recuperación funcional).
+>
+> **Cambios respecto a la revisión 1:**
+> - estados de una corrección (§1.1) y fin de la dependencia circular entre I-8, Q4 y F-1;
+> - mecanismo de aceptación controlada de §2.2 aprobado con sus condiciones;
+> - patrón de I-8 en `conversations(of:)`, I-6 e I-3/I-11 con las intervenciones autorizadas;
+> - P1–P5 en Q3b, con el verificador ampliado;
+> - reversión de la build corregida (§8);
+> - prueba física 12 aplazada por excepción expresa (§7).
 
 ## 1. Punto de partida
 
@@ -25,82 +35,99 @@
 
 **Criterio común de todas las etapas (SPEC §10):** CI en verde, un informe por etapa y autorización para pasar a la siguiente.
 
-**Defecto de producto demostrado:** I-8, un bloqueo del hilo principal al cancelar el flujo en vivo de mensajes durante una entrega. Su corrección está en `investigation/i3-tcp-proxy` (§19). En la ejecución 48893519272 la variante anterior se bloqueó en 5 de 5 y la corregida pasó 5 de 5 (I3-COMPARATIVE §19.6).
+**Defecto de producto demostrado:** I-8, un bloqueo del hilo principal al cancelar el flujo en vivo de mensajes durante una entrega. Corrección en `investigation/i3-tcp-proxy` (§19): la variante anterior se bloqueó en 5 de 5 ejecuciones y la corregida pasó 5 de 5 (600 ciclos), y `accumulatedThreeHundred` pasó 30 de 30 (I3-COMPARATIVE §19.6). LF’AZ aceptó esta evidencia experimental.
 
-**Mismo patrón, no corregido (fuera de la autorización):** `FirestoreConversationRepository.conversations(of:)`, `:159`.
+**Mismo patrón en la lista de conversaciones:** `FirestoreConversationRepository.conversations(of:)`. Corrección autorizada y aplicada en `7406e22`, con su prueba de regresión y su control. Resultado en I3-COMPARATIVE §20.
 
-**Verificador de lo compilado:** la versión de `2023f23` resultó no válida (su control positivo falló en las 7 comprobaciones de la ejecución 48893519272). La versión corregida, con `swift demangle`, quedó validada en `compcheck` (ejecución 48909019198, I3-COMPARATIVE §19.7): distingue las 5 configuraciones con sus controles positivo y negativo. La ejecución de R3/R4 sigue pendiente de su trabajo.
+**Verificador de lo compilado:** la versión de `2023f23` no era válida. La versión con `swift demangle` quedó validada en las 5 configuraciones, con controles positivo y negativo (ejecución 48909019198, I3-COMPARATIVE §19.7).
+
+### 1.1 Estados de una corrección
+
+Cada corrección de producto pasa por cuatro estados, en este orden. Cada estado tiene una condición verificable y un responsable:
+
+| Estado | Condición verificable | Lo decide |
+|---|---|---|
+| **E1 · Corrección experimental validada** | En la rama de investigación: prueba de regresión en verde; la variante anterior reproduce el fallo con la misma prueba (control); trabajo `ios` sin omisiones; ninguna incidencia nueva sin registrar | LF’AZ, con el informe |
+| **E2 · Integrada y apta para distribución experimental** | E1, y además: integrada en First Connection según §4; CI de First Connection en verde según §2.2 con todos los trabajos obligatorios en una misma ejecución | LF’AZ, en la revisión de la PR |
+| **E3 · Validación física satisfactoria** | E2, y además: la build de Q4 instalada en los dos iPhone y las pruebas físicas de esa corrección (§7) superadas | LF’AZ, con el informe de Q5 |
+| **E4 · Incidencia cerrada** | E3, y además: ninguna reaparición en la CI ni en el uso físico durante Q5–Q6; informe de cierre aceptado | LF’AZ |
+
+**Fin de la dependencia circular:** para Q4 basta **E2**. F-1 (y F-2, F-3) son condiciones de **E3** y, por tanto, del cierre definitivo (E4). No son condiciones previas de la distribución experimental, que es precisamente lo que permite ejecutarlas.
 
 ## 2. Incidencias: qué bloquea Q4
 
-### 2.1 Bloqueantes obligatorias
+### 2.1 Bloqueantes de Q4
 
-| # | Por qué bloquea | Condición verificable para dejar de bloquear |
-|---|---|---|
-| **I-8** | Defecto demostrado en el código de producción, con efecto posible en la app: hilo principal bloqueado | Las tres condiciones siguientes |
-| | | (1) §19 en verde: 7/7 unitarias; `cancelDuringDelivery` en verde en las 5 ejecuciones corregidas, mientras la variante anterior se bloquea en al menos 1 de 5; 30/30 `accumulatedThreeHundred`; el trabajo `ios` sin omisiones |
-| | | (2) La corrección está integrada en First Connection con las condiciones de §4 |
-| | | (3) Pasa la prueba física F-1 de §7 |
-| **Patrón de I-8 en `conversations(of:)`** | Es el mismo código que causó I-8 (`remove()` síncrono en `onTermination`) en un flujo de producción: la lista de conversaciones. No se ha visto colgarse, pero no hay nada que lo impida | Corrección equivalente (mismo `LiveListenerLifecycle`) con su prueba de regresión. **Requiere una autorización nueva**, porque es otro archivo de producción. *Propuesta: tratarlo como bloqueante* |
-| **I-3 / I-11** | La infraestructura de pruebas (`TCPToggleProxy` e `I3EchoServer`, ambos con `NWListener`) falla de forma intermitente, así que **la CI no queda en verde**, que es criterio común. R3 y R4 siguen siendo obligatorias para aceptar I-3 | La propuesta de §3 aplicada y aceptada: R1–R7 en verde y R3/R4 compiladas y ejecutadas en el mismo trabajo. No afecta al producto: la app no usa `NWListener` |
-| **I-6** (motor de sincronización, `SyncEngineTests`) | En la ejecución 48893519272 reapareció en 7 pruebas (y en 48909019198, en otras 3 con otra firma) y, en una de ellas (línea 231), el doble registró **una llamada a `store` de más con el mismo MessageID** donde la prueba exige que no se lance otro intento. Según el límite que este plan proponía para I-6, una aparición en una prueba que compruebe duplicados bloquea. No hay evidencia de duplicado en un servidor: la prueba usa un doble | Que se explique la llamada de más con evidencia (instrumentación como la de I-9, **requiere autorización**) y que se demuestre que no puede producir un duplicado ni una pérdida en el servidor. No se declara resuelta por su ausencia |
+Q4 exige que cada una esté **al menos en E2** (corrección de producto) o con su condición cumplida (infraestructura o explicación).
 
-### 2.2 Susceptibles de aceptación controlada de riesgo **[requiere aprobación de criterio]**
+| # | Por qué bloquea | Estado actual | Condición para dejar de bloquear Q4 |
+|---|---|---|---|
+| **I-8** (lista de mensajes) | Defecto demostrado en producción: hilo principal bloqueado | **E1** (aceptado por LF’AZ) | **E2**. El cierre (E4) exige además F-1 y F-2 (§7) |
+| **Patrón de I-8 en `conversations(of:)`** | El mismo código que causó I-8, en la lista de conversaciones | Corregido en `7406e22`; pendiente de E1 (resultado en §20) | E1 con `i8lista` (corregida en verde; la anterior reproduce el bloqueo en al menos 1 de 3) y después **E2**. El cierre exige además F-3 |
+| **I-6** (motor de sincronización) | Una llamada a `store` de más con el mismo MessageID donde la prueba exige que no haya otro intento (48893519272). Una aparición en una prueba que comprueba duplicados bloquea | Instrumentado, con pruebas deterministas y una hipótesis en evaluación (§20). **El motor de producción no cambia** sin autorización | La causa identificada con evidencia y presentada junto con la propuesta de corrección. Se tiene que distinguir entre **intento adicional**, **documento duplicado** y **transición incorrecta**. Si la causa está en el motor, la corrección autorizada llega a E2. Si está en la infraestructura de pruebas, esa corrección se aplica y las pruebas deterministas y las originales pasan en la misma ejecución. No se declara resuelta por su ausencia |
+| **I-9** (orden de llamadas a `store` tras relanzar) | Comportamiento observado sin explicar | Instrumentado (§19.3), sin reaparición | Demostrar que no afecta al orden, a la integridad ni a la entrega de mensajes |
+| **I-3 / I-11** (infraestructura de pruebas) | Fallos intermitentes del proxy y del servidor de eco: la CI no queda en verde | Sockets BSD en lugar de `NWListener` (`4ffefa0`, autorizado); resultado en §20 | Los criterios de aceptación de I-3 de §3, con los sockets BSD |
 
-No se declaran resueltas: siguen abiertas, registradas y vigiladas en cada ejecución. Aceptar el riesgo significaría que su aparición aislada, **con la misma firma ya registrada**, no impide Q4 si se cumplen todas las demás condiciones.
+### 2.2 Aceptación controlada del riesgo **[aprobado, con condiciones]**
 
-| # | Justificación | Límite de la aceptación |
-|---|---|---|
-| **I-1, I-7** (`.outcomeUnknown` contra el emulador) | `.outcomeUnknown` es un estado diseñado y visible del producto: el reintento usa el mismo `MessageID`, y el servidor lo deduplica en la transacción (`alreadyStored`). No hay pérdida ni duplicado por diseño. Cero apariciones en 40 y 79 ejecuciones con traza (fase 4) | Que el mensaje acabe duplicado, perdido o mostrado a otra identidad deja de ser aceptable y pasa a bloquear |
-| **I-2** (más intentos abandonados de lo esperado) | Cero apariciones en 30 ejecuciones con límite. El servidor no tuvo duplicados en ninguna aparición | Más de un documento por `MessageID` en el servidor bloquea |
-| **I-9** (llamadas a `store` distintas tras el relanzamiento) | El servidor tenía exactamente los 20 mensajes, en orden. La instrumentación de §19.3 dirá si fue una llamada de más o un orden distinto | **Bloquea mientras no se sepa.** Solo podría aceptarse si el detalle de I-9 muestra una llamada extra deduplicada (`alreadyStored`) sin efecto en el servidor. Un orden distinto o un mensaje sin enviar bloquean |
-| **I-10** (espera de `SyncEngineTests.foreignNeverSent`) | Prueba unitaria del motor con un doble. Usa una pausa fija de 200 ms (hecho, no causa) | Una aparición en una prueba que compruebe duplicados o pérdidas bloquea |
-| **I-4, I-5, I-12** (XCUITest: asertos de segundo plano, `.timedOut` de 63–67 s y captura de pantalla que no vuelve) | Infraestructura de interfaz y de red del emulador, sin efecto demostrado en el producto | Bloquea si aparece en la validación física |
+Las incidencias de esta tabla **no se declaran resueltas**: siguen abiertas, registradas y vigiladas en cada ejecución. Condiciones de la aprobación de LF’AZ, todas obligatorias:
+- cada incidencia conserva su **firma**, su **evidencia**, sus **límites** y sus **condiciones de detención** (las de esta tabla y las de §8);
+- una aparición **con la misma firma** se registra en el Q2 y no se oculta;
+- cualquier fallo de **seguridad, aislamiento, persistencia, pérdida, duplicación o bloqueo del producto** impide aplicar esta excepción, aunque se parezca a una incidencia aceptada.
 
-**Cómo se evaluaría «CI en verde» [requiere aprobación de criterio]:**
-- El commit que se etiquete debe tener **una ejecución completa en verde en un solo intento**.
-- Si un intento falla solo por una incidencia de 2.2 con la misma firma, se registra en la tabla de incidencias, no se oculta, y se permite **un único intento más** de la ejecución completa.
-- Cualquier otro fallo, o dos intentos fallidos, bloquean.
+| # | Firma | Justificación | Límite (si se supera, bloquea) |
+|---|---|---|---|
+| **I-1, I-7** | `.outcomeUnknown` contra el emulador | Estado diseñado y visible: el reintento usa el mismo `MessageID` y el servidor lo deduplica (`alreadyStored`). Cero apariciones en 40 y 79 ejecuciones con traza | Un mensaje duplicado, perdido o mostrado a otra identidad |
+| **I-2** | Más intentos abandonados de lo esperado | Cero apariciones en 30 ejecuciones con límite; sin duplicados en el servidor | Más de un documento por `MessageID` en el servidor |
+| **I-10** | `SyncEngineTests.foreignNeverSent`, `storeCalls` vacío tras la pausa fija de 200 ms | Prueba unitaria con un doble; la pausa fija es un hecho, no una causa | Una aparición en una prueba que compruebe duplicados o pérdidas |
+| **I-4, I-5, I-12** | XCUITest: aserto de segundo plano, `.timedOut` de 63–67 s y captura de pantalla que no vuelve | Infraestructura de interfaz y de red del emulador, sin efecto demostrado en el producto | Una aparición en la validación física |
 
-Hoy esta regla no existe. Sin su aprobación, el criterio sigue siendo el actual: CI en verde, sin excepciones.
+**I-9 sale de esta tabla:** sigue **bloqueante** (§2.1) hasta demostrar que no afecta al orden, a la integridad ni a la entrega.
 
-## 3. Propuesta acotada para I-3 e I-11 (solo infraestructura de pruebas)
+**Cómo se evalúa «CI en verde» [aprobado]:**
+1. El commit candidato debe completar **todos los trabajos obligatorios en una misma ejecución satisfactoria**.
+2. Si una ejecución falla **solo** por una incidencia de esta tabla, **con su misma firma**, se permite **un único relanzamiento completo** de la CI. La ejecución fallida queda registrada en el Q2.
+3. Cualquier otro fallo, un segundo fallo, o un fallo de seguridad, aislamiento, persistencia, pérdida, duplicación o bloqueo del producto, bloquea.
 
-**Qué se sabe:**
-- Los dos fallos son de componentes que **solo existen en las pruebas**: el proxy y el servidor de eco.
-- La espera que falla es la llegada de `NWListener` a `.ready`.
-- Los fallos masivos son episódicos tanto en R3 como en R3X corregido.
-- No se ha demostrado su causa (§18.3).
+## 3. I-3 e I-11 (solo infraestructura de pruebas) **[autorizado]**
 
-**Propuesta (requiere autorización):**
-1. **Sustituir la escucha de `NWListener` por un socket BSD** en `TCPToggleProxy` e `I3EchoServer`, solo en `IntegrationTests/Support`:
-   - `bind` a `127.0.0.1:0` y `listen` son síncronos: el puerto se conoce al volver y no hay que esperar a `.ready`;
-   - el reenvío de datos y los modos `forward` y `refuse` no cambian.
-   - No aumenta plazos, no reintenta y no reduce cobertura: elimina la espera que falla.
-2. **Separar la clasificación sin ocultar nada.** El resumen de la CI etiquetaría «infraestructura de pruebas» cuando el error sea exactamente `Infraestructura de prueba: …`, y «producto» en el resto. **Las dos cuentan como fallo.**
-3. **Aceptación de I-3**, tras el cambio:
-   - R1–R7 en verde;
-   - R3 (200 proxys) y R4 (100 reaperturas) compiladas y ejecutadas en el mismo trabajo, verificado por símbolos y por ejecución (1 prueba, 0 omitidas);
-   - 5 repeticiones de R3 sin tiempos agotados;
-   - una ejecución completa de la CI en verde.
+**Cambio aplicado (`4ffefa0`):** `TCPToggleProxy` e `I3EchoServer` usan sockets BSD en lugar de `NWListener`. La equivalencia con el transporte anterior está documentada en I3-COMPARATIVE §20.3. Se mantienen:
+- R1–R7, con su cobertura y sus criterios;
+- R3 y R4 obligatorias;
+- los plazos originales (5 s);
+- la liberación verificable de recursos (R6 y los recuentos);
+- el verificador con sus controles positivo y negativo;
+- `QSYM_REQUIRE_NO_SKIPS=1`.
 
-   Si se reproduce un fallo con sockets BSD, I-3 vuelve a investigarse. No se acepta.
+**Clasificación sin ocultar nada:** los errores de la infraestructura siguen empezando por «Infraestructura de prueba: …», también los del servidor de eco. Las dos clases de fallo, infraestructura y producto, cuentan como fallo.
+
+**Aceptación de I-3** (sin cambios):
+- R1–R7 en verde;
+- R3 (200 proxys) y R4 (100 reaperturas) compiladas y ejecutadas en el mismo trabajo, verificado por símbolos y por ejecución (1 prueba, 0 omitidas);
+- 5 repeticiones de R3 sin tiempos agotados;
+- una ejecución completa de la CI en verde.
+
+Si se reproduce un fallo con los sockets BSD, I-3 vuelve a investigarse. No se acepta.
 
 ## 4. Condiciones verificables para integrar los cambios en First Connection
 
 La integración en `sprint/001-c-first-connection` requiere autorización expresa. En `main` no se integra nada.
 
-1. **Rama de integración limpia** creada desde la punta de First Connection, sin reescribir historial. Solo con:
-   - la corrección de I-8 y sus pruebas;
-   - el patrón de `conversations(of:)` si se autoriza;
-   - la opción A (R3/R4 solo con `QSYM_I3_LOAD_TESTS`) y el verificador por símbolos;
-   - la propuesta de §3 si se autoriza;
-   - la instrumentación de I-9.
+1. **Rama de integración limpia**, creada desde la punta de First Connection, sin reescribir historial. Contendría solo:
+   - **producción:** la corrección de I-8 (`FirestoreMessageRepository.swift`) y la de `conversations(of:)` (`FirestoreConversationRepository.swift`). Nada más;
+   - **pruebas:**
+     - `LiveListenerLifecycleTests`, en su versión no bloqueante;
+     - `LiveCancellationIntegrationTests` y `ConversationListCancellationIntegrationTests`;
+     - la instrumentación de I-6 e I-9;
+     - las pruebas deterministas de I-6;
+     - los sockets BSD de la infraestructura;
+     - `EmulatorAdmin.writeConversation`;
+   - **CI:** la opción A (R3/R4 solo con `QSYM_I3_LOAD_TESTS`) y el verificador con `swift demangle`.
 
-   No llevaría los modos ni los experimentos de la investigación (R3X, el proxy original ni las baterías).
-2. **Diff acotado:** una lista cerrada de archivos, comprobada en la PR. `git diff --stat` de producción limitado a los archivos autorizados.
+   No llevaría los modos ni los experimentos de la investigación: R3X, el proxy original, las baterías, las variantes anteriores de control ni la entrada `solo_investigacion`.
+2. **Diff acotado:** una lista cerrada de archivos, comprobada en la PR. `git diff --stat` de producción limitado a los dos archivos autorizados.
 3. **R3/R4 siguen siendo obligatorias:** se añade a la CI de First Connection un trabajo que las compila y ejecuta, con la verificación por símbolos y por ejecución.
-4. **CI de la PR en verde** según §2.2 (o sin excepciones, si no se aprueba):
+4. **CI de la PR en verde según §2.2:**
    - `QSYM_REQUIRE_NO_SKIPS=1`;
    - guardrails, privacidad de la documentación, reglas del borrador y regresión de identidad P2 12/12;
    - las pruebas mínimas de §5.
@@ -110,26 +137,42 @@ La integración en `sprint/001-c-first-connection` requiere autorización expres
 
 | Área | Pruebas |
 |---|---|
-| I-8 | `LiveListenerLifecycleTests` (7) · `LiveCancellationIntegrationTests.cancelDuringDelivery` · `accumulatedThreeHundred` · en la investigación, `i8cmp` como control (la variante anterior se bloquea) |
-| Patrón de `conversations(of:)` (si se autoriza) | Equivalente a `cancelDuringDelivery` para la lista de conversaciones, con su control |
-| C3 (sin cambios de criterio) | 50 sin red · cierre con pendientes, ya con la traza de I-9 · confirmación perdida · resultado tardío · 300 acumulados · historial sin red · aislamiento de caché |
+| I-8 (mensajes) | `LiveListenerLifecycleTests` (7) · `LiveCancellationIntegrationTests.cancelDuringDelivery` · `accumulatedThreeHundred` · en la investigación, `i8cmp` como control |
+| Patrón de I-8 (lista de conversaciones) | `ConversationListCancellationIntegrationTests.cancelDuringDelivery`: 120 ciclos, lista completa y aislamiento A/B · en la investigación, `i8lista` como control |
+| I-6 | Las 9 pruebas afectadas, sin cambios de criterio y con clasificación · las 7 deterministas de `MessageSyncEngineDeterministicTests` |
+| C3 (sin cambios de criterio) | 50 sin red · cierre con pendientes, con la traza de I-9 · confirmación perdida · resultado tardío · 300 acumulados · historial sin red · aislamiento de caché |
 | C1/C2/C4 | Las existentes, sin cambios: simetría y `cid`, 10 aperturas, 403 en lo ajeno, orden, batería negativa, P2 12/12 |
 | Infraestructura | R1–R7; R3 y R4 en su trabajo; verificador de lo compilado en las 4 configuraciones |
 
 ## 6. Reanudar Q3b y criterios para autorizar TestFlight 0.2.0 (Q4)
 
-**Reanudar Q3b** (protecciones de GitHub, aplicadas por LF’AZ):
-1. Requisito previo: las bloqueantes de §2.1 resueltas y la integración de §4 hecha.
-2. Lectura del estado actual con `verify-protections.sh`. Debe dar 14/14 con el prefijo de F1.
-3. LF’AZ aplica P1 y P2 (rulesets de etiquetas `first-connection/v*`).
-4. LF’AZ aplica P3 en este orden: **primero** añadir `tag:first-connection/v*` y **después** retirar `tag:identity-preview/v*`. Así nunca queda un intervalo sin restricción.
-5. Verificación: `verify-protections.sh` con `QSYM_TAG_PREFIX=first-connection` debe dar **16/16**, con los siete secretos, el revisor obligatorio y `can_admins_bypass=false` sin cambios.
+**Reanudar Q3b** (protecciones de GitHub, aplicadas por LF’AZ). Se conservan **P1–P5** tal como se aprobaron (`Q3B-PROPOSAL-001-C5.md`):
+
+| # | Protección |
+|---|---|
+| P1 | Ruleset de etiquetas `first-connection/v*` inmutables, sin bypass |
+| P2 | Ruleset de creación de esas etiquetas, con bypass solo del rol Admin |
+| P3 | Entorno `testflight`: **primero** añadir `tag:first-connection/v*` y **después** retirar `tag:identity-preview/v*` |
+| P4 | Ruleset de ramas `sprint/**` sin borrado ni reescritura |
+| P5 | Fijación obligatoria de acciones por SHA |
+
+1. **Requisito previo:** las bloqueantes de §2.1 en las condiciones indicadas y la integración de §4 hecha.
+2. **Ampliación del verificador**, antes de aplicar nada y con una autorización de cambio de scripts:
+   - `verify-protections.sh` comprueba también P4 (ruleset `sprint/**` con `deletion` y `non_fast_forward`, sin bypass) y P5 (`sha_pinning_required=true`);
+   - el script de aplicación recibe las opciones `-SprintBranches` y `-RequireShaPinning` (§3 de la propuesta de Q3b);
+   - el número esperado de comprobaciones se fija en ese cambio y se publica antes de aplicar.
+3. **Lectura del estado actual:** 14/14 con el prefijo de F1.
+4. LF’AZ aplica, en este orden:
+   - P1 y P2;
+   - P3 (añadir y después retirar, para que nunca quede un intervalo sin restricción);
+   - P4 y P5.
+5. **Verificación** con `QSYM_TAG_PREFIX=first-connection`: todas las comprobaciones (16 de P1–P3, más las de P4 y P5) en verde. Los siete secretos, el revisor obligatorio y `can_admins_bypass=false` no cambian.
 6. Informe de Q3b y autorización para Q4.
 
 **Criterios para autorizar Q4** (todos verificables):
-1. Q3b completado y verificado (16/16).
-2. Commit candidato en First Connection con la CI en verde según §2.2 o sin excepciones, y `QSYM_REQUIRE_NO_SKIPS=1`.
-3. Ninguna incidencia de §2.1 abierta. Las de §2.2, aceptadas por escrito y con su firma.
+1. Q3b completado y verificado.
+2. Commit candidato en First Connection que completa todos los trabajos obligatorios en una misma ejecución satisfactoria (§2.2), con `QSYM_REQUIRE_NO_SKIPS=1`.
+3. Las correcciones de producto de §2.1 en **E2**; I-6, I-9 e I-3/I-11 con su condición cumplida. Las incidencias de §2.2 registradas con su firma.
 4. Etiqueta `first-connection/v1` creada por LF’AZ sobre ese commit.
 5. Procedimiento de referencia de la 0.1.0:
    - firma local;
@@ -138,20 +181,24 @@ La integración en `sprint/001-c-first-connection` requiere autorización expres
    - `APPLE_UPLOAD_ENABLED=true` **solo** durante esa ejecución, y `false` comprobado al terminar;
    - aprobación manual en el entorno `testflight`.
 6. Captura de *Firebase → Uso* antes de empezar (Spark).
+7. El plan de reversión de §8 revisado y su punto de partida comprobado: qué build anterior sigue disponible en TestFlight y hasta cuándo.
 
 ## 7. Protocolo físico (Q5) con los dos iPhone
 
 **Base:** la tabla Q5 de `PROPOSAL-001-C5-PROCEDURE.md` (12 pruebas), con `@lfaz_prueba_a` (iPhone 15 Pro) y `@lfaz_prueba_b` (iPhone 11) y solo textos ficticios.
 
-**Cambio necesario en la prueba 12 (reinstalación).** Choca con la restricción vigente de no reinstalar QSym durante C5. Se propone **excluirla** salvo autorización expresa. Instalar la 0.2.0 desde TestFlight es una actualización, no una reinstalación.
+**Prueba 12 (reinstalación): aplazada por excepción expresa de LF’AZ.**
+- No se autoriza desinstalar QSym ni eliminar las identidades existentes.
+- Instalar la 0.2.0 desde TestFlight es una actualización, no una reinstalación.
+- La prueba 12 queda pendiente fuera de C5 y no se da por superada.
 
-**Pruebas añadidas por I-8:**
+**Pruebas añadidas por I-8** (condiciones de E3 y del cierre, no de Q4):
 
-| # | Prueba | Criterio |
-|---|---|---|
-| F-1 | Con B enviando una ráfaga de 20 mensajes, A entra y sale de la conversación 20 veces seguidas | La interfaz de A nunca se congela (respuesta al toque inmediata). Al final, los 20 mensajes, una vez y en orden |
-| F-2 | Igual que F-1, pero con A pasando la app a segundo plano y volviendo mientras llegan | Igual que F-1 |
-| F-3 | Igual con la lista de conversaciones: abrir y cerrar la lista mientras llegan mensajes de otra conversación | Igual que F-1. Solo si se ha corregido el patrón de `conversations(of:)`; si no, se registra el riesgo |
+| # | Prueba | Criterio | Corrección |
+|---|---|---|---|
+| F-1 | Con B enviando una ráfaga de 20 mensajes, A entra y sale de la conversación 20 veces seguidas | La interfaz de A nunca se congela (respuesta al toque inmediata). Al final, los 20 mensajes, una vez y en orden | I-8 (mensajes) |
+| F-2 | Igual que F-1, pero con A pasando la app a segundo plano y volviendo mientras llegan | Igual que F-1 | I-8 (mensajes) |
+| F-3 | Con mensajes de otra conversación llegando, A abre y cierra la lista de conversaciones 20 veces | La interfaz nunca se congela. La lista final es completa, sin duplicados ni conversaciones ajenas | Lista de conversaciones |
 
 ## 8. Detención y reversión
 
@@ -161,11 +208,20 @@ La integración en `sprint/001-c-first-connection` requiere autorización expres
 - un bloqueo o congelación de la interfaz;
 - un `FAILED_PRECONDITION`.
 
-**En la CI:** cualquier fallo fuera de §2.2 detiene el avance a la etapa siguiente. No se relanzan baterías sin una hipótesis o una corrección nueva.
+**En la CI:**
+- cualquier fallo fuera de §2.2 detiene el avance a la etapa siguiente;
+- no se relanzan baterías sin una hipótesis o una corrección nueva;
+- solo se permite el relanzamiento único de §2.2.
 
 **Cuota (Spark):** se detiene si el uso del día supera el 50 % de cualquier límite, frente al 4–6 % previsto.
 
 **Reversión:**
-- **Q-R (ensayado en C4):** reglas de identidad sola o denegación total, sin borrar datos.
-- **Build:** LF’AZ retira la 0.2.0 en App Store Connect (o deja de distribuirla) y la 0.1.0 sigue instalada en los iPhone. `APPLE_UPLOAD_ENABLED=false` se comprueba después de cualquier ejecución.
+- **Reglas (Q-R, ensayado en C4):** reglas de identidad sola o denegación total, sin borrar datos.
+- **Build: retirarla de TestFlight no restaura la versión anterior.**
+  - La 0.2.0 ya instalada **sigue instalada** en los iPhone que la tengan. Retirarla (expirarla o dejar de distribuirla) solo impide nuevas instalaciones.
+  - Volver a la versión anterior exige **instalarla de nuevo** en cada iPhone desde la app TestFlight («Versiones anteriores»). Solo es posible si esa build no ha caducado; una build de TestFlight caduca a los 90 días de su subida.
+  - Tras aplicar P3, la 0.1.0 **no se puede volver a distribuir desde la CI**: el entorno solo acepta etiquetas `first-connection/v*`. Sin build anterior vigente, la reversión pasa por una 0.2.x corregida con su propio Q4.
+  - **Sin comprobar:** que bajar de la 0.2.0 a la 0.1.0 conserve la identidad y los datos locales (outbox, caché). La 0.2.0 puede haber escrito datos en un formato que la 0.1.0 no lee. Hasta que se compruebe, la reversión de la build **no se considera segura**, y la vía preferente es Q-R más una 0.2.x corregida.
+  - En los iPhone de C5 no se desinstala QSym en ningún caso.
+  - `APPLE_UPLOAD_ENABLED=false` se comprueba después de cualquier ejecución.
 - **Código:** nada se integra en `main`. First Connection solo cambia mediante una PR revisada, sin *force push*.
