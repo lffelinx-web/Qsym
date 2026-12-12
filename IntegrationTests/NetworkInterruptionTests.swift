@@ -11,12 +11,12 @@ struct NetworkInterruptionTests {
         let services: FirebaseServices
         let auth: TCPToggleProxy
         let firestore: TCPToggleProxy
-        func set(_ mode: TCPToggleProxy.Mode) { auth.setMode(mode); firestore.setMode(mode) }
+        func set(_ mode: TCPToggleProxy.Mode) async throws { try await auth.setMode(mode); try await firestore.setMode(mode) }
     }
 
-    private func proxied(_ name: String) throws -> ProxiedClient {
-        let authProxy = try TCPToggleProxy(targetPort: 9099)
-        let firestoreProxy = try TCPToggleProxy(targetPort: 8080)
+    private func proxied(_ name: String) async throws -> ProxiedClient {
+        let authProxy = try await TCPToggleProxy.start(targetPort: 9099)
+        let firestoreProxy = try await TCPToggleProxy.start(targetPort: 8080)
         let endpoint = EmulatorEndpoint(host: "127.0.0.1", authPort: Int(authProxy.port), firestorePort: Int(firestoreProxy.port), projectID: "demo-qsym")
         let services = FirebaseBootstrap.makeIsolatedEmulatorServices(name: name, endpoint: endpoint)
         try services.auth.signOut()
@@ -27,24 +27,24 @@ struct NetworkInterruptionTests {
 
     @Test("Se distinguen servidor caído, tiempo agotado y permisos denegados")
     func errorTaxonomy() async throws {
-        let c = try proxied("netTaxonomy")
+        let c = try await proxied("netTaxonomy")
         // Creación con el tiempo máximo por defecto (arranque en frío); las consultas cortadas tienen su propio límite.
         let me = try await FirebaseIdentityRepository(services: c.services).createIdentity(username: Clients.username("tax"), displayName: DisplayName("Tax"))
 
         // Servidor «mudo»: un cliente nuevo cuya conexión se acepta pero nunca recibe respuesta.
         // (Si se corta una conexión ya establecida, Firestore detecta la caída al instante y la
         // clasifica como servidor no disponible; ese caso se prueba a continuación.)
-        let mute = try proxied("netTaxonomyMute")
-        mute.set(.blackhole)
+        let mute = try await proxied("netTaxonomyMute")
+        try await mute.set(.blackhole)
         await #expect(throws: IdentityError.timedOut, "El servidor acepta pero no responde") {
             try await FirebaseIdentityRepository(services: mute.services, operationTimeout: .seconds(4)).lookup(.qsymID(me.qsymID))
         }
         // Conexión establecida que se rechaza, con la red local disponible.
-        c.set(.refuse)
+        try await c.set(.refuse)
         await #expect(throws: IdentityError.temporarilyUnavailable, "Conexión rechazada con red local disponible") {
             try await FirebaseIdentityRepository(services: c.services, operationTimeout: .seconds(20)).lookup(.qsymID(me.qsymID))
         }
-        c.set(.forward)
+        try await c.set(.forward)
         let anon = try Clients.make("netTaxonomyAnon")
         await #expect(throws: IdentityError.permissionDenied) {
             try await FirebaseIdentityRepository(services: anon).lookup(.qsymID(me.qsymID))
@@ -54,11 +54,11 @@ struct NetworkInterruptionTests {
 
     @Test("Restauración durante un corte: nunca «sin sesión» ni formulario; recuperación al volver el servicio")
     func restoreDuringOutage() async throws {
-        let c = try proxied("netRestore")
+        let c = try await proxied("netRestore")
         let created = try await FirebaseIdentityRepository(services: c.services).createIdentity(username: Clients.username("outage"), displayName: DisplayName("Outage"))
         let uid = c.services.auth.currentUser?.uid
 
-        c.set(.refuse)
+        try await c.set(.refuse)
         let duringOutage: SessionRestoration?
         do {
             duringOutage = try await FirebaseIdentityRepository(services: c.services, operationTimeout: .seconds(4)).restoreSession()
@@ -72,7 +72,7 @@ struct NetworkInterruptionTests {
         #expect(c.services.auth.currentUser?.uid == uid, "La sesión no se cierra por errores de red")
 
         // El servicio vuelve 3 s después; la restauración resiliente lo espera.
-        Task { try? await Task.sleep(for: .seconds(3)); c.set(.forward) }
+        Task { try? await Task.sleep(for: .seconds(3)); await infraStep { try await c.set(.forward) } }
         // Mientras no haya servidor, la restauración puede devolver la caché; se repite hasta confirmar.
         let resilient = ResilientIdentityRepository(base: FirebaseIdentityRepository(services: c.services, operationTimeout: .seconds(4)), policy: patient)
         var recovered = try await resilient.restoreSession()
@@ -87,7 +87,7 @@ struct NetworkInterruptionTests {
     @Test("Registro interrumpido en distintos momentos: siempre una sola identidad y una sola reserva")
     func interruptedRegistration() async throws {
         for (round, cutAfterMs) in [0, 60, 250].enumerated() {
-            let c = try proxied("netRegister\(round)")
+            let c = try await proxied("netRegister\(round)")
             // Sesión anónima previa (como en un primer intento que sí llegó a autenticarse).
             _ = try await c.services.auth.signInAnonymously()
             let name = try Clients.username("cut")
@@ -95,9 +95,9 @@ struct NetworkInterruptionTests {
 
             Task {
                 try? await Task.sleep(for: .milliseconds(cutAfterMs))
-                c.set(.refuse)
+                await infraStep { try await c.set(.refuse) }
                 try? await Task.sleep(for: .seconds(3))
-                c.set(.forward)
+                await infraStep { try await c.set(.forward) }
             }
             let profile = try await repo.createIdentity(username: name, displayName: DisplayName("Cut \(round)"))
             let counts = try await EmulatorAdmin.counts(qsymId: profile.qsymID.rawValue, username: name.rawValue)
@@ -108,7 +108,7 @@ struct NetworkInterruptionTests {
 
     @Test("Respuesta perdida tras confirmar: el reintento recupera la identidad sin duplicar")
     func lostResponseRecovered() async throws {
-        let c = try proxied("netLost")
+        let c = try await proxied("netLost")
         let name = try Clients.username("lost")
         let base = FirebaseIdentityRepository(services: c.services)
         // Primer intento: se confirma en el servidor, pero el cliente «no recibe» la respuesta.
@@ -122,8 +122,8 @@ struct NetworkInterruptionTests {
 
     @Test("Sin acceso a Auth antes de tener sesión: no se crea nada y luego se recupera")
     func authOutageBeforeSession() async throws {
-        let c = try proxied("netAuthDown")
-        c.set(.refuse)
+        let c = try await proxied("netAuthDown")
+        try await c.set(.refuse)
         let name = try Clients.username("authdown")
         let short = RetryPolicy(maxAttempts: 3, baseDelay: .milliseconds(200), maxDelay: .milliseconds(400), jitter: 0)
         let repo = ResilientIdentityRepository(base: FirebaseIdentityRepository(services: c.services, operationTimeout: .seconds(4)), policy: short)
@@ -137,7 +137,7 @@ struct NetworkInterruptionTests {
         let reservations = try await EmulatorAdmin.documents("usernames").filter { $0.id == name.rawValue }
         #expect(reservations.isEmpty)
 
-        c.set(.forward)
+        try await c.set(.forward)
         let profile = try await ResilientIdentityRepository(base: FirebaseIdentityRepository(services: c.services), policy: patient)
             .createIdentity(username: name, displayName: DisplayName("Down"))
         #expect(profile.username == name)
