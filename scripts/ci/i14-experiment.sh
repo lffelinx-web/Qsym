@@ -118,7 +118,7 @@ run() {
   [[ $rc -eq 0 && $ok -eq 1 ]] || failures=$((failures + 1))
   log "${label} rc=${rc} $((SECONDS - start))s · pruebas registro=${ran:-?} xcresult=${x_total:-?} (esperadas ${EXPECTED}) · omitidas registro=${skipped_log} xcresult=${x_skipped:-?} · cambio de identidad: ${sw} · «Backend didn't respond»: $(grep -acF "Backend didn't respond" "$out/$label.log")"
   grep -a '✘ Test .* recorded an issue' "$out/$label.log" | sed 's/^/    /' | cut -c1-320 | tee -a "$summary"
-  grep -aE 'EVIDENCIA .*I-14' "$out/$label.log" | grep -aE 'resumen|cola de retirada|sincronizador de B terminado|vigilancia|estado del sincronizador de C →' | sed 's/^/    /' | cut -c1-600 | tee -a "$summary"
+  grep -aE 'EVIDENCIA .*I-14' "$out/$label.log" | grep -aE 'resumen|cola de retirada|sincronizador de B terminado|inicio del sincronizador de C|vigilancia|estado del sincronizador de C →' | sed 's/^/    /' | cut -c1-600 | tee -a "$summary"
   grep -aoE 'EVIDENCIA I-17 cambio t=[0-9]+ ms .*(cierre de sesión de B|creación de la identidad C) · fin.*' "$out/$label.log" | sed 's/^/    /' | cut -c1-200 | tee -a "$summary"
   return 0
 }
