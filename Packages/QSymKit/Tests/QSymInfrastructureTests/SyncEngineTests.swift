@@ -219,9 +219,10 @@ struct MessageSyncEngineTests {
 
     @Test("Tiempo agotado con la transacción viva: no se lanza otra; el recibo tardío se aplica y nunca hay failed")
     func lateReceiptAfterTimeout() async throws {
-        let repo = ScriptedMessageRepository(), outbox = InMemoryOutboxStore(), recorder = StateRecorder()
+        let trace = I6Trace("recibo tardío tras tiempo agotado"); trace.startProbe(); defer { trace.finish() }
+        let repo = ScriptedMessageRepository(trace: trace), outbox = InMemoryOutboxStore(), recorder = StateRecorder()
         repo.then(.delayResult(.milliseconds(600)))
-        let engine = MessageSyncEngine(me: alicePersist, outbox: outbox, repository: repo, configuration: quickConfig(timeout: .milliseconds(100), grace: .seconds(5)))
+        let engine = MessageSyncEngine(me: alicePersist, outbox: I6Outbox(outbox, trace: trace), repository: repo, configuration: quickConfig(timeout: .milliseconds(100), grace: .seconds(5)))
         let watching = Task { for await entries in await engine.updates() { await recorder.record(entries) } }
         let first = try await engine.send(outgoingPersist("tarde"))
         let second = try await engine.send(outgoingPersist("después"))
@@ -234,6 +235,7 @@ struct MessageSyncEngineTests {
         #expect(neverLeavesSent(history))
         let server = try await repo.base.page(in: cidPersist, after: nil, limit: 10).messages.map(\.id)
         #expect(server == [first.id, second.id])
+        await trace.classify(engine: engine, repo: repo, recorder: recorder)
         watching.cancel()
     }
 
@@ -243,7 +245,7 @@ struct MessageSyncEngineTests {
         let repo = ScriptedMessageRepository(trace: trace), outbox = InMemoryOutboxStore(), recorder = StateRecorder()
         // 1.º: guarda y responde tarde (tras el tiempo límite). 2.º (tras la gracia): rechazo definitivo.
         repo.then(.delayResult(.milliseconds(700)), .fail(.notAllowed))
-        let engine = MessageSyncEngine(me: alicePersist, outbox: outbox, repository: repo, configuration: quickConfig(timeout: .milliseconds(100), grace: .milliseconds(50)))
+        let engine = MessageSyncEngine(me: alicePersist, outbox: I6Outbox(outbox, trace: trace), repository: repo, configuration: quickConfig(timeout: .milliseconds(100), grace: .milliseconds(50)))
         let watching = Task {
             let updates = await engine.updates()
             trace.event("suscripción lista")
@@ -262,6 +264,7 @@ struct MessageSyncEngineTests {
         #expect(history.last?.isSent == true, "El recibo tardío se aplica aunque estuviera failed")
         #expect(neverLeavesSent(history))
         #expect(try await repo.base.page(in: cidPersist, after: nil, limit: 10).messages.count == 1)
+        await trace.classify(engine: engine, repo: repo, recorder: recorder)
         watching.cancel()
     }
 
@@ -270,7 +273,7 @@ struct MessageSyncEngineTests {
         let trace = I6Trace("error tardío descartado"); trace.startProbe(); defer { trace.finish() }
         let repo = ScriptedMessageRepository(trace: trace), outbox = InMemoryOutboxStore(), recorder = StateRecorder()
         repo.then(.delayThenFail(.milliseconds(700), .notAllowed), .pass)
-        let engine = MessageSyncEngine(me: alicePersist, outbox: outbox, repository: repo, configuration: quickConfig(timeout: .milliseconds(100), grace: .milliseconds(50)))
+        let engine = MessageSyncEngine(me: alicePersist, outbox: I6Outbox(outbox, trace: trace), repository: repo, configuration: quickConfig(timeout: .milliseconds(100), grace: .milliseconds(50)))
         let watching = Task {
             let updates = await engine.updates()
             trace.event("suscripción lista")
@@ -287,6 +290,7 @@ struct MessageSyncEngineTests {
         #expect(history.last?.isSent == true)
         #expect(!wasFailed(history))
         #expect(await engine.metrics.discardedLateErrors >= 1)
+        await trace.classify(engine: engine, repo: repo, recorder: recorder)
         watching.cancel()
     }
 
@@ -487,14 +491,19 @@ private func overlapConfig() -> MessageSyncEngine.Configuration {
 @Suite("C3 · Observación 2: transacción viva tras el margen y nuevo intento con el mismo MessageID")
 struct OverlapBeyondGraceTests {
     struct Run {
-        let repo = ScriptedMessageRepository()
+        /// I-6 · traza, registro de intentos en el outbox y clasificación final (solo medidas).
+        let trace: I6Trace
+        let repo: ScriptedMessageRepository
         let outbox = InMemoryOutboxStore()
         let recorder = StateRecorder()
         let engine: MessageSyncEngine
         let watching: Task<Void, Never>
 
-        init() async {
-            engine = MessageSyncEngine(me: alicePersist, outbox: outbox, repository: repo, configuration: overlapConfig())
+        init(_ name: String) async {
+            trace = I6Trace(name)
+            trace.startProbe()
+            repo = ScriptedMessageRepository(trace: trace)
+            engine = MessageSyncEngine(me: alicePersist, outbox: I6Outbox(outbox, trace: trace), repository: repo, configuration: overlapConfig())
             let engine = engine, recorder = recorder
             let stream = await engine.updates()
             watching = Task { for await entries in stream { await recorder.record(entries) } }
@@ -503,11 +512,17 @@ struct OverlapBeyondGraceTests {
         func state(_ id: MessageID) async -> OutgoingState? { await outbox.entries().first { $0.id == id }?.state }
         func history(_ id: MessageID) async -> [OutgoingState] { await recorder.history[id] ?? [] }
         func serverIDs() async throws -> [MessageID] { try await repo.base.page(in: cidPersist, after: nil, limit: 50).messages.map(\.id) }
+        /// Clasificación final y cierre de la traza (siempre, también si alguna comprobación falló).
+        func finish() async {
+            await trace.classify(engine: engine, repo: repo, recorder: recorder)
+            trace.finish()
+            watching.cancel()
+        }
     }
 
     @Test("La vieja confirma después de que el nuevo intento ya confirmó → alreadyStored tardío, 1 documento, sigue sent; FIFO intacto")
     func oldCommitsAfterNewSucceeded() async throws {
-        let run = await Run(), gate = Gate()
+        let run = await Run("vieja confirma tras éxito del nuevo"), gate = Gate()
         run.repo.then(.hold(gate), .pass)
         let first = try await run.engine.send(outgoingPersist("viva tras el margen"))
         let second = try await run.engine.send(outgoingPersist("posterior"))
@@ -526,12 +541,12 @@ struct OverlapBeyondGraceTests {
         let history = await run.history(first.id)
         let clean428 = !wasFailed(history) && neverLeavesSent(history)
         #expect(clean428, "\(history)")
-        run.watching.cancel()
+        await run.finish()
     }
 
     @Test("La vieja falla tarde (definitivo) después del éxito del nuevo intento → se descarta; sigue sent")
     func oldFailsAfterNewSucceeded() async throws {
-        let run = await Run(), gate = Gate()
+        let run = await Run("vieja falla tras éxito del nuevo"), gate = Gate()
         run.repo.then(.hold(gate, failing: .notAllowed), .pass)
         let entry = try await run.engine.send(outgoingPersist("error tardío tras éxito"))
         let reached437 = await eventually { await run.state(entry.id)?.isSent == true }
@@ -544,12 +559,12 @@ struct OverlapBeyondGraceTests {
         let clean442 = !wasFailed(history) && neverLeavesSent(history)
         #expect(clean442, "\(history)")
         #expect(try await run.serverIDs() == [entry.id])
-        run.watching.cancel()
+        await run.finish()
     }
 
     @Test("Dos transacciones vivas del mismo mensaje: confirma la vieja, después falla la nueva → sent, sin tercer intento, 1 documento")
     func oldCommitsWhileNewAlive() async throws {
-        let run = await Run(), oldGate = Gate(), newGate = Gate()
+        let run = await Run("vieja confirma con el nuevo vivo"), oldGate = Gate(), newGate = Gate()
         run.repo.then(.hold(oldGate), .hold(newGate, failing: .notAllowed))
         let entry = try await run.engine.send(outgoingPersist("dos vivas"))
         let reached452 = await eventually { run.repo.storeCalls.count == 2 }
@@ -571,12 +586,12 @@ struct OverlapBeyondGraceTests {
         #expect(clean462, "\(history)")
         #expect(await run.engine.metrics.maxAliveTransactions == 2)
         #expect(try await run.serverIDs() == [entry.id])
-        run.watching.cancel()
+        await run.finish()
     }
 
     @Test("Error definitivo tardío de la vieja mientras el nuevo intento sigue vivo → se descarta; decide el nuevo")
     func oldFailsWhileNewAlive() async throws {
-        let run = await Run(), oldGate = Gate(), newGate = Gate()
+        let run = await Run("vieja falla con el nuevo vivo"), oldGate = Gate(), newGate = Gate()
         run.repo.then(.hold(oldGate, failing: .notAllowed), .hold(newGate))
         let entry = try await run.engine.send(outgoingPersist("decide el vigente"))
         let reached473 = await eventually { run.repo.storeCalls.count == 2 }
@@ -592,12 +607,12 @@ struct OverlapBeyondGraceTests {
         let clean480 = !wasFailed(history) && neverLeavesSent(history)
         #expect(clean480, "\(history)")
         #expect(try await run.serverIDs() == [entry.id])
-        run.watching.cancel()
+        await run.finish()
     }
 
     @Test("La vieja confirma después de que el nuevo intento fallara definitivamente → failed pasa a sent (sin pérdida)")
     func oldCommitsAfterNewFailed() async throws {
-        let run = await Run(), gate = Gate()
+        let run = await Run("vieja confirma tras failed del nuevo"), gate = Gate()
         run.repo.then(.hold(gate), .fail(.notAllowed))
         let entry = try await run.engine.send(outgoingPersist("rescatado por la vieja"))
         let reached490 = await eventually { await run.state(entry.id) == .failed(.notAllowed) }
@@ -608,12 +623,12 @@ struct OverlapBeyondGraceTests {
         let history = await run.history(entry.id)
         #expect(neverLeavesSent(history), "\(history)")
         #expect(try await run.serverIDs() == [entry.id])
-        run.watching.cancel()
+        await run.finish()
     }
 
     @Test("Mensajes posteriores: ninguno se adelanta mientras se espera el margen; después salen en orden y una vez")
     func laterMessagesKeepOrder() async throws {
-        let run = await Run(), gate = Gate()
+        let run = await Run("posteriores en orden"), gate = Gate()
         run.repo.then(.hold(gate))
         var ids: [MessageID] = []
         for i in 0..<5 { ids.append(try await run.engine.send(outgoingPersist("orden \(i)", at: Double(i))).id) }
@@ -630,7 +645,7 @@ struct OverlapBeyondGraceTests {
             let clean514 = !wasFailed(history) && neverLeavesSent(history)
             #expect(clean514)
         }
-        run.watching.cancel()
+        await run.finish()
     }
 }
 
@@ -742,4 +757,344 @@ final class I9TaggedRepository: MessageRepository {
         try await inner.page(in: id, before: before, limit: limit)
     }
     func live(in id: ConversationID, after: MessageCursor?) -> MessagingStream<[ServerMessage]> { inner.live(in: id, after: after) }
+}
+
+// MARK: - I-6 · Instrumentación de las pruebas afectadas (solo medidas; el motor no cambia)
+
+extension I6Trace {
+    /// Etiqueta corta de un mensaje: los 4 últimos caracteres de su ULID sintético de prueba.
+    static func tag(_ id: MessageID) -> String { "m…\(id.rawValue.suffix(4))" }
+
+    static func short(_ state: OutgoingState) -> String {
+        switch state {
+        case .pending: "pending"
+        case .sent(let receipt): "sent(\(receipt.outcome))"
+        case .failed(let error): "failed(\(error))"
+        }
+    }
+
+    /// Clasificación final, separando las tres cosas que I-6 podría ser:
+    /// - intento adicional: más de una llamada a `store` con el mismo MessageID;
+    /// - documento duplicado: más de un documento con el mismo MessageID en el servidor (el doble guarda
+    ///   por MessageID, como la transacción de Firestore, que devuelve `alreadyStored`);
+    /// - transición incorrecta: un mensaje que sale de `sent`, o un error de un intento que no es el
+    ///   vigente que cambia el estado (las líneas «outbox · … sin efecto/con efecto» lo muestran).
+    func classify(engine: MessageSyncEngine, repo: ScriptedMessageRepository, recorder: StateRecorder) async {
+        let calls = repo.storeCalls
+        var perCall: [String: Int] = [:]
+        for id in calls { perCall[id.rawValue, default: 0] += 1 }
+        let server = (try? await repo.base.page(in: cidPersist, after: nil, limit: 500).messages.map(\.id)) ?? []
+        var perServer: [String: Int] = [:]
+        for id in server { perServer[id.rawValue, default: 0] += 1 }
+        let histories = await recorder.history
+        let metrics = await engine.metrics
+        for id in Set(calls).union(histories.keys).sorted() {
+            let raw = id.rawValue
+            let states = (histories[id] ?? []).map(Self.short)
+            event("clasificación · \(Self.tag(id)) · llamadas a store=\(perCall[raw] ?? 0) · documentos en el servidor=\(perServer[raw] ?? 0) · transiciones=\(states)")
+        }
+        let extra = perCall.values.contains { $0 > 1 }
+        let duplicate = perServer.values.contains { $0 > 1 }
+        let leavesSent = histories.values.contains { !neverLeavesSent($0) }
+        event("clasificación · intento adicional=\(extra ? "sí" : "no") · documento duplicado=\(duplicate ? "sí" : "no") · sale de sent=\(leavesSent ? "sí" : "no") · métricas \(metrics)")
+    }
+}
+
+/// I-6 · Outbox que registra cada operación del motor con el número de intento, el estado antes y
+/// después y si tuvo efecto. Reenvía todo al outbox real. Solo mide (añade dos lecturas por operación).
+final class I6Outbox: OutboxStore {
+    private let inner: any OutboxStore
+    private let trace: I6Trace
+
+    init(_ inner: any OutboxStore, trace: I6Trace) {
+        self.inner = inner
+        self.trace = trace
+    }
+
+    private func state(_ id: MessageID) async -> String {
+        guard let entry = await inner.entries().first(where: { $0.id == id }) else { return "—" }
+        return "\(I6Trace.short(entry.state)) vigente=\(entry.attemptID)"
+    }
+
+    private func log(_ id: MessageID, _ what: String, before: String, after: String) {
+        trace.event("outbox · \(I6Trace.tag(id)) · \(what) · \(before) → \(after) · \(before == after ? "sin efecto" : "con efecto")")
+    }
+
+    func enqueue(_ message: OutgoingMessage) async throws(LocalStoreError) -> OutboxEntry { try await inner.enqueue(message) }
+    func entries() async -> [OutboxEntry] { await inner.entries() }
+
+    func beginAttempt(_ id: MessageID) async throws(LocalStoreError) -> UInt64 {
+        let attempt = try await inner.beginAttempt(id)
+        trace.event("outbox · \(I6Trace.tag(id)) · intento \(attempt) iniciado")
+        return attempt
+    }
+
+    func markSent(_ id: MessageID, receipt: StoreReceipt) async throws(LocalStoreError) {
+        let before = await state(id)
+        try await inner.markSent(id, receipt: receipt)
+        let after = await state(id)
+        log(id, "recibo \(receipt.outcome)", before: before, after: after)
+    }
+
+    func recordRetryable(_ id: MessageID, _ error: MessagingError, attempt: UInt64) async throws(LocalStoreError) {
+        let before = await state(id)
+        try await inner.recordRetryable(id, error, attempt: attempt)
+        let after = await state(id)
+        log(id, "reintentable \(error) del intento \(attempt)", before: before, after: after)
+    }
+
+    func markFailed(_ id: MessageID, _ error: MessagingError, attempt: UInt64) async throws(LocalStoreError) {
+        let before = await state(id)
+        try await inner.markFailed(id, error, attempt: attempt)
+        let after = await state(id)
+        log(id, "definitivo \(error) del intento \(attempt)", before: before, after: after)
+    }
+
+    func retry(_ id: MessageID, newID: MessageID?) async throws(LocalStoreError) { try await inner.retry(id, newID: newID) }
+    func removeConfirmed(_ ids: Set<MessageID>) async throws(LocalStoreError) { try await inner.removeConfirmed(ids) }
+    func issues() async -> [LocalStoreIssue] { await inner.issues() }
+}
+
+// MARK: - I-6 · Escenarios deterministas (compuertas y tiempo límite controlado por la prueba)
+
+/// Tiempo límite de cada intento controlado por la prueba: el temporizador del intento k (en orden de
+/// inicio) solo vence cuando la prueba llama a `fire(k)`. Las demás esperas del motor que pasan por
+/// `sleep` (reintento, sin red) vuelven de inmediato. Así, el orden «tiempo agotado / resultado» lo
+/// decide la prueba y no el planificador.
+final class ManualAttemptTimer: Sendable {
+    let timeout: Duration
+    private let armed = Mutex<[AsyncStream<Void>.Continuation]>([])
+
+    init(timeout: Duration) { self.timeout = timeout }
+
+    /// Temporizadores armados hasta ahora (uno por intento iniciado).
+    var count: Int { armed.withLock { $0.count } }
+
+    func fire(_ index: Int) {
+        let continuation: AsyncStream<Void>.Continuation? = armed.withLock { index < $0.count ? $0[index] : nil }
+        continuation?.yield()
+        continuation?.finish()
+    }
+
+    func sleep(_ duration: Duration) async throws {
+        guard duration == timeout else {
+            await Task.yield()
+            try Task.checkCancellation()
+            return
+        }
+        let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        armed.withLock { $0.append(continuation) }
+        for await _ in stream { return }
+        throw CancellationError() // cancelado: el resultado llegó antes
+    }
+}
+
+/// Versiones deterministas de las pruebas afectadas por I-6 (C3 y Observación 2). Mismos escenarios y
+/// mismas comprobaciones que las originales, que se conservan sin cambios; aquí el orden de los
+/// eventos lo fijan compuertas y el temporizador manual. El margen de gracia es 60 s cuando el
+/// escenario exige esperar a la transacción viva y 0 cuando exige abandonarla: en ambos casos el
+/// resultado no depende del reloj real.
+@Suite("I-6 · Escenarios deterministas del motor (compuertas y tiempo límite controlado)")
+struct MessageSyncEngineDeterministicTests {
+    struct DRun {
+        let trace: I6Trace
+        let repo: ScriptedMessageRepository
+        let outbox = InMemoryOutboxStore()
+        let recorder = StateRecorder()
+        let timer = ManualAttemptTimer(timeout: .milliseconds(100))
+        let engine: MessageSyncEngine
+        let watching: Task<Void, Never>
+
+        init(_ name: String, grace: Duration) async {
+            trace = I6Trace("determinista · \(name)")
+            trace.startProbe()
+            repo = ScriptedMessageRepository(trace: trace)
+            let timer = timer
+            engine = MessageSyncEngine(me: alicePersist, outbox: I6Outbox(outbox, trace: trace), repository: repo,
+                                       configuration: quickConfig(timeout: .milliseconds(100), grace: grace),
+                                       sleep: { try await timer.sleep($0) })
+            let engine = engine, recorder = recorder
+            let stream = await engine.updates()
+            watching = Task { for await entries in stream { await recorder.record(entries) } }
+        }
+
+        func state(_ id: MessageID) async -> OutgoingState? { await outbox.entries().first { $0.id == id }?.state }
+        func history(_ id: MessageID) async -> [OutgoingState] { await recorder.history[id] ?? [] }
+        func serverIDs() async throws -> [MessageID] { try await repo.base.page(in: cidPersist, after: nil, limit: 50).messages.map(\.id) }
+
+        /// Vence el tiempo límite del intento `index` (0 = el primero) en cuanto está armado.
+        func timeOut(_ index: Int) async -> Bool {
+            let armed = await eventually { timer.count > index }
+            if armed { timer.fire(index) }
+            return armed
+        }
+
+        func finish() async {
+            await trace.classify(engine: engine, repo: repo, recorder: recorder)
+            trace.finish()
+            watching.cancel()
+        }
+    }
+
+    @Test("Determinista · tiempo agotado con la transacción viva: se espera, no se lanza otra; el recibo tardío se aplica")
+    func lateReceiptAfterTimeout() async throws {
+        let run = await DRun("recibo tardío tras tiempo agotado", grace: .seconds(60)), gate = Gate()
+        run.repo.then(.hold(gate))
+        let first = try await run.engine.send(outgoingPersist("tarde"))
+        let second = try await run.engine.send(outgoingPersist("después"))
+        let fired = await run.timeOut(0)
+        #expect(fired)
+        let waiting = await eventually { await run.engine.metrics.overlapWaits >= 1 }
+        #expect(waiting, "El bucle espera a la transacción viva")
+        #expect(run.repo.storeCalls == [first.id], "Ni otro intento ni el posterior mientras la transacción sigue viva")
+        gate.open()
+        #expect(await run.engine.waitUntilIdle(timeout: .seconds(10)))
+        let metrics = await run.engine.metrics
+        #expect(metrics.timeouts == 1 && metrics.lateReceipts == 1 && metrics.overlapWaits >= 1 && metrics.abandonedAttempts == 0)
+        #expect(run.repo.storeCalls == [first.id, second.id], "Una sola transacción del primero; el segundo no se adelantó")
+        let history = await run.history(first.id)
+        #expect(!wasFailed(history))
+        #expect(neverLeavesSent(history))
+        #expect(try await run.serverIDs() == [first.id, second.id])
+        await run.finish()
+    }
+
+    @Test("Determinista · recibo tardío después de un failed del intento vigente → pasa a sent; nada lo saca de sent")
+    func lateReceiptAfterFailed() async throws {
+        let run = await DRun("recibo tardío tras failed", grace: .zero), gate = Gate()
+        run.repo.then(.hold(gate), .fail(.notAllowed))
+        let entry = try await run.engine.send(outgoingPersist("tardío tras failed"))
+        let fired = await run.timeOut(0)
+        #expect(fired)
+        let failed = await eventually { await run.state(entry.id) == .failed(.notAllowed) }
+        #expect(failed, "El nuevo intento falla de forma definitiva")
+        #expect(run.repo.storeCalls == [entry.id, entry.id])
+        gate.open()
+        let applied = await eventually { await run.state(entry.id)?.isSent == true }
+        #expect(applied, "El recibo tardío se aplica aunque estuviera failed")
+        let history = await run.history(entry.id)
+        #expect(history.contains(.failed(.notAllowed)))
+        #expect(history.last?.isSent == true)
+        #expect(neverLeavesSent(history))
+        let metrics = await run.engine.metrics
+        #expect(metrics.abandonedAttempts == 1 && metrics.lateReceipts == 1)
+        #expect(try await run.serverIDs() == [entry.id])
+        await run.finish()
+    }
+
+    @Test("Determinista · un error tardío de un intento anterior se descarta")
+    func lateErrorDiscarded() async throws {
+        let run = await DRun("error tardío descartado", grace: .zero), gate = Gate()
+        run.repo.then(.hold(gate, failing: .notAllowed), .pass)
+        let entry = try await run.engine.send(outgoingPersist("error tardío"))
+        let fired = await run.timeOut(0)
+        #expect(fired)
+        let sent = await eventually { await run.state(entry.id)?.isSent == true }
+        #expect(sent)
+        gate.open()
+        let discarded = await eventually { await run.engine.metrics.discardedLateErrors >= 1 }
+        #expect(discarded)
+        let history = await run.history(entry.id)
+        #expect(history.last?.isSent == true)
+        #expect(!wasFailed(history))
+        #expect(run.repo.storeCalls == [entry.id, entry.id])
+        #expect(try await run.serverIDs() == [entry.id])
+        await run.finish()
+    }
+
+    @Test("Determinista · la vieja confirma después de que el nuevo intento ya confirmó → alreadyStored tardío, 1 documento, FIFO intacto")
+    func oldCommitsAfterNewSucceeded() async throws {
+        let run = await DRun("vieja confirma tras éxito del nuevo", grace: .zero), gate = Gate()
+        run.repo.then(.hold(gate), .pass)
+        let first = try await run.engine.send(outgoingPersist("viva tras el margen"))
+        let second = try await run.engine.send(outgoingPersist("posterior"))
+        let fired = await run.timeOut(0)
+        #expect(fired)
+        let both = await eventually { let a = await run.state(first.id)?.isSent == true; let b = await run.state(second.id)?.isSent == true; return a && b }
+        #expect(both)
+        #expect(try await run.serverIDs() == [first.id, second.id], "El posterior no se adelantó al abandonado")
+        gate.open()
+        let late = await eventually { await run.engine.metrics.lateReceipts == 1 }
+        #expect(late)
+        let metrics = await run.engine.metrics
+        #expect(metrics.abandonedAttempts == 1)
+        #expect(metrics.maxAliveTransactions == 2)
+        #expect(metrics.alreadyStored == 1)
+        #expect(run.repo.storeCalls == [first.id, first.id, second.id])
+        #expect(try await run.serverIDs() == [first.id, second.id], "La confirmación tardía no duplica")
+        let history = await run.history(first.id)
+        let clean = !wasFailed(history) && neverLeavesSent(history)
+        #expect(clean, "\(history)")
+        await run.finish()
+    }
+
+    @Test("Determinista · la vieja falla tarde (definitivo) después del éxito del nuevo intento → se descarta; sigue sent")
+    func oldFailsAfterNewSucceeded() async throws {
+        let run = await DRun("vieja falla tras éxito del nuevo", grace: .zero), gate = Gate()
+        run.repo.then(.hold(gate, failing: .notAllowed), .pass)
+        let entry = try await run.engine.send(outgoingPersist("error tardío tras éxito"))
+        let fired = await run.timeOut(0)
+        #expect(fired)
+        let sent = await eventually { await run.state(entry.id)?.isSent == true }
+        #expect(sent)
+        gate.open()
+        let discarded = await eventually { await run.engine.metrics.discardedLateErrors == 1 }
+        #expect(discarded)
+        #expect(await run.state(entry.id)?.isSent == true)
+        let history = await run.history(entry.id)
+        let clean = !wasFailed(history) && neverLeavesSent(history)
+        #expect(clean, "\(history)")
+        #expect(try await run.serverIDs() == [entry.id])
+        await run.finish()
+    }
+
+    @Test("Determinista · dos transacciones vivas del mismo mensaje: confirma la vieja, después falla la nueva → sent, sin tercer intento")
+    func oldCommitsWhileNewAlive() async throws {
+        let run = await DRun("vieja confirma con el nuevo vivo", grace: .zero), oldGate = Gate(), newGate = Gate()
+        run.repo.then(.hold(oldGate), .hold(newGate, failing: .notAllowed))
+        let entry = try await run.engine.send(outgoingPersist("dos vivas"))
+        let fired = await run.timeOut(0)
+        #expect(fired)
+        let two = await eventually { run.repo.storeCalls.count == 2 }
+        #expect(two, "El nuevo intento empezó con la vieja aún viva")
+        #expect(await run.state(entry.id) == .pending)
+        oldGate.open()
+        let sent = await eventually { await run.state(entry.id)?.isSent == true }
+        #expect(sent, "El recibo de la vieja se aplica aunque haya otro intento")
+        newGate.open()
+        let handled = await eventually { let m = await run.engine.metrics; return m.discardedLateErrors + m.definitiveFailures >= 1 }
+        #expect(handled)
+        #expect(await run.engine.waitUntilIdle(timeout: .seconds(10)))
+        #expect(run.repo.storeCalls == [entry.id, entry.id], "Con el mensaje ya sent no se lanza un tercer intento")
+        #expect(await run.state(entry.id)?.isSent == true)
+        let history = await run.history(entry.id)
+        let clean = !wasFailed(history) && neverLeavesSent(history)
+        #expect(clean, "\(history)")
+        #expect(await run.engine.metrics.maxAliveTransactions == 2)
+        #expect(try await run.serverIDs() == [entry.id])
+        await run.finish()
+    }
+
+    @Test("Determinista · error definitivo tardío de la vieja mientras el nuevo intento sigue vivo → se descarta; decide el nuevo")
+    func oldFailsWhileNewAlive() async throws {
+        let run = await DRun("vieja falla con el nuevo vivo", grace: .zero), oldGate = Gate(), newGate = Gate()
+        run.repo.then(.hold(oldGate, failing: .notAllowed), .hold(newGate))
+        let entry = try await run.engine.send(outgoingPersist("decide el vigente"))
+        let fired = await run.timeOut(0)
+        #expect(fired)
+        let two = await eventually { run.repo.storeCalls.count == 2 }
+        #expect(two)
+        oldGate.open()
+        let discarded = await eventually { await run.engine.metrics.discardedLateErrors == 1 }
+        #expect(discarded)
+        #expect(await run.state(entry.id) == .pending, "El error de un intento anterior no lo marca failed")
+        newGate.open()
+        let sent = await eventually { await run.state(entry.id)?.isSent == true }
+        #expect(sent)
+        let history = await run.history(entry.id)
+        let clean = !wasFailed(history) && neverLeavesSent(history)
+        #expect(clean, "\(history)")
+        #expect(try await run.serverIDs() == [entry.id])
+        await run.finish()
+    }
 }

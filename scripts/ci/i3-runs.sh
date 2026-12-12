@@ -195,6 +195,8 @@ run() {
   grep -aoE 'EVIDENCIA (I-8|I-17 [a-z]+) t=[0-9]+ ms utc=[^ ]+ · .* · ERROR .*' "$out/$label.log" | sed 's/^/    /' | cut -c1-400 | tee -a "$out/summary.txt"
   grep -aoE 'EVIDENCIA (I-8|I-17 [a-z]+) · fin de la prueba · .*' "$out/$label.log" | sed 's/^/    /' | cut -c1-400 | tee -a "$out/summary.txt"
   grep -aoE 'EVIDENCIA I-6 t=[0-9]+ ms · [^·]+ · (waitUntilIdle|aplicado|descartado|fin) .*' "$out/$label.log" | sed 's/^/    /' | cut -c1-400 | tee -a "$out/summary.txt"
+  # I-6 · clasificación final de cada prueba instrumentada (intento adicional / documento duplicado / sale de sent).
+  grep -aoE 'EVIDENCIA I-6 t=[0-9]+ ms · .* · clasificación · intento adicional=.*' "$out/$label.log" | sed 's/^/    /' | cut -c1-500 | tee -a "$out/summary.txt"
   # I-8 (regresión) e I-9: resumen, bloqueo detectado y detalle de llamadas cuando falla.
   grep -aoE 'EVIDENCIA (I-8 regresión|I-9) · .*' "$out/$label.log" | sed 's/^/    /' | cut -c1-400 | tee -a "$out/summary.txt"
   if [[ "$kind" == control ]]; then
@@ -277,7 +279,7 @@ case "$mode" in
   i6)
     # 30 repeticiones del objetivo completo, en las mismas condiciones en que apareció I-6.
     for i in $(seq 1 30); do
-      run "i6-$i" QSymInfrastructureTests "EVIDENCIA I-6 t=" 101  # 94 + 7 del ciclo de vida de I-8 (§19)
+      run "i6-$i" QSymInfrastructureTests "EVIDENCIA I-6 t=" 108  # 94 + 7 del ciclo de vida de I-8 (§19) + 7 deterministas de I-6 (§20)
     done
     ;;
   i17s)
@@ -295,7 +297,7 @@ case "$mode" in
   compcheck)
     # Sin emulador: una ejecución de QSymInfrastructureTests (94 pruebas previas + 7 del ciclo de vida
     # de I-8) para verificar las pruebas unitarias nuevas y la línea de I-9.
-    run unitarias QSymInfrastructureTests "EVIDENCIA I-9 · llamadas" 101
+    run unitarias QSymInfrastructureTests "EVIDENCIA I-9 · llamadas" 108
     ;;
   i8cmp|i8lista)
     # Regresión de una corrección de I-8 con la corrección y con su variante anterior (retirada
