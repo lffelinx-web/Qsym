@@ -143,3 +143,45 @@ jobs:
           path: build/ci/
           if-no-files-found: warn
           retention-days: 30
+
+  # C5 · I-3: R3 (200 proxys) y R4 (100 reaperturas) son obligatorias (docs/C5-RECOVERY-PLAN-001-C5.md §3
+  # y §4.1). Opción A: solo se compilan aquí, con QSYM_I3_LOAD_TESTS; la suite normal de `ios` no las
+  # contiene. Verificación por símbolos (swift demangle, controles positivo y negativo) y por ejecución:
+  # R3 × 5 y R4 × 1, cada una con 1 prueba ejecutada y 0 omitidas. Plazos originales, sin reintentos.
+  i3-load:
+    name: I-3 · R3/R4 obligatorias
+    runs-on: macos-26
+    timeout-minutes: 120
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      FIREBASE_TOOLS_VERSION: 15.38.1
+      QSYM_REQUIRE_NO_SKIPS: '1'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verificar Xcode y Swift
+        run: scripts/ci/verify-toolchain.sh
+
+      - name: Resolver dependencias (desde Package.resolved)
+        run: scripts/ci/xcodebuild.sh resolve
+
+      - name: Seleccionar simulador
+        id: sim
+        run: echo "udid=$(scripts/ci/select-simulator.sh)" >> "$GITHUB_OUTPUT"
+
+      - name: R3/R4 · compilación verificada y ejecución (Firebase Emulator Suite)
+        run: scripts/ci/check-i3-load.sh "${{ steps.sim.outputs.udid }}"
+
+      - name: Conservar registros de R3/R4
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qsym-i3-load-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/ci/i3-load/*.log
+            build/ci/i3-load/*.txt
+          if-no-files-found: warn
+          retention-days: 30
