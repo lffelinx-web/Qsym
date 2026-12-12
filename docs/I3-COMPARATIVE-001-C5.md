@@ -1064,3 +1064,48 @@ Ejecución 48914617646 sobre `50dca3b`, con estos trabajos:
 - `windows`.
 
 Los resultados se añadirán en §20.5.
+
+### 20.5 Resultados (ejecución 48914617646, `50dca3b`)
+
+Conclusión de la ejecución: **failure** (trabajos `ios` e `i6cmp`). Se conserva tal cual; no se relanza.
+
+| Trabajo | Resultado |
+|---|---|
+| `windows` | Satisfactorio |
+| `i8lista` | Satisfactorio. Verificador conforme (controles positivo y negativo; R3, R4 y el experimento no compilados en este modo). Corregida 3/3, 1 prueba ejecutada y 0 omitidas en cada una. Control: la variante anterior se bloquea 3 de 3 (ciclos 21, 0 y 5; rc 65) |
+| `base` | Satisfactorio. Verificador conforme (R3 y R4 compiladas, sí/sí). R1–R7, R3 y R4 ejecutadas y verificadas (1 ejecutada, 0 omitidas); red 10/10 y persistencia 10/10 con el proxy BSD |
+| `i6cmp` | Fallo esperado por diseño del modo: variante anterior (bloqueante) con fallo en 3 de 12; variante actual 0 de 12. 108 pruebas, 0 omitidas en las 24 |
+| `ios` | Fallo. 0 omitidas. Integración 65/65 (incluida la regresión de I-8 sobre mensajes) e interfaz 6/6 (I-12 no reaparece; no se declara resuelta). Unitarias: 108 pruebas, 7 incidencias en 4 pruebas de I-6 |
+
+**i8lista · resumen de las corregidas.** Las tres: 120 ciclos, lista B = 201/201, lista A = 1, retiradas terminadas. Cancelación p95 entre 0,40 y 0,50 ms; máximo 2,9 ms. Escrituras concurrentes durante los ciclos: 35 a 48.
+
+**base · R1–R7 con sockets BSD.**
+- R1: creación rechazada a los 5034 ms con la compuerta retenida (comportamiento esperado de R1; plazo original de 5 s). R1b: creado tras 1505 ms, eco correcto.
+- R2: destino caído, cierre en 45 ms.
+- R3 (obligatoria): 200 proxys en 3 núcleos, 0 errores, 0 inalcanzables. Creación p50 1509 ms, p95 1538 ms, máximo 1541 ms, dentro de los 5 s. La señal de listo tarda p95 30 ms; casi todo el tiempo es espera del planificador (p50 1496 ms). Cierre: 200 registrados, 0 vivos, liberados en 102 ms, 0 puertos reenviando.
+- R4 (obligatoria): 100 ciclos, 0 fallos; reapertura p95 17 ms, máximo 2455 ms. Cierre: 101 registrados, 0 vivos.
+- R5: 1 MiB en 7 ms, bytes idénticos. R6: 0 listeners vivos tras R1. R7: 100 rondas × 100 señales, una sola resolución por ronda.
+- Red y persistencia: 20/20, 0 incidencias, 0 puertos 0, 0 tokens rechazados. Los «flujos cortados» (5 a 8 por ejecución) son los cortes que provocan las propias pruebas.
+
+Con esto, **I-3/I-11 queda en «corrección experimental validada»** para el proxy de pruebas: R3 y R4 pasan con sus plazos originales y la liberación es verificable. No se declara cerrada por una sola ejecución.
+
+**I-6 · Lo que muestra la instrumentación.**
+
+Pruebas que fallan en `ios` (y con las mismas firmas en `i6-bloq-1`, `-2` y `-3`):
+
+| Prueba | Línea | Lo observado | Clasificación |
+|---|---|---|---|
+| Recibo tardío tras tiempo agotado (original) | 231 | `overlapWaits` = 0 | — |
+| Recibo tardío tras failed (original) | 263 | Historial `pending → sent` sin `failed`; 1 sola llamada a `store`, `timeouts` = 1, `lateReceipts` = 1 | adicional=no · duplicado=no · sale de sent=no |
+| Error tardío descartado (original) | 287–292 | Historial `pending → failed(notAllowed)`; el error del intento 1 se aplica porque sigue siendo el vigente | — |
+| Determinista · recibo tardío tras failed | 977 | Outbox `pending → failed → sent` (correcto); el registrador aún no tenía `sent` | adicional=sí (por diseño) · duplicado=no · sale de sent=no |
+
+Lectura de la traza:
+1. **Las tres originales.** El temporizador de 100 ms se ejecuta con un exceso del planificador de unos 650 ms (medido: p50 653 ms en todas las pruebas al arrancar). Para entonces, el `store` del primer intento, retenido 0,6–0,7 s, ya ha devuelto su resultado y no se lanza segundo intento. El escenario que la prueba pretende construir (un segundo intento que precede al resultado tardío) no llega a darse. En el orden que sí se dio, el motor aplica sus reglas: el recibo del intento vigente pasa a `sent`; el error del intento vigente pasa a `failed`.
+2. **La determinista.** Es un fallo de la prueba, no del motor: comprueba el estado del outbox y lee enseguida el historial del registrador, que recibe las emisiones de forma asíncrona. Corregido en `5fd7e18` (solo pruebas): antes de leer el historial se espera a que el registrador tenga el estado vigente del outbox, con una comprobación explícita. Sin cambios en plazos ni expectativas.
+3. **Distinción pedida.** En las cuatro: ningún intento adicional fuera de los que el escenario provoca, ningún documento duplicado (servidor con 1 documento por MessageID) y ninguna transición incorrecta (nunca sale de `sent`; los resultados tardíos se aplican o descartan según la regla documentada en §20.2).
+4. **Contra mi hipótesis anterior.** `i6cmp` mostró 3/12 con las pruebas del ciclo de vida bloqueantes y 0/12 sin ellas. Pero el trabajo `ios` ya usaba la variante no bloqueante y falló igual. La hipótesis «los bloqueos de esas pruebas causan I-6» no se sostiene como causa única. Lo que sí se observa en todos los fallos es el exceso del planificador al comienzo del proceso.
+
+**Causa identificada (con la evidencia disponible).** Las tres pruebas originales dependen del orden de tiempo real entre un temporizador de 100 ms y retenciones de 0,6–0,7 s. Con excesos del planificador de ese orden, el orden se invierte y el escenario no se construye. No se ha observado ningún defecto del motor. No se declara I-6 cerrada.
+
+**Propuesta de corrección (pendiente de autorización).** No cambiar el motor. Sustituir en esas tres pruebas originales el reloj real por el `ManualAttemptTimer` y las compuertas, como en sus equivalentes deterministas, conservando todas sus expectativas. Así el orden queda fijado por eventos y no por el reloj. Es un cambio en criterios de prueba existentes: requiere aprobación expresa.
