@@ -303,8 +303,15 @@ public final class FirestoreMessageRepository: MessageRepository, @unchecked Sen
         // del servidor solo cambia `isFromCache`, y sin esta opción no llegaría nunca.
         metrics.record("en vivo · escucha", requests: 1)
         let serverSnapshots = TransactionRunCounter()
+        // I-8: la terminación del flujo nunca retira el listener en su propio hilo (ver
+        // `LiveListenerLifecycle`). Se instala antes de crear el listener para cubrir también
+        // una terminación temprana.
+        let lifecycle = LiveListenerLifecycle()
+        continuation.onTermination = { _ in lifecycle.terminate() }
         let registration = query.addSnapshotListener(includeMetadataChanges: true) { snapshot, error in
             if let error {
+                // Callback tardío tras terminar el flujo: no se entrega nada.
+                guard !lifecycle.isTerminated else { return }
                 continuation.yield(.failure(FirestoreConversationRepository.map(error, networkAvailable: network.isSatisfied)))
                 continuation.finish()
                 return
@@ -325,12 +332,15 @@ public final class FirestoreMessageRepository: MessageRepository, @unchecked Sen
             if plain.hasPendingWrites {
                 Self.log.error("Instantánea de mensajes con escrituras pendientes: la mensajería no debe encolar escrituras")
             }
-            if let messages = FirestoreMessageSchema.emission(for: plain, in: id) {
+            // Callback tardío tras terminar el flujo: no se entrega nada. Si la terminación ocurre
+            // justo después de esta comprobación, `yield` sobre un flujo terminado no tiene efecto
+            // y la terminación ya no espera a Firestore, así que no hay bloqueo.
+            if let messages = FirestoreMessageSchema.emission(for: plain, in: id), !lifecycle.isTerminated {
                 continuation.yield(.success(messages))
             }
         }
         let box = MessageRegistrationBox(registration)
-        continuation.onTermination = { _ in box.registration.remove() }
+        lifecycle.attach { box.registration.remove() }
         return stream
     }
 
@@ -366,4 +376,55 @@ private struct MessageTimeout: Error {}
 private final class MessageRegistrationBox: @unchecked Sendable {
     let registration: any ListenerRegistration
     init(_ registration: any ListenerRegistration) { self.registration = registration }
+}
+
+/// I-8 · Ciclo de vida de una escucha en vivo: retirada del listener fuera del hilo que termina el flujo.
+///
+/// `onTermination` se ejecuta durante la cancelación de la tarea consumidora, con el cerrojo de
+/// estado de esa tarea tomado. Si ahí se llamara a `ListenerRegistration.remove()` (que espera un
+/// mutex de Firestore) mientras el callback del listener, con ese mutex tomado, entrega un lote con
+/// `yield` (que necesita el cerrojo de la tarea), los dos hilos se esperarían para siempre
+/// (I3-COMPARATIVE-001-C5 §18.4). Por eso la retirada se programa en una cola serie propia.
+///
+/// Garantías:
+/// - la retirada se ejecuta **exactamente una vez**, aunque el flujo termine varias veces, en
+///   paralelo o antes de que el listener esté registrado;
+/// - `terminate()` no ejecuta la retirada en el hilo que llama ni espera a que termine;
+/// - tras terminar, `isTerminated` permite descartar los callbacks tardíos;
+/// - cada flujo tiene su propio ciclo de vida: solo comparten la cola de retirada.
+final class LiveListenerLifecycle: Sendable {
+    static let releaseQueue = DispatchQueue(label: "com.lfaz.qsym.messages.listener-release", qos: .utility)
+
+    private struct State {
+        var release: (@Sendable () -> Void)?
+        var terminated = false
+    }
+
+    private let state = Mutex(State())
+    private let queue: DispatchQueue
+
+    init(releaseQueue: DispatchQueue = LiveListenerLifecycle.releaseQueue) { queue = releaseQueue }
+
+    var isTerminated: Bool { state.withLock { $0.terminated } }
+
+    /// Registra la retirada del listener (una vez por ciclo de vida). Si el flujo ya terminó, la programa enseguida.
+    func attach(_ release: @escaping @Sendable () -> Void) {
+        let alreadyTerminated = state.withLock { state -> Bool in
+            if state.terminated { return true }
+            state.release = release
+            return false
+        }
+        if alreadyTerminated { queue.async(execute: release) }
+    }
+
+    /// Termina el ciclo de vida. Solo la primera llamada tiene efecto; nunca bloquea.
+    func terminate() {
+        let release = state.withLock { state -> (@Sendable () -> Void)? in
+            guard !state.terminated else { return nil }
+            state.terminated = true
+            defer { state.release = nil }
+            return state.release
+        }
+        if let release { queue.async(execute: release) }
+    }
 }

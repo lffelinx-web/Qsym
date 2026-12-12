@@ -139,8 +139,15 @@ public final class FirestoreConversationRepository: ConversationRepository, @unc
         let query = db.collection(FirestoreConversationSchema.conversations)
             .whereField("members", arrayContains: me.rawValue)
             .order(by: "createdAt", descending: true)
+        // Patrón de I-8 (autorizado por LF’AZ): la terminación del flujo nunca retira el listener en su
+        // propio hilo (ver `LiveListenerLifecycle`, FirestoreMessageRepository.swift). Se instala antes de
+        // crear el listener para cubrir también una terminación inmediata; la retirada ocurre una sola vez,
+        // fuera de la cancelación, y los callbacks que lleguen después de terminar se descartan.
+        let lifecycle = LiveListenerLifecycle()
+        continuation.onTermination = { _ in lifecycle.terminate() }
         let registration = query.addSnapshotListener { snapshot, error in
             if let error {
+                guard !lifecycle.isTerminated else { return }
                 continuation.yield(.failure(Self.map(error, networkAvailable: network.isSatisfied)))
                 continuation.finish()
                 return
@@ -153,10 +160,11 @@ public final class FirestoreConversationRepository: ConversationRepository, @unc
                 ), conversation.members.contains(me) else { continue }
                 list.append(conversation)
             }
+            guard !lifecycle.isTerminated else { return }
             continuation.yield(.success(list))
         }
         let box = RegistrationBox(registration)
-        continuation.onTermination = { _ in box.registration.remove() }
+        lifecycle.attach { box.registration.remove() }
         return stream
     }
 
