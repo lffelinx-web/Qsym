@@ -282,6 +282,24 @@ case "$mode" in
       run "i6-$i" QSymInfrastructureTests "EVIDENCIA I-6 t=" 108  # 94 + 7 del ciclo de vida de I-8 (§19) + 7 deterministas de I-6 (§20)
     done
     ;;
+  i6cmp)
+    # §20 · hipótesis de I-6: QSymInfrastructureTests completo (108 pruebas), 12 veces con las pruebas
+    # de modelo de I-8 que no bloquean el pool («nobloq», este commit) y 12 con las de 5a2fcb6
+    # («bloq»), alternando cuál va primero. Cada fallo cuenta como fallo en ambas variantes.
+    export I3_DERIVED=build/DerivedData; run "i6-nobloq-1" QSymInfrastructureTests "EVIDENCIA I-6 t=" 108
+    export I3_DERIVED=build/DerivedData-anterior; run "i6-bloq-1" QSymInfrastructureTests "EVIDENCIA I-6 t=" 108
+    for i in $(seq 2 12); do
+      if [[ $((i % 2)) -eq 0 ]]; then order="bloq nobloq"; else order="nobloq bloq"; fi
+      for v in $order; do
+        if [[ "$v" == nobloq ]]; then export I3_DERIVED=build/DerivedData; else export I3_DERIVED=build/DerivedData-anterior; fi
+        run "i6-$v-$i" QSymInfrastructureTests "EVIDENCIA I-6 t=" 108
+      done
+    done
+    for v in nobloq bloq; do
+      bad=$(grep -cE "^i6-$v-[0-9]+ rc=[1-9]" "$out/summary.txt" || true)
+      echo "i6cmp: variante $v · ejecuciones con fallo ${bad} de 12" | tee -a "$out/summary.txt"
+    done
+    ;;
   i17s)
     battery_single i17s "QSymIntegrationTests/SecurityIsolationIntegrationTests/identitySwitchInSameInstance()" "EVIDENCIA I-17 cambio t=" 30
     ;;

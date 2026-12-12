@@ -207,7 +207,41 @@ case "$mode" in
              aadc50aee42da8f1aa40e6aa75e7034f31359ee2 no ;;
 esac
 
-if [[ "$mode" == i6 || "$mode" == compcheck ]]; then
+
+# i6cmp (§20): hipótesis de I-6 · las pruebas de modelo de I-8 de 5a2fcb6 bloquean hilos del pool
+# cooperativo (semáforos y `queue.sync {}`, hasta 5 s) mientras corren las del motor. La variante
+# «bloqueante» es exactamente LiveListenerLifecycleTests.swift de 5a2fcb6; la normal, la de este commit
+# (mismo número de pruebas y mismas comprobaciones, sin bloquear el pool). Todo lo demás es idéntico.
+if [[ "$mode" == i6cmp ]]; then
+  test_file="Packages/QSymKit/Tests/QSymInfrastructureTests/LiveListenerLifecycleTests.swift"
+  blocking="5a2fcb68f2ef83f80464d02b48dc6ba8d97bd712"
+  backup="$(mktemp)"
+  cp "$test_file" "$backup"
+  git fetch --no-tags --depth=1 origin "$blocking" >"$out/fetch-anterior.log" 2>&1
+  if git show "${blocking}:${test_file}" > "$test_file" 2>>"$out/fetch-anterior.log"; then
+    if grep -qF 'queue.sync {}' "$test_file" && grep -qF 'finished.wait()' "$test_file" && ! grep -qF 'lockOrderScenarioBlocking' "$test_file"; then
+      echo "variante bloqueante preparada: LiveListenerLifecycleTests.swift de ${blocking:0:7}" | tee -a "$out/summary.txt"
+      SECONDS=0
+      xcodebuild build-for-testing -project QSym.xcodeproj -scheme QSym -derivedDataPath build/DerivedData-anterior \
+        -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile \
+        -destination "platform=iOS Simulator,id=$udid" >"$out/build-anterior.log" 2>&1
+      rc=$?
+      echo "build-for-testing-anterior rc=$rc ${SECONDS}s" | tee -a "$out/summary.txt"
+      [[ $rc -eq 0 ]] && check_compiled anterior no no build/DerivedData-anterior
+    else
+      echo "variante-anterior rc=92 · la variante bloqueante no tiene la forma esperada: cuenta como fallo" | tee -a "$out/summary.txt"
+    fi
+  else
+    echo "variante-anterior rc=92 · no se pudo obtener el archivo de ${blocking:0:7} (ver fetch-anterior.log): cuenta como fallo" | tee -a "$out/summary.txt"
+  fi
+  cp "$backup" "$test_file"; rm -f "$backup"
+  if git diff --quiet -- "$test_file"; then
+    echo "archivo restaurado: idéntico al del commit" | tee -a "$out/summary.txt"
+  else
+    echo "restauración rc=92 · el archivo no quedó idéntico al del commit: cuenta como fallo" | tee -a "$out/summary.txt"
+  fi
+fi
+if [[ "$mode" == i6 || "$mode" == i6cmp || "$mode" == compcheck ]]; then
   bash scripts/ci/i3-runs.sh
 else
   npx --yes "firebase-tools@${FIREBASE_TOOLS_VERSION}" emulators:exec --config firebase.c0-draft.json \
