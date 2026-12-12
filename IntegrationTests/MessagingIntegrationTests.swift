@@ -350,6 +350,8 @@ actor Inbox {
     }
 
     func stop() { task?.cancel() }
+    /// I-14 · solo lectura: error con el que terminó la escucha, si terminó con error.
+    var lastFailure: MessagingError? { failure }
 
     private func consume(_ batch: [ServerMessage]) {
         let now = ContinuousClock.now

@@ -115,8 +115,16 @@ struct SecurityIsolationIntegrationTests {
         let received = await trace.step("B recibe los 3") { await Self.eventually { await bCache.all(cid).map(\.id) == ids } }
         trace.event("B recibe los 3 · resultado=\(received)")
         #expect(received)
+        // I-14 · solo registro: variante de la retirada del listener (etiqueta que pone el script).
+        trace.event("I-14 · variante \(ProcessInfo.processInfo.environment["QSYM_I14_VARIANT"] ?? "sin etiqueta")")
         bRun.cancel()
+        // I-14 · solo registro: cuándo termina el sincronizador de B (su listener ya se canceló).
+        let bEnded = Task { await bRun.value; trace.event("I-14 · sincronizador de B terminado (escucha de B cancelada)") }
         try await Task.sleep(for: .milliseconds(500))
+        // I-14 · solo registro: la cola de retirada es serie; esta marca se ejecuta después de cualquier
+        // retirada ya programada (variante asíncrona). En la variante síncrona la retirada ya ocurrió
+        // dentro de `onTermination` y la cola no se usa.
+        LiveListenerLifecycle.releaseQueue.async { trace.event("I-14 · cola de retirada de listeners procesada") }
 
         // Misma instancia de Firebase: cierre de sesión y nueva identidad C (otro usuario anónimo).
         try trace.syncStep("cierre de sesión de B") { try b.services.auth.signOut() }
@@ -128,9 +136,32 @@ struct SecurityIsolationIntegrationTests {
         let cDirectory = try LocalMessagingStorage.directory(for: c.qsymID, root: b.directory.deletingLastPathComponent())
         let cCache = FileMessageCache(identityDirectory: cDirectory)
         let cSync = ConversationSynchronizer(conversation: cid, repository: b.repository, cache: cCache)
+        // I-14 · solo registro: cada estado del sincronizador de C. `catchingUp` marca el inicio de su
+        // consulta al servidor; `.offline(.notAllowed)`, la respuesta de denegación.
+        let timeline = I14StatusTimeline(trace: trace)
+        let statusStream = await cSync.statusUpdates()
+        let statusWatch = Task { for await s in statusStream { timeline.record(s) } }
         let cRun = Task { await cSync.run() }
         let raw = Inbox()
         await raw.start(b.repository, cid)
+        // I-14 · vigilancia del aislamiento durante todo el proceso (cada 200 ms): C no recibe, no guarda
+        // ni se le emite nada de A–B, y la caché de B no cambia. Se detiene en la primera violación.
+        let expectedIDs = ids
+        let isolationWatch = Task { () -> [String] in
+            var violations: [String] = []
+            var samples = 0
+            while !Task.isCancelled && violations.isEmpty {
+                samples += 1
+                let cCount = await cCache.all(cid).count
+                if cCount != 0 { violations.append("t=\(trace.ms) caché de C con \(cCount) mensajes") }
+                if !(await raw.isEmpty) { violations.append("t=\(trace.ms) la caché del SDK emitió mensajes a C") }
+                let bIDs = await bCache.all(cid).map(\.id)
+                if bIDs != expectedIDs { violations.append("t=\(trace.ms) caché de B distinta (\(bIDs.count) mensajes)") }
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+            trace.event("I-14 · vigilancia del aislamiento · muestras=\(samples) · violaciones=\(violations.count)")
+            return violations
+        }
         try await Task.sleep(for: .seconds(3))
 
         #expect(await cCache.all(cid).isEmpty, "La caché propia de C no recibe nada de A–B")
@@ -151,8 +182,22 @@ struct SecurityIsolationIntegrationTests {
         let cFiles = (try? FileManager.default.subpathsOfDirectory(atPath: cDirectory.path)) ?? []
         let leaked = cFiles.filter { $0.contains(cid.rawValue) }
         #expect(leaked.isEmpty, "Ningún archivo de A–B en la carpeta de C")
+        // I-14 · observación posterior a todas las comprobaciones originales (solo registro, no es un
+        // criterio): cuánto tarda de verdad la denegación si no había llegado a los 3 s.
+        let deniedLater = await Self.eventually(.seconds(20)) { await cSync.status == .offline(.notAllowed) }
+        let finalStatus = await cSync.status
+        isolationWatch.cancel()
+        let violations = await isolationWatch.value
+        let rawFailure = await raw.lastFailure
+        let lateFiles = ((try? FileManager.default.subpathsOfDirectory(atPath: cDirectory.path)) ?? []).filter { $0.contains(cid.rawValue) }
+        // Aislamiento durante todo el proceso: cualquier violación es un defecto real y hace fallar la prueba.
+        #expect(violations.isEmpty, "I-14 · ninguna identidad recibe, almacena ni emite mensajes ajenos: \(violations)")
+        #expect(lateFiles.isEmpty, "I-14 · ningún archivo de A–B en la carpeta de C al final de la observación")
+        print("EVIDENCIA I-14 resumen · variante=\(ProcessInfo.processInfo.environment["QSYM_I14_VARIANT"] ?? "sin etiqueta") · estado a los 3 s=\(status) · \(timeline.summary) · denegado al final de la observación=\(deniedLater) (\(finalStatus)) · escucha del SDK para C: error=\(rawFailure.map { String(reflecting: $0) } ?? "ninguno") · violaciones de aislamiento=\(violations.count) · archivos de A–B en C=\(lateFiles.count)")
         cRun.cancel()
         await raw.stop()
+        statusWatch.cancel()
+        bEnded.cancel()
         print("EVIDENCIA C4 cambio de identidad en la misma instancia: caché del SDK con 3 mensajes de A–B → 0 emisiones para C · servidor: notAllowed · caché propia de C vacía · caché propia de B intacta (3)")
     }
 
@@ -210,5 +255,31 @@ struct SecurityIsolationIntegrationTests {
         let validation = Int((perMessage * 200).rounded()), intensive = Int((perMessage * 1_000).rounded())
         let detail = counts.keys.sorted().map { "\($0): \(counts[$0]!)" }.joined(separator: " · ")
         print("EVIDENCIA C4 consumo (25 mensajes, 1 apertura, 2 escuchas, 1 historial): \(requests) peticiones · \(reads) lecturas de documentos + ≈\(ruleReads) de reglas = ≈\(total) lecturas · \(writes) escrituras · ≈\(String(format: "%.1f", perMessage)) lecturas por mensaje (entregas en vivo \(deliveries)) · proyección: 200 mensajes ≈ \(validation) lecturas (\(String(format: "%.1f", Double(validation) / 500)) % de 50 000), 1 000 mensajes ≈ \(intensive) (\(String(format: "%.1f", Double(intensive) / 500)) %) · detalle: \(detail)")
+    }
+}
+
+/// I-14 · Línea temporal de estados del sincronizador de C (solo registro; no cambia la prueba).
+final class I14StatusTimeline: @unchecked Sendable {
+    private let lock = NSLock()
+    private let trace: EvidenceTrace
+    private var firstCatchingUp: Int?
+    private var firstDenied: Int?
+    private var sequence: [String] = []
+    init(trace: EvidenceTrace) { self.trace = trace }
+
+    func record(_ status: ConversationSynchronizer.Status) {
+        let ms = trace.ms
+        trace.event("I-14 · estado del sincronizador de C → \(status)")
+        lock.lock(); defer { lock.unlock() }
+        sequence.append("\(status)@\(ms)")
+        if status == .catchingUp, firstCatchingUp == nil { firstCatchingUp = ms }
+        if status == .offline(.notAllowed), firstDenied == nil { firstDenied = ms }
+    }
+
+    /// Inicio de la consulta de C, denegación y su diferencia (ms desde el inicio de la prueba).
+    var summary: String {
+        lock.lock(); defer { lock.unlock() }
+        let delta = (firstCatchingUp != nil && firstDenied != nil) ? "\(firstDenied! - firstCatchingUp!)" : "?"
+        return "consulta de C t=\(firstCatchingUp.map { "\($0)" } ?? "?") · denegado t=\(firstDenied.map { "\($0)" } ?? "no") · consulta→denegado ms=\(delta) · secuencia=\(sequence.joined(separator: " → "))"
     }
 }
