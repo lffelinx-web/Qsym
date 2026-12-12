@@ -230,8 +230,11 @@ case "$mode" in
     run R QSymIntegrationTests/TCPToggleProxyTests "EVIDENCIA I-3 R7"
     # R3 y R4: solo compiladas en este trabajo (opción A); aisladas, una tras otra, cada una en su
     # propio proceso. Obligatorias: evidencia de cierre y exactamente 1 prueba ejecutada, 0 omitidas.
+    # R3: 5 repeticiones (plan de recuperación §3), 200 creaciones y límite de 5 s en cada una.
     export TEST_RUNNER_QSYM_I3_EXPERIMENT=1
-    run R3 QSymIntegrationTests/TCPToggleProxyR3Tests "EVIDENCIA I-3 R3 · cierre" 1
+    for i in 1 2 3 4 5; do
+      run "R3-$i" QSymIntegrationTests/TCPToggleProxyR3Tests "EVIDENCIA I-3 R3 · cierre" 1
+    done
     run R4 QSymIntegrationTests/TCPToggleProxyR4Tests "EVIDENCIA I-3 R4 · cierre" 1
     unset TEST_RUNNER_QSYM_I3_EXPERIMENT
     for i in $(seq 1 10); do
@@ -279,7 +282,7 @@ case "$mode" in
   i6)
     # 30 repeticiones del objetivo completo, en las mismas condiciones en que apareció I-6.
     for i in $(seq 1 30); do
-      run "i6-$i" QSymInfrastructureTests "EVIDENCIA I-6 t=" 108  # 94 + 7 del ciclo de vida de I-8 (§19) + 7 deterministas de I-6 (§20)
+      run "i6-$i" QSymInfrastructureTests "EVIDENCIA I-6 t=" 108  # 94 + 7 del ciclo de vida de I-8 (§19) + 7 deterministas de I-6 (§20); §21: las 3 originales con temporizador manual (mismo número)
     done
     ;;
   i6cmp)
