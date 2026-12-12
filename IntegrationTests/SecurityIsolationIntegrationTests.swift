@@ -116,7 +116,10 @@ struct SecurityIsolationIntegrationTests {
         trace.event("B recibe los 3 · resultado=\(received)")
         #expect(received)
         bRun.cancel()
+        // Solo registro: fin del sincronizador de B y paso por la cola (serie) de retirada de listeners.
+        let bEnded = Task { await bRun.value; trace.event("sincronizador de B terminado (escucha de B cancelada)") }
         try await Task.sleep(for: .milliseconds(500))
+        LiveListenerLifecycle.releaseQueue.async { trace.event("cola de retirada de listeners procesada") }
 
         // Misma instancia de Firebase: cierre de sesión y nueva identidad C (otro usuario anónimo).
         try trace.syncStep("cierre de sesión de B") { try b.services.auth.signOut() }
@@ -128,16 +131,65 @@ struct SecurityIsolationIntegrationTests {
         let cDirectory = try LocalMessagingStorage.directory(for: c.qsymID, root: b.directory.deletingLastPathComponent())
         let cCache = FileMessageCache(identityDirectory: cDirectory)
         let cSync = ConversationSynchronizer(conversation: cid, repository: b.repository, cache: cCache)
+
+        // I-14 · Vigilancia del aislamiento desde antes de arrancar C hasta el final de la prueba. Por evento:
+        // cualquier mensaje emitido a C por su sincronizador o por la caché del SDK, y un paso de C a `.live`
+        // (el servidor le dejaría leer A–B), fallan en el acto. Por muestreo (200 ms), como complemento: la
+        // caché propia de C, la de B y los archivos de C.
+        let guardian = I14IsolationGuard(trace: trace)
+        let cUpdates = await cSync.updates()
+        let cEmissions = Task {
+            for await batch in cUpdates where !batch.isEmpty { guardian.violation("el sincronizador de C emitió \(batch.count) mensajes de A–B") }
+        }
+        let cStatuses = await cSync.statusUpdates()
+        let denial = Task { () -> Int? in
+            for await s in cStatuses {
+                trace.event("estado del sincronizador de C → \(s)")
+                if s == .live { guardian.violation("el sincronizador de C pasó a .live: el servidor le dejó leer A–B") }
+                if s == .offline(.notAllowed) { return trace.ms }
+            }
+            return nil
+        }
+        trace.event("inicio del sincronizador de C (primera consulta de C al servidor)")
+        let cStartMs = trace.ms
+        let deadline = ContinuousClock.now + .seconds(30)
         let cRun = Task { await cSync.run() }
         let raw = Inbox()
-        await raw.start(b.repository, cid)
+        await raw.start(b.repository, cid) { batch in
+            if !batch.isEmpty { guardian.violation("la caché del SDK (que sí tiene A–B) emitió \(batch.count) mensajes a C") }
+        }
+        let expectedIDs = ids
+        let sampling = Task {
+            while !Task.isCancelled {
+                let cCount = await cCache.all(cid).count
+                if cCount != 0 { guardian.violation("la caché propia de C tiene \(cCount) mensajes de A–B") }
+                if await bCache.all(cid).map(\.id) != expectedIDs { guardian.violation("la caché propia de B cambió") }
+                let files = ((try? FileManager.default.subpathsOfDirectory(atPath: cDirectory.path)) ?? []).filter { $0.contains(cid.rawValue) }
+                if !files.isEmpty { guardian.violation("\(files.count) archivos de A–B en la carpeta de C") }
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+        }
         try await Task.sleep(for: .seconds(3))
 
+        // Comprobaciones originales de aislamiento de los primeros 3 s (sin cambios).
         #expect(await cCache.all(cid).isEmpty, "La caché propia de C no recibe nada de A–B")
         #expect(await raw.isEmpty, "La caché del SDK (que sí tiene A–B) nunca se emite a C")
+
+        // Denegación explícita del servidor, esperada por evento hasta 30 s desde el inicio de C. Antes se leía
+        // el estado tras una espera fija de 3 s; los 3 s no son un requisito funcional (I-14, autorizado por
+        // LF’AZ, I3-COMPARATIVE §23.5). Se registra la latencia real y si supera el umbral original.
+        let statusAt3s = await cSync.status
+        trace.event("estado del sincronizador de C a los 3 s · \(statusAt3s)")
+        let deniedAt = await Self.value(of: denial, before: deadline)
+        let latency = deniedAt.map { $0 - cStartMs }
+        let overThreshold = latency.map { $0 > 3000 } ?? true
+        print("EVIDENCIA I-14 denegación · latencia desde el inicio de C=\(latency.map { "\($0) ms" } ?? "sin denegación en 30 s") · supera el umbral original de 3 s=\(overThreshold ? "sí" : "no") · estado a los 3 s=\(statusAt3s)")
+        #expect(deniedAt != nil, "El servidor deniega explícitamente a C (.offline(.notAllowed)) en 30 s como máximo")
         let status = await cSync.status
-        trace.event("estado del sincronizador de C · \(status)")
         #expect(status == .offline(.notAllowed), "El servidor deniega a C: \(status)")
+        let rawDenied = await Self.eventually(max(Duration.zero, deadline - ContinuousClock.now)) { await raw.lastFailure == .notAllowed }
+        let rawFailure = await raw.lastFailure
+        #expect(rawDenied, "La escucha del SDK para C termina con la denegación del servidor: \(String(describing: rawFailure))")
         trace.event("página de C · inicio")
         do throws(MessagingError) {
             _ = try await b.repository.page(in: cid, after: nil, limit: 10)
@@ -151,9 +203,33 @@ struct SecurityIsolationIntegrationTests {
         let cFiles = (try? FileManager.default.subpathsOfDirectory(atPath: cDirectory.path)) ?? []
         let leaked = cFiles.filter { $0.contains(cid.rawValue) }
         #expect(leaked.isEmpty, "Ningún archivo de A–B en la carpeta de C")
+
+        // Fin de la vigilancia: hasta aquí, cualquier violación ya habría fallado en el acto.
+        sampling.cancel()
+        _ = await sampling.value
         cRun.cancel()
         await raw.stop()
+        cEmissions.cancel()
+        denial.cancel()
+        bEnded.cancel()
+        #expect(await cCache.all(cid).isEmpty, "Al terminar, la caché propia de C sigue vacía")
+        #expect(await bCache.all(cid).map(\.id) == ids, "Al terminar, la caché propia de B sigue intacta")
+        let violations = guardian.violations
+        #expect(violations.isEmpty, "Ninguna identidad recibe, almacena ni emite mensajes ajenos: \(violations)")
+        print("EVIDENCIA I-14 aislamiento · vigilancia por eventos y por muestreo desde el inicio de C hasta el final · violaciones=\(violations.count)")
         print("EVIDENCIA C4 cambio de identidad en la misma instancia: caché del SDK con 3 mensajes de A–B → 0 emisiones para C · servidor: notAllowed · caché propia de C vacía · caché propia de B intacta (3)")
+    }
+
+    /// Valor de una tarea si termina antes del plazo; si no, la cancela y devuelve `nil` (espera por evento).
+    static func value<T: Sendable>(of task: Task<T?, Never>, before deadline: ContinuousClock.Instant) async -> T? {
+        await withTaskGroup(of: T?.self) { group in
+            group.addTask { await task.value }
+            group.addTask { try? await Task.sleep(until: deadline, clock: .continuous); return nil }
+            let first = await group.next() ?? nil
+            if first == nil { task.cancel() }   // sin denegación a tiempo: se libera la espera de la tarea
+            group.cancelAll()
+            return first
+        }
     }
 
     // MARK: Consumo de operaciones (§8)
@@ -210,5 +286,26 @@ struct SecurityIsolationIntegrationTests {
         let validation = Int((perMessage * 200).rounded()), intensive = Int((perMessage * 1_000).rounded())
         let detail = counts.keys.sorted().map { "\($0): \(counts[$0]!)" }.joined(separator: " · ")
         print("EVIDENCIA C4 consumo (25 mensajes, 1 apertura, 2 escuchas, 1 historial): \(requests) peticiones · \(reads) lecturas de documentos + ≈\(ruleReads) de reglas = ≈\(total) lecturas · \(writes) escrituras · ≈\(String(format: "%.1f", perMessage)) lecturas por mensaje (entregas en vivo \(deliveries)) · proyección: 200 mensajes ≈ \(validation) lecturas (\(String(format: "%.1f", Double(validation) / 500)) % de 50 000), 1 000 mensajes ≈ \(intensive) (\(String(format: "%.1f", Double(intensive) / 500)) %) · detalle: \(detail)")
+    }
+}
+
+/// I-14 · Vigilancia del aislamiento: cada violación distinta se registra como fallo de la prueba en el
+/// momento en que se detecta (no al final), con su instante en la traza.
+final class I14IsolationGuard: @unchecked Sendable {
+    private let lock = NSLock()
+    private let trace: EvidenceTrace
+    private var recorded: [String] = []
+    init(trace: EvidenceTrace) { self.trace = trace }
+
+    var violations: [String] { lock.lock(); defer { lock.unlock() }; return recorded }
+
+    func violation(_ text: String) {
+        lock.lock()
+        let isNew = !recorded.contains(text)
+        if isNew { recorded.append(text) }
+        lock.unlock()
+        guard isNew else { return }
+        trace.event("VIOLACIÓN DE AISLAMIENTO · \(text)")
+        Issue.record(Comment(rawValue: "I-14 · violación de aislamiento: \(text)"))
     }
 }
