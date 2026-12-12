@@ -141,6 +141,8 @@ struct SecurityIsolationIntegrationTests {
         let timeline = I14StatusTimeline(trace: trace)
         let statusStream = await cSync.statusUpdates()
         let statusWatch = Task { for await s in statusStream { timeline.record(s) } }
+        // El flujo de estados guarda solo el último: este evento marca también el inicio de la consulta de C.
+        trace.event("I-14 · inicio del sincronizador de C (primera consulta de C al servidor)")
         let cRun = Task { await cSync.run() }
         let raw = Inbox()
         await raw.start(b.repository, cid)
