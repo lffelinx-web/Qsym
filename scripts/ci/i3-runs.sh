@@ -282,20 +282,20 @@ case "$mode" in
   i6)
     # 30 repeticiones del objetivo completo, en las mismas condiciones en que apareció I-6.
     for i in $(seq 1 30); do
-      run "i6-$i" QSymInfrastructureTests "EVIDENCIA I-6 t=" 108  # 94 + 7 del ciclo de vida de I-8 (§19) + 7 deterministas de I-6 (§20); §21: las 3 originales con temporizador manual (mismo número)
+      run "i6-$i" QSymInfrastructureTests "EVIDENCIA I-6 t=" 111  # 94 + 7 del ciclo de vida de I-8 (§19) + 7 deterministas de I-6 (§20) + 3 de I-9 (D1–D3, §22); §21: las 3 originales con temporizador manual (mismo número)
     done
     ;;
   i6cmp)
-    # §20 · hipótesis de I-6: QSymInfrastructureTests completo (108 pruebas), 12 veces con las pruebas
+    # §20 · hipótesis de I-6: QSymInfrastructureTests completo (111 pruebas desde §22), 12 veces con las pruebas
     # de modelo de I-8 que no bloquean el pool («nobloq», este commit) y 12 con las de 5a2fcb6
     # («bloq»), alternando cuál va primero. Cada fallo cuenta como fallo en ambas variantes.
-    export I3_DERIVED=build/DerivedData; run "i6-nobloq-1" QSymInfrastructureTests "EVIDENCIA I-6 t=" 108
-    export I3_DERIVED=build/DerivedData-anterior; run "i6-bloq-1" QSymInfrastructureTests "EVIDENCIA I-6 t=" 108
+    export I3_DERIVED=build/DerivedData; run "i6-nobloq-1" QSymInfrastructureTests "EVIDENCIA I-6 t=" 111
+    export I3_DERIVED=build/DerivedData-anterior; run "i6-bloq-1" QSymInfrastructureTests "EVIDENCIA I-6 t=" 111
     for i in $(seq 2 12); do
       if [[ $((i % 2)) -eq 0 ]]; then order="bloq nobloq"; else order="nobloq bloq"; fi
       for v in $order; do
         if [[ "$v" == nobloq ]]; then export I3_DERIVED=build/DerivedData; else export I3_DERIVED=build/DerivedData-anterior; fi
-        run "i6-$v-$i" QSymInfrastructureTests "EVIDENCIA I-6 t=" 108
+        run "i6-$v-$i" QSymInfrastructureTests "EVIDENCIA I-6 t=" 111
       done
     done
     for v in nobloq bloq; do
@@ -318,7 +318,7 @@ case "$mode" in
   compcheck)
     # Sin emulador: una ejecución de QSymInfrastructureTests (94 pruebas previas + 7 del ciclo de vida
     # de I-8) para verificar las pruebas unitarias nuevas y la línea de I-9.
-    run unitarias QSymInfrastructureTests "EVIDENCIA I-9 · llamadas" 108
+    run unitarias QSymInfrastructureTests "EVIDENCIA I-9 · llamadas" 111
     ;;
   i8cmp|i8lista)
     # Regresión de una corrección de I-8 con la corrección y con su variante anterior (retirada

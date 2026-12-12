@@ -14,6 +14,10 @@ on:
         description: 'Solo los trabajos de investigación de la rama aislada (no ejecuta ios ni windows; push y PR no se ven afectados)'
         type: boolean
         default: false
+      investigacion:
+        description: 'Ejecutar también las baterías de investigación de la rama aislada (§22: no se repiten las que ya cumplieron su objetivo)'
+        type: boolean
+        default: false
 
 # Permisos mínimos: solo lectura del repositorio.
 permissions:
@@ -62,15 +66,17 @@ jobs:
           retention-days: 30
 
   # I-3 · Solo en la rama aislada investigation/i3-tcp-proxy (docs/I3-COMPARATIVE-001-C5.md §10–§11).
-  # Trabajos de esta fase (§21, consolidación autorizada por LF’AZ), cada uno en su propio equipo:
+  # §22 (consolidación final, LF’AZ): estas baterías ya cumplieron su objetivo en 48925307667 (§21.5) y no se
+  # repiten salvo regresión o evidencia nueva: solo se ejecutan con investigacion=true o solo_investigacion=true.
+  # Trabajos de la fase §21, cada uno en su propio equipo:
   #   base   : R1–R7, R3 (5 repeticiones) y R4 (obligatorias) y 10 + 10 suites de red y persistencia con el proxy BSD.
   #   i8lista: regresión del patrón de I-8 en la lista de conversaciones, corregida frente a anterior, 3 + 3.
   #   i6     : validación de la corrección de las pruebas de I-6, QSymInfrastructureTests completo, 30 veces.
   # Los demás modos siguen en scripts/ci/i3-investigation.sh pero no se ejecutan sin autorización.
-  # Resultados anteriores: 48893519272 (§19.6), 48909019198 (§19.7) y 48914617646 (§20.5).
+  # Resultados anteriores: 48893519272 (§19.6), 48909019198 (§19.7), 48914617646 (§20.5) y 48925307667 (§21.5).
   i3-investigation:
     name: I-3 · Investigación (${{ matrix.mode }})
-    if: github.ref == 'refs/heads/investigation/i3-tcp-proxy'
+    if: ${{ github.ref == 'refs/heads/investigation/i3-tcp-proxy' && (inputs.investigacion || inputs.solo_investigacion) }}
     runs-on: macos-26
     timeout-minutes: 240
     strategy:
