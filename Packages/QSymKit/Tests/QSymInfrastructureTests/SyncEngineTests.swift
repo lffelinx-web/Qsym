@@ -23,6 +23,9 @@ final class ScriptedMessageRepository: MessageRepository {
         /// La transacción sigue viva hasta que la prueba abre la compuerta; entonces guarda (como haría
         /// Firestore: si el documento ya existe, `alreadyStored`) o falla con `error`.
         case hold(Gate, failing: MessagingError? = nil)
+        /// Guarda al instante y responde cuando la prueba abre la compuerta: `delayResult` con el orden
+        /// fijado por eventos en lugar del reloj (I-6).
+        case storeThenHold(Gate)
     }
 
     let base = InMemoryMessageRepository()
@@ -71,6 +74,10 @@ final class ScriptedMessageRepository: MessageRepository {
             await gate.wait()
             if let failure { throw failure }
             return try await base.store(message)
+        case .storeThenHold(let gate):
+            let receipt = try await base.store(message)
+            await gate.wait()
+            return receipt
         }
     }
 
@@ -217,20 +224,37 @@ struct MessageSyncEngineTests {
         watching.cancel()
     }
 
+    // I-6 · Estas tres pruebas usaban el reloj real: un tiempo límite de 100 ms frente a respuestas
+    // retenidas 600–700 ms. Con excesos del planificador de ese orden (unos 650 ms en 48914617646) el
+    // escenario no llegaba a construirse. Ahora el orden lo fijan eventos: el tiempo límite vence cuando
+    // la prueba lo indica (`ManualAttemptTimer`) y la respuesta retenida sale al abrir una compuerta.
+    // Mismo escenario, mismos límites y margen de gracia, mismas comprobaciones (I3-COMPARATIVE §21).
+
     @Test("Tiempo agotado con la transacción viva: no se lanza otra; el recibo tardío se aplica y nunca hay failed")
     func lateReceiptAfterTimeout() async throws {
         let trace = I6Trace("recibo tardío tras tiempo agotado"); trace.startProbe(); defer { trace.finish() }
         let repo = ScriptedMessageRepository(trace: trace), outbox = InMemoryOutboxStore(), recorder = StateRecorder()
-        repo.then(.delayResult(.milliseconds(600)))
-        let engine = MessageSyncEngine(me: alicePersist, outbox: I6Outbox(outbox, trace: trace), repository: repo, configuration: quickConfig(timeout: .milliseconds(100), grace: .seconds(5)))
+        let timer = ManualAttemptTimer(timeout: .milliseconds(100)), gate = Gate()
+        // Antes: `.delayResult(600 ms)` (guarda al instante y responde tarde). Ahora responde al abrir `gate`.
+        repo.then(.storeThenHold(gate))
+        let engine = MessageSyncEngine(me: alicePersist, outbox: I6Outbox(outbox, trace: trace), repository: repo, configuration: quickConfig(timeout: .milliseconds(100), grace: .seconds(5)),
+                                       sleep: { try await timer.sleep($0) })
         let watching = Task { for await entries in await engine.updates() { await recorder.record(entries) } }
         let first = try await engine.send(outgoingPersist("tarde"))
         let second = try await engine.send(outgoingPersist("después"))
+        // Evento 1: vence el tiempo límite del primer intento con la transacción aún viva.
+        let armed = await eventually { timer.count >= 1 }
+        #expect(armed, "El tiempo límite del primer intento se arma")
+        timer.fire(0)
+        // Evento 2: el bucle está esperando a la transacción viva; entonces llega el recibo tardío.
+        let waiting = await eventually { await engine.metrics.overlapWaits >= 1 }
+        trace.event("espera a la transacción viva=\(waiting) · llamadas a store=\(repo.storeCalls.count)")
+        gate.open()
         #expect(await engine.waitUntilIdle(timeout: .seconds(10)))
         let metrics = await engine.metrics
         #expect(metrics.timeouts == 1 && metrics.lateReceipts == 1 && metrics.overlapWaits >= 1)
         #expect(repo.storeCalls == [first.id, second.id], "Una sola transacción del primero; el segundo no se adelantó")
-        let history = await recorder.history[first.id] ?? []
+        let history = await settledHistory(first.id, outbox: outbox, recorder: recorder)
         #expect(!wasFailed(history))
         #expect(neverLeavesSent(history))
         let server = try await repo.base.page(in: cidPersist, after: nil, limit: 10).messages.map(\.id)
@@ -243,9 +267,12 @@ struct MessageSyncEngineTests {
     func lateReceiptAfterFailed() async throws {
         let trace = I6Trace("recibo tardío tras failed"); trace.startProbe(); defer { trace.finish() }
         let repo = ScriptedMessageRepository(trace: trace), outbox = InMemoryOutboxStore(), recorder = StateRecorder()
-        // 1.º: guarda y responde tarde (tras el tiempo límite). 2.º (tras la gracia): rechazo definitivo.
-        repo.then(.delayResult(.milliseconds(700)), .fail(.notAllowed))
-        let engine = MessageSyncEngine(me: alicePersist, outbox: I6Outbox(outbox, trace: trace), repository: repo, configuration: quickConfig(timeout: .milliseconds(100), grace: .milliseconds(50)))
+        let timer = ManualAttemptTimer(timeout: .milliseconds(100)), gate = Gate()
+        // 1.º: guarda y responde tarde (antes `.delayResult(700 ms)`; ahora al abrir `gate`, tras el failed).
+        // 2.º (tras la gracia): rechazo definitivo.
+        repo.then(.storeThenHold(gate), .fail(.notAllowed))
+        let engine = MessageSyncEngine(me: alicePersist, outbox: I6Outbox(outbox, trace: trace), repository: repo, configuration: quickConfig(timeout: .milliseconds(100), grace: .milliseconds(50)),
+                                       sleep: { try await timer.sleep($0) })
         let watching = Task {
             let updates = await engine.updates()
             trace.event("suscripción lista")
@@ -253,6 +280,14 @@ struct MessageSyncEngineTests {
         }
         let entry = try await engine.send(outgoingPersist("tardío tras failed"))
         trace.event("send devuelto")
+        // Evento 1: vence el tiempo límite del primer intento. Tras la gracia, el segundo falla.
+        let armed = await eventually { timer.count >= 1 }
+        #expect(armed, "El tiempo límite del primer intento se arma")
+        timer.fire(0)
+        // Evento 2: el intento vigente queda failed; solo entonces llega el recibo tardío del primero.
+        let failedSeen = await eventually { await recorder.history[entry.id]?.contains(.failed(.notAllowed)) == true }
+        trace.event("failed observado=\(failedSeen) · llamadas a store=\(repo.storeCalls.count)")
+        gate.open()
         // Espera por condición (no un tiempo fijo): con muchas pruebas en paralelo el runner va lento.
         let applied = await eventually { await recorder.history[entry.id]?.last?.isSent == true }
         let metrics = await engine.metrics
@@ -272,8 +307,12 @@ struct MessageSyncEngineTests {
     func lateErrorDiscarded() async throws {
         let trace = I6Trace("error tardío descartado"); trace.startProbe(); defer { trace.finish() }
         let repo = ScriptedMessageRepository(trace: trace), outbox = InMemoryOutboxStore(), recorder = StateRecorder()
-        repo.then(.delayThenFail(.milliseconds(700), .notAllowed), .pass)
-        let engine = MessageSyncEngine(me: alicePersist, outbox: I6Outbox(outbox, trace: trace), repository: repo, configuration: quickConfig(timeout: .milliseconds(100), grace: .milliseconds(50)))
+        let timer = ManualAttemptTimer(timeout: .milliseconds(100)), gate = Gate()
+        // 1.º: no guarda y falla tarde (antes `.delayThenFail(700 ms, .notAllowed)`; ahora al abrir `gate`,
+        // cuando el segundo ya ha tenido éxito). 2.º: guarda.
+        repo.then(.hold(gate, failing: .notAllowed), .pass)
+        let engine = MessageSyncEngine(me: alicePersist, outbox: I6Outbox(outbox, trace: trace), repository: repo, configuration: quickConfig(timeout: .milliseconds(100), grace: .milliseconds(50)),
+                                       sleep: { try await timer.sleep($0) })
         let watching = Task {
             let updates = await engine.updates()
             trace.event("suscripción lista")
@@ -281,6 +320,14 @@ struct MessageSyncEngineTests {
         }
         let entry = try await engine.send(outgoingPersist("error tardío"))
         trace.event("send devuelto")
+        // Evento 1: vence el tiempo límite del primer intento. Tras la gracia, el segundo guarda.
+        let armed = await eventually { timer.count >= 1 }
+        #expect(armed, "El tiempo límite del primer intento se arma")
+        timer.fire(0)
+        // Evento 2: el mensaje ya está en sent; solo entonces llega el error tardío del primero.
+        let sentSeen = await eventually { await recorder.history[entry.id]?.last?.isSent == true }
+        trace.event("sent observado=\(sentSeen) · llamadas a store=\(repo.storeCalls.count)")
+        gate.open()
         let discarded = await eventually { await engine.metrics.discardedLateErrors >= 1 }
         let metrics = await engine.metrics
         trace.event("descartado=\(discarded) · llamadas a store=\(repo.storeCalls.count) · métricas \(metrics)")
@@ -481,6 +528,17 @@ private func eventually(_ timeout: Duration = .seconds(10), _ condition: () asyn
         try? await Task.sleep(for: .milliseconds(10))
     }
     return await condition()
+}
+
+/// Historial del registrador cuando ya ha recibido el estado vigente del outbox (las emisiones le
+/// llegan de forma asíncrona; leerlo antes es una carrera de la prueba, no del motor: 5fd7e18).
+private func settledHistory(_ id: MessageID, outbox: InMemoryOutboxStore, recorder: StateRecorder) async -> [OutgoingState] {
+    let settled = await eventually {
+        guard let current = await outbox.entries().first(where: { $0.id == id })?.state else { return false }
+        return await recorder.history[id]?.last == current
+    }
+    #expect(settled, "El registrador recibe el estado vigente del outbox")
+    return await recorder.history[id] ?? []
 }
 
 /// Límite 100 ms y margen 300 ms (a escala de los 20 s y 60 s reales).
