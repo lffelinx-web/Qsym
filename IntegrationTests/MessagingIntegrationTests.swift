@@ -338,11 +338,13 @@ actor Inbox {
     private var failure: MessagingError?
     private var task: Task<Void, Never>?
 
-    func start(_ repository: FirestoreMessageRepository, _ cid: ConversationID) {
+    /// `onBatch` (opcional) recibe cada lote en el momento en que llega, para comprobaciones por evento (I-14).
+    func start(_ repository: FirestoreMessageRepository, _ cid: ConversationID,
+               onBatch: (@Sendable ([ServerMessage]) -> Void)? = nil) {
         let stream = repository.live(in: cid, after: nil)
         task = Task { [weak self] in
             do throws(MessagingError) {
-                for try await batch in stream { await self?.consume(batch) }
+                for try await batch in stream { onBatch?(batch); await self?.consume(batch) }
             } catch {
                 await self?.fail(error)
             }
@@ -350,6 +352,8 @@ actor Inbox {
     }
 
     func stop() { task?.cancel() }
+    /// Error con el que terminó la escucha, si terminó con error (I-14: denegación explícita del servidor).
+    var lastFailure: MessagingError? { failure }
 
     private func consume(_ batch: [ServerMessage]) {
         let now = ContinuousClock.now
