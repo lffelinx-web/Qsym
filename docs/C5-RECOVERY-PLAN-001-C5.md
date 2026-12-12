@@ -49,10 +49,11 @@ Cada corrección de producto pasa por cuatro estados, en este orden. Cada estado
 |---|---|---|
 | **E1 · Corrección experimental validada** | En la rama de investigación: prueba de regresión en verde; la variante anterior reproduce el fallo con la misma prueba (control); trabajo `ios` sin omisiones; ninguna incidencia nueva sin registrar | LF’AZ, con el informe |
 | **E2 · Integrada y apta para distribución experimental** | E1, y además: integrada en First Connection según §4; CI de First Connection en verde según §2.2 con todos los trabajos obligatorios en una misma ejecución | LF’AZ, en la revisión de la PR |
+| **E2-X · Aceptación experimental condicionada** [decidido por LF’AZ, solo para First Connection] | E1, integrada en First Connection, y una evidencia combinada que no cumple el criterio original de E2: en `af4e35a`, cada trabajo obligatorio pasó al menos en una ejecución, y la ejecución completa satisfactoria fue la de la PR, sobre contenido idéntico (C5-EXPERIMENTAL-ACCEPTANCE). **No sustituye a E2** ni se declara E2 | LF’AZ. Solo permite una distribución experimental a los dos iPhone, con Q3b y Q4 autorizados por separado |
 | **E3 · Validación física satisfactoria** | E2, y además: la build de Q4 instalada en los dos iPhone y las pruebas físicas de esa corrección (§7) superadas | LF’AZ, con el informe de Q5 |
 | **E4 · Incidencia cerrada** | E3, y además: ninguna reaparición en la CI ni en el uso físico durante Q5–Q6; informe de cierre aceptado | LF’AZ |
 
-**Fin de la dependencia circular:** para Q4 basta **E2**. F-1 (y F-2, F-3) son condiciones de **E3** y, por tanto, del cierre definitivo (E4). No son condiciones previas de la distribución experimental, que es precisamente lo que permite ejecutarlas.
+**Fin de la dependencia circular:** para Q4 basta **E2**. **Excepción decidida por LF’AZ (C5-EXPERIMENTAL-ACCEPTANCE):** para la distribución experimental de First Connection a los dos iPhone basta **E2-X**; E3 se alcanza desde E2-X con la validación física, y E4 exige además una CI de First Connection completamente satisfactoria. F-1 (y F-2, F-3) son condiciones de **E3** y, por tanto, del cierre definitivo (E4). No son condiciones previas de la distribución experimental, que es precisamente lo que permite ejecutarlas.
 
 ## 2. Incidencias: qué bloquea Q4
 
@@ -178,6 +179,8 @@ Presentada tras la ejecución 48978814569 en verde (I3-COMPARATIVE §22.4–§22
 
 ## 6. Reanudar Q3b y criterios para autorizar TestFlight 0.2.0 (Q4)
 
+> **Revisión 3 (aceptación experimental, LF’AZ):** con E2-X en lugar de E2, Q3b se propone de nuevo en §10, y el criterio 2 de Q4 («commit candidato con todos los trabajos obligatorios en una misma ejecución») queda sustituido **solo para First Connection** por la evidencia combinada de `af4e35a`. El resto de criterios de Q4 no cambia.
+
 **Reanudar Q3b** (protecciones de GitHub, aplicadas por LF’AZ). Se conservan **P1–P5** tal como se aprobaron (`Q3B-PROPOSAL-001-C5.md`):
 
 | # | Protección |
@@ -257,3 +260,31 @@ Presentada tras la ejecución 48978814569 en verde (I3-COMPARATIVE §22.4–§22
   - En los iPhone de C5 no se desinstala QSym en ningún caso.
   - `APPLE_UPLOAD_ENABLED=false` se comprueba después de cualquier ejecución.
 - **Código:** nada se integra en `main`. First Connection solo cambia mediante una PR revisada, sin *force push*.
+
+## 9. Prototipo interno frente a distribución pública [revisión 3, decidido por LF’AZ]
+
+First Connection recupera su objetivo original: **un prototipo funcional entre los dos iPhone de prueba**. Los requisitos se separan así:
+
+| Requisito | Prototipo interno (0.2.0 a los dos iPhone, TestFlight interno) | Futura distribución pública |
+|---|---|---|
+| CI | **E2-X**: evidencia combinada del commit, sin fallos de garantías esenciales | Una CI completamente satisfactoria en la rama que se publica (E2 original), sin excepciones |
+| Incidencias de infraestructura de pruebas (I-1/I-7, I-2, I-6, I-10, I-12, I-13, I-15, I-16) | Registradas y vigiladas; no bloquean mientras no afecten a una garantía esencial | Explicadas, corregidas o cerradas (E4) |
+| Garantías esenciales (aislamiento, sin pérdida, sin duplicado, sin bloqueo) | **Obligatorias**; cualquier evidencia en contra detiene el avance (C5-EXPERIMENTAL-ACCEPTANCE §4) | Obligatorias |
+| Validación física | Q5 con los dos iPhone (prueba 12 aplazada) | Q5 completa, incluida la reinstalación, y más dispositivos |
+| Protecciones de GitHub | P1–P3 (necesarias para Q4); P4–P5 recomendadas | P1–P5 aplicadas y verificadas |
+| Usuarios y datos | Solo las dos identidades de prueba y textos ficticios | Política de privacidad, soporte y revisión de Apple |
+| Firebase | Spark; reglas 001-C publicadas (Q2) | Revisión de cuota y del plan de servicio |
+
+## 10. Ruta mínima hasta las pruebas físicas [revisión 3]
+
+Cada paso necesita la autorización de LF’AZ indicada. **Sin relanzamientos ni investigaciones nuevas.** Ninguno modifica producción ni pruebas.
+
+| # | Paso | Quién | Autorización |
+|---|---|---|---|
+| 1 | Revisar el informe de aceptación experimental y esta revisión 3, e incorporar la documentación (I-16, reaparición de I-6 e I-10, E2-X) a First Connection por PR | LF’AZ revisa; Claude prepara la PR | Fusión de la PR de documentación |
+| 2 | **Q3b · scripts:** PR de `q3b/001-c5-p4-p5` (verificador ampliado a 18 comprobaciones, opciones `-SprintBranches` y `-RequireShaPinning`, procedimiento de aplicación y reversión). Su CI solo debe confirmar los pasos que dependen de los scripts (protecciones, privacidad, distribución sin secretos y herramienta de Windows); un fallo de pruebas con una firma ya registrada y sin afectar a garantías esenciales no la bloquea (criterio de E2-X) | Claude | Q3b y fusión de esa PR |
+| 3 | **Q3b · aplicación:** lectura previa 14/14; plan; `-Apply`; verificación **18/18**; comprobación de que los secretos, el revisor y `APPLE_UPLOAD_ENABLED=false` no cambian | LF’AZ, desde Windows | La misma de Q3b |
+| 4 | **Q4 · preparación:** etiqueta `first-connection/v1` sobre **`b83588b`**, el mismo contenido evaluado (árbol `079dd24`, idéntico al de `af4e35a`). `scripts/dist/verify-ref.sh` solo distribuye un commit con al menos una CI con éxito: `b83588b` la tiene (49011092834) y `af4e35a` no, así que se elige `b83588b` sin modificar el guardián. Está en la historia de First Connection; captura de *Firebase → Uso*; revisión del plan de reversión de §8 y de qué build anterior sigue disponible en TestFlight | LF’AZ | Q4 |
+| 5 | **Q4 · build:** `distribute.yml` desde la etiqueta; firma local, validación de Apple, el mismo IPA con su SHA-256; `APPLE_UPLOAD_ENABLED=true` solo durante esa ejecución y `false` comprobado al terminar; aprobación manual en el entorno `testflight` | LF’AZ | La misma de Q4 |
+| 6 | **Q5:** instalación de la 0.2.0 como actualización en los dos iPhone (sin desinstalar) y protocolo físico de §7, con F-1 a F-3 | LF’AZ con los dos iPhone; Claude prepara la hoja de resultados | Informe de Q5 (E3) |
+| 7 | **Q6:** comprobación de solo lectura y de la cuota | Claude y LF’AZ | Informe de Q6 |
