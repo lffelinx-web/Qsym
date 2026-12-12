@@ -48,7 +48,8 @@ if [[ "$phase" == build ]]; then
   [[ $rc -eq 0 ]] || { tail -40 "$out/build-actual.log"; exit 1; }
 
   backup="$(mktemp)"; cp "$repo_file" "$backup"; shape_ok=1
-  git show "${pre_fix}:${repo_file}" > "$repo_file" || shape_ok=0
+  git fetch --no-tags --depth=1 origin "$pre_fix" >"$out/fetch-anterior.log" 2>&1
+  git show "${pre_fix}:${repo_file}" > "$repo_file" 2>>"$out/fetch-anterior.log" || shape_ok=0
   { echo; sed -n '/^\/\/\/ I-8 · Ciclo de vida de una escucha en vivo/,$p' "$backup"; } >> "$repo_file"
   grep -qF 'continuation.onTermination = { _ in box.registration.remove() }' "$repo_file" || shape_ok=0
   grep -qF 'final class LiveListenerLifecycle' "$repo_file" || shape_ok=0

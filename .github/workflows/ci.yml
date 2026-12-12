@@ -10,6 +10,10 @@ on:
         description: 'Permitir regenerar Package.resolved (solo para actualizar dependencias de forma deliberada)'
         type: boolean
         default: false
+      i14:
+        description: 'I-14 · solo la ejecución experimental comparativa (rama investigation/i14-identity-switch)'
+        type: boolean
+        default: false
 
 # Permisos mínimos: solo lectura del repositorio.
 permissions:
@@ -26,6 +30,7 @@ defaults:
 jobs:
   windows-signing-tools:
     name: Herramienta de Windows del certificado de distribución (sin secretos)
+    if: ${{ !inputs.i14 }}
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -58,6 +63,7 @@ jobs:
 
   ios:
     name: Build & Test (iOS Simulator)
+    if: ${{ !inputs.i14 }}
     runs-on: macos-26
     timeout-minutes: 120
     env:
@@ -150,6 +156,7 @@ jobs:
   # R3 × 5 y R4 × 1, cada una con 1 prueba ejecutada y 0 omitidas. Plazos originales, sin reintentos.
   i3-load:
     name: I-3 · R3/R4 obligatorias
+    if: ${{ !inputs.i14 }}
     runs-on: macos-26
     timeout-minutes: 120
     env:
@@ -183,5 +190,48 @@ jobs:
           path: |
             build/ci/i3-load/*.log
             build/ci/i3-load/*.txt
+          if-no-files-found: warn
+          retention-days: 30
+
+  # I-14 · Ejecución experimental comparativa acotada (autorizada por LF’AZ, opción A). Solo en la rama
+  # investigation/i14-identity-switch y solo a mano (workflow_dispatch con i14=true); los demás trabajos
+  # se omiten en esa ejecución. Variante actual frente a la anterior (retirada síncrona del listener, solo
+  # como control en este equipo), 10 + 10 repeticiones alternadas. Ver scripts/ci/i14-experiment.sh.
+  i14:
+    name: I-14 · Ejecución comparativa (investigación)
+    if: ${{ github.ref == 'refs/heads/investigation/i14-identity-switch' && inputs.i14 }}
+    runs-on: macos-26
+    timeout-minutes: 200
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      FIREBASE_TOOLS_VERSION: 15.38.1
+      QSYM_REQUIRE_NO_SKIPS: '1'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verificar Xcode y Swift
+        run: scripts/ci/verify-toolchain.sh
+
+      - name: Resolver dependencias (desde Package.resolved)
+        run: scripts/ci/xcodebuild.sh resolve
+
+      - name: Seleccionar simulador
+        id: sim
+        run: echo "udid=$(scripts/ci/select-simulator.sh)" >> "$GITHUB_OUTPUT"
+
+      - name: I-14 · actual frente a anterior (Firebase Emulator Suite)
+        run: scripts/ci/i14-experiment.sh "${{ steps.sim.outputs.udid }}"
+
+      - name: Conservar registros de I-14
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qsym-i14-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/ci/i14/*.log
+            build/ci/i14/*.txt
           if-no-files-found: warn
           retention-days: 30
