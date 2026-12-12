@@ -59,17 +59,29 @@ echo "build-for-testing rc=$rc ${SECONDS}s" | tee -a "$out/summary.txt"
 
 # Opción A: comprobación explícita de lo compilado en el paquete de pruebas de integración.
 # R3/R4 deben estar en `base` (y `r3cmp`) y en ningún otro trabajo; el experimento R3X solo en `r3x` (y `r3cmp`).
-# Corrección (fase 4, error propio): la versión anterior buscaba el nombre visible de las suites
+# Corrección 1 (fase 4, error propio): la versión anterior buscaba el nombre visible de las suites
 # con grep en el paquete y dio «no» también donde R3/R4/R3X se compilaron y se ejecutaron
-# (falsos negativos en r3cmp y base, ejecución 48833534518). Ahora se leen los símbolos definidos
-# (`nm -U`) de los binarios Mach-O del paquete y se buscan los nombres de tipo de las suites,
-# que con `#if` no existen si no se compilan. Un control positivo (TCPToggleProxyTests, que se
-# compila siempre) valida el método: si no aparece, la comprobación no es válida y cuenta como fallo.
+# (falsos negativos en r3cmp y base, ejecución 48833534518).
+# Corrección 2 (C5, error propio): la versión del commit 2023f23 buscaba el nombre de tipo en los
+# símbolos sin traducir. Swift comprime las palabras repetidas del nombre (la palabra «Tests» de
+# `TCPToggleProxyTests` se codifica como referencia al nombre del módulo QSymIntegrationTests), así
+# que el texto literal no aparece: el control positivo falló en las 5 configuraciones (ejecución
+# 48893519272) y la comprobación quedó invalidada, como debía. Ahora se leen los símbolos definidos
+# (`nm -U`) de los binarios Mach-O del paquete, se traducen con `swift demangle` y se buscan los
+# nombres de tipo cualificados por el módulo (`QSymIntegrationTests.<Suite>`), que con `#if` no
+# existen si no se compilan.
+# Controles:
+#  - positivo: TCPToggleProxyTests se compila siempre; si no aparece, la comprobación no es válida;
+#  - negativo: un nombre de tipo que no existe en el código no debe aparecer; si aparece, la búsqueda
+#    no discrimina y la comprobación no es válida;
+#  - traducción: debe haber símbolos traducidos del módulo; si no, la comprobación no es válida;
+#  - además, en cada configuración las suites que no deben compilarse deben dar «no».
 # Uso: check_compiled <configuración> <¿R3/R4? yes|no> <¿R3X? yes|no> [carpeta de compilación]
 check_compiled() {
-  local config="$1" want_load="$2" want_exp="$3" derived="${4:-build/DerivedData}" bundle symbols bin suite want got ok=1
+  local config="$1" want_load="$2" want_exp="$3" derived="${4:-build/DerivedData}" bundle symbols demangled bin suite want got ok=1 n
+  local module="QSymIntegrationTests"
   bundle="$(find "$derived/Build/Products" -type d -name 'QSymIntegrationTests.xctest' 2>/dev/null | head -1)"
-  symbols="$(mktemp)"  # fuera de los artefactos: puede ser grande
+  symbols="$(mktemp)"; demangled="$(mktemp)"  # fuera de los artefactos: pueden ser grandes
   if [[ -n "$bundle" ]]; then
     while IFS= read -r bin; do
       file -b "$bin" | grep -q 'Mach-O' || continue
@@ -77,19 +89,36 @@ check_compiled() {
       nm -U "$bin" 2>/dev/null >> "$symbols" || true
     done < <(find "$bundle" -type f)
   fi
-  if grep -qF "TCPToggleProxyTests" "$symbols"; then
-    echo "[${config}] compilado (control) «TCPToggleProxyTests»: yes (esperado: yes)" | tee -a "$out/summary.txt"
-  else
-    echo "[${config}] compilado (control) «TCPToggleProxyTests»: no (esperado: yes) · comprobación no válida" | tee -a "$out/summary.txt"
+  if ! xcrun swift demangle < "$symbols" > "$demangled" 2>/dev/null; then
+    echo "[${config}] swift demangle no se pudo ejecutar · comprobación no válida" | tee -a "$out/summary.txt"
     ok=0
+  fi
+  n=$(grep -cF "${module}." "$demangled" || true)
+  if [[ "${n:-0}" -gt 0 ]]; then
+    echo "[${config}] traducción de símbolos: ${n} símbolos del módulo ${module}" | tee -a "$out/summary.txt"
+  else
+    echo "[${config}] traducción de símbolos: ninguno del módulo ${module} · comprobación no válida" | tee -a "$out/summary.txt"
+    ok=0
+  fi
+  if grep -qF "${module}.TCPToggleProxyTests" "$demangled"; then
+    echo "[${config}] compilado (control positivo) «TCPToggleProxyTests»: yes (esperado: yes)" | tee -a "$out/summary.txt"
+  else
+    echo "[${config}] compilado (control positivo) «TCPToggleProxyTests»: no (esperado: yes) · comprobación no válida" | tee -a "$out/summary.txt"
+    ok=0
+  fi
+  if grep -qF "${module}.I3SuiteInexistenteControlNegativo" "$demangled"; then
+    echo "[${config}] compilado (control negativo) «I3SuiteInexistenteControlNegativo»: yes (esperado: no) · comprobación no válida" | tee -a "$out/summary.txt"
+    ok=0
+  else
+    echo "[${config}] compilado (control negativo) «I3SuiteInexistenteControlNegativo»: no (esperado: no)" | tee -a "$out/summary.txt"
   fi
   for suite in TCPToggleProxyR3Tests TCPToggleProxyR4Tests I3ConcurrencyExperiment; do
     want=$want_load; [[ "$suite" == I3Concurrency* ]] && want=$want_exp
-    got=no; grep -qF "$suite" "$symbols" && got=yes
+    got=no; grep -qF "${module}.${suite}" "$demangled" && got=yes
     echo "[${config}] compilado «${suite}»: ${got} (esperado: ${want})" | tee -a "$out/summary.txt"
     [[ "$got" == "$want" ]] || ok=0
   done
-  rm -f "$symbols"
+  rm -f "$symbols" "$demangled"
   if [[ -z "$bundle" || $ok -ne 1 ]]; then
     echo "compilación-${config} rc=97 · el paquete de pruebas no contiene exactamente lo esperado: cuenta como fallo" | tee -a "$out/summary.txt"
   else
