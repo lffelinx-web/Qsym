@@ -921,6 +921,18 @@ struct MessageSyncEngineDeterministicTests {
         func state(_ id: MessageID) async -> OutgoingState? { await outbox.entries().first { $0.id == id }?.state }
         func history(_ id: MessageID) async -> [OutgoingState] { await recorder.history[id] ?? [] }
         func serverIDs() async throws -> [MessageID] { try await repo.base.page(in: cidPersist, after: nil, limit: 50).messages.map(\.id) }
+        /// Historial del registrador una vez que ha recibido el estado vigente del outbox. Las emisiones
+        /// llegan al registrador de forma asíncrona: leerlo justo después de observar el outbox es una
+        /// carrera de la prueba, no del motor (fallo de 977 en la ejecución 48914617646).
+        func settledHistory(_ id: MessageID) async -> [OutgoingState] {
+            let settled = await eventually {
+                guard let current = await state(id) else { return false }
+                return await history(id).last == current
+            }
+            #expect(settled, "El registrador recibe el estado vigente del outbox")
+            return await history(id)
+        }
+
 
         /// Vence el tiempo límite del intento `index` (0 = el primero) en cuanto está armado.
         func timeOut(_ index: Int) async -> Bool {
@@ -952,7 +964,7 @@ struct MessageSyncEngineDeterministicTests {
         let metrics = await run.engine.metrics
         #expect(metrics.timeouts == 1 && metrics.lateReceipts == 1 && metrics.overlapWaits >= 1 && metrics.abandonedAttempts == 0)
         #expect(run.repo.storeCalls == [first.id, second.id], "Una sola transacción del primero; el segundo no se adelantó")
-        let history = await run.history(first.id)
+        let history = await run.settledHistory(first.id)
         #expect(!wasFailed(history))
         #expect(neverLeavesSent(history))
         #expect(try await run.serverIDs() == [first.id, second.id])
@@ -972,7 +984,7 @@ struct MessageSyncEngineDeterministicTests {
         gate.open()
         let applied = await eventually { await run.state(entry.id)?.isSent == true }
         #expect(applied, "El recibo tardío se aplica aunque estuviera failed")
-        let history = await run.history(entry.id)
+        let history = await run.settledHistory(entry.id)
         #expect(history.contains(.failed(.notAllowed)))
         #expect(history.last?.isSent == true)
         #expect(neverLeavesSent(history))
@@ -994,7 +1006,7 @@ struct MessageSyncEngineDeterministicTests {
         gate.open()
         let discarded = await eventually { await run.engine.metrics.discardedLateErrors >= 1 }
         #expect(discarded)
-        let history = await run.history(entry.id)
+        let history = await run.settledHistory(entry.id)
         #expect(history.last?.isSent == true)
         #expect(!wasFailed(history))
         #expect(run.repo.storeCalls == [entry.id, entry.id])
@@ -1022,7 +1034,7 @@ struct MessageSyncEngineDeterministicTests {
         #expect(metrics.alreadyStored == 1)
         #expect(run.repo.storeCalls == [first.id, first.id, second.id])
         #expect(try await run.serverIDs() == [first.id, second.id], "La confirmación tardía no duplica")
-        let history = await run.history(first.id)
+        let history = await run.settledHistory(first.id)
         let clean = !wasFailed(history) && neverLeavesSent(history)
         #expect(clean, "\(history)")
         await run.finish()
@@ -1041,7 +1053,7 @@ struct MessageSyncEngineDeterministicTests {
         let discarded = await eventually { await run.engine.metrics.discardedLateErrors == 1 }
         #expect(discarded)
         #expect(await run.state(entry.id)?.isSent == true)
-        let history = await run.history(entry.id)
+        let history = await run.settledHistory(entry.id)
         let clean = !wasFailed(history) && neverLeavesSent(history)
         #expect(clean, "\(history)")
         #expect(try await run.serverIDs() == [entry.id])
@@ -1067,7 +1079,7 @@ struct MessageSyncEngineDeterministicTests {
         #expect(await run.engine.waitUntilIdle(timeout: .seconds(10)))
         #expect(run.repo.storeCalls == [entry.id, entry.id], "Con el mensaje ya sent no se lanza un tercer intento")
         #expect(await run.state(entry.id)?.isSent == true)
-        let history = await run.history(entry.id)
+        let history = await run.settledHistory(entry.id)
         let clean = !wasFailed(history) && neverLeavesSent(history)
         #expect(clean, "\(history)")
         #expect(await run.engine.metrics.maxAliveTransactions == 2)
@@ -1091,7 +1103,7 @@ struct MessageSyncEngineDeterministicTests {
         newGate.open()
         let sent = await eventually { await run.state(entry.id)?.isSent == true }
         #expect(sent)
-        let history = await run.history(entry.id)
+        let history = await run.settledHistory(entry.id)
         let clean = !wasFailed(history) && neverLeavesSent(history)
         #expect(clean, "\(history)")
         #expect(try await run.serverIDs() == [entry.id])
