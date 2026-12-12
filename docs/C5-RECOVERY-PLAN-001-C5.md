@@ -65,7 +65,7 @@ Q4 exige que cada una esté **al menos en E2** (corrección de producto) o con s
 | **I-8** (lista de mensajes) | Defecto demostrado en producción: hilo principal bloqueado | **E1** (aceptado por LF’AZ) | **E2**. El cierre (E4) exige además F-1 y F-2 (§7) |
 | **Patrón de I-8 en `conversations(of:)`** | El mismo código que causó I-8, en la lista de conversaciones | Corregido en `7406e22`; **E1 alcanzado** en 48914617646 (corregida 3/3, anterior bloqueada 3/3; §20.5) y confirmado en 48925307667 (corregida 3/3, anterior bloqueada 2/3; §21.5) | E1 con `i8lista` (corregida en verde; la anterior reproduce el bloqueo en al menos 1 de 3) y después **E2**. El cierre exige además F-3 |
 | **I-6** (motor de sincronización) | Una llamada a `store` de más con el mismo MessageID donde la prueba exige que no haya otro intento (48893519272). Una aparición en una prueba que comprueba duplicados bloquea | Instrumentado. Causa identificada en 48914617646 (§20.5): las 3 pruebas originales dependen del orden de tiempo real y el escenario no se construye con excesos del planificador de unos 650 ms; sin defecto del motor observado. Corrección autorizada y aplicada a las 3 pruebas (§21.1). Validación en 48925307667 (§21.5): las 3 convertidas y las 7 deterministas pasan en las 31 ejecuciones de la suite; sin duplicados ni salidas de `sent`. **Condición de desbloqueo de Q4 satisfecha (aceptado por LF’AZ, I3-COMPARATIVE §22).** Se conserva la incertidumbre histórica sobre la llamada de más y la vigilancia en las etapas siguientes. **El motor de producción no cambia** sin autorización | La causa identificada con evidencia y presentada junto con la propuesta de corrección. Se tiene que distinguir entre **intento adicional**, **documento duplicado** y **transición incorrecta**. Si la causa está en el motor, la corrección autorizada llega a E2. Si está en la infraestructura de pruebas, esa corrección se aplica y las pruebas deterministas y las originales pasan en la misma ejecución. No se declara resuelta por su ausencia |
-| **I-9** (orden de llamadas a `store` tras relanzar) | Comportamiento observado sin explicar | Instrumentado (§19.3), sin reaparición. D1–D3 (I3-COMPARATIVE §21.3) autorizadas e implementadas (`4bc771b`, §22); validación en la ejecución de §22 | Demostrar que no afecta al orden, a la integridad ni a la entrega de mensajes |
+| **I-9** (orden de llamadas a `store` tras relanzar) | Comportamiento observado sin explicar | Instrumentado (§19.3), sin reaparición. D1–D3 (I3-COMPARATIVE §21.3) autorizadas e implementadas (`4bc771b`) y en verde en 48978814569 (§22.4): orden, integridad, entrega y deduplicación intactos en los tres escenarios. Paso a no bloqueante pendiente de decisión de LF’AZ | Demostrar que no afecta al orden, a la integridad ni a la entrega de mensajes |
 | **I-3 / I-11** (infraestructura de pruebas) | Fallos intermitentes del proxy y del servidor de eco: la CI no queda en verde | Sockets BSD en lugar de `NWListener` (`4ffefa0`, autorizado). En 48914617646: R1–R7 con R3 y R4 en verde, plazos originales, 0 listeners vivos al cerrar, red y persistencia 20/20 (§20.5). Corrección experimental validada (aceptada por LF’AZ). En 48925307667, R3 × 5 en verde (200 creaciones, 0 errores, máx 3777 ms con loadavg 375), R1–R7 y R4 en verde, red y persistencia 20/20 (§21.5); no cerrada | Los criterios de aceptación de I-3 de §3, con los sockets BSD |
 
 ### 2.2 Aceptación controlada del riesgo **[aprobado, con condiciones]**
@@ -134,6 +134,33 @@ La integración en `sprint/001-c-first-connection` requiere autorización expres
    - guardrails, privacidad de la documentación, reglas del borrador y regresión de identidad P2 12/12;
    - las pruebas mínimas de §5.
 5. **Revisión de LF’AZ en la PR** e incorporación con un commit de fusión, sin *force push*.
+
+### 4.1 Propuesta definitiva de integración limpia **[pendiente de autorización]**
+
+Presentada tras la ejecución 48978814569 en verde (I3-COMPARATIVE §22.4–§22.5). La punta de `sprint/001-c-first-connection` (`6a48ab4`) es el punto de partida de la rama de investigación: no hay divergencia que resolver.
+
+**Rama:** `integration/001-c5-recovery`, creada desde `6a48ab4`. Los archivos se copian desde `d8fe7f1` (`git checkout d8fe7f1 -- <archivos>`), sin *cherry-pick* de la historia de la investigación, sin reescribir historial y sin *force push*.
+
+**Contenido, en commits separados:**
+
+| # | Commit | Archivos |
+|---|---|---|
+| 1 | Producción: corrección de I-8 y de su patrón en la lista de conversaciones | `Packages/QSymKit/Sources/QSymInfrastructure/Firebase/FirestoreMessageRepository.swift` · `…/FirestoreConversationRepository.swift` |
+| 2 | Pruebas unitarias | `Packages/QSymKit/Tests/QSymInfrastructureTests/LiveListenerLifecycleTests.swift` (no bloqueante) · `…/SyncEngineTests.swift` (instrumentación de I-6/I-9, deterministas de I-6, 3 originales con temporizador manual, D1–D3, `foreignNeverSent` por eventos; 111 pruebas) |
+| 3 | Infraestructura de pruebas de integración (sockets BSD) | `IntegrationTests/Support/I3Sockets.swift` · `I3TestNetworking.swift` · `I3Measurements.swift` · `TCPToggleProxy.swift` · `EmulatorAdmin.swift` |
+| 4 | Pruebas de integración | `IntegrationTests/LiveCancellationIntegrationTests.swift` · `ConversationListCancellationIntegrationTests.swift` · `TCPToggleProxyTests.swift` · `TCPToggleProxyLoadTests.swift` (R3/R4, solo con `QSYM_I3_LOAD_TESTS`) · `NetworkInterruptionTests.swift` · `PersistenceIntegrationTests.swift` · `SecurityIsolationIntegrationTests.swift` |
+| 5 | CI: trabajo obligatorio de R3/R4 (§4.3) | `.github/workflows/ci.yml`: un trabajo nuevo que compila con `QSYM_I3_LOAD_TESTS`, comprueba con `swift demangle` que R3 y R4 están compiladas y que la suite inexistente de control no lo está, y ejecuta R3 y R4 una vez con los plazos originales · un script nuevo, `scripts/ci/check-i3-load.sh`, extraído de la parte `base` de `i3-investigation.sh` sin baterías. `ios` y `windows` no cambian; `QSYM_REQUIRE_NO_SKIPS=1` se mantiene |
+| 6 | Documentación de C5 | `docs/C5-RECOVERY-PLAN-001-C5.md` · `docs/I3-COMPARATIVE-001-C5.md` · `docs/Q2-RESULTS-001-C5.md` (registro, sin cambios de contenido) |
+
+**No se integra:** `IntegrationTests/I3ConcurrencyExperiment.swift` e `IntegrationTests/Support/I3OriginalProxy.swift` (solo con `QSYM_I3_EXPERIMENT`); `scripts/ci/i3-investigation.sh` e `i3-runs.sh`; el trabajo `i3-investigation` y las entradas `solo_investigacion` e `investigacion` de `ci.yml`; las variantes anteriores de control. Producción no lleva nada más que los dos archivos del commit 1.
+
+**Comprobaciones en la PR antes de pedir revisión:**
+1. `git diff --stat 6a48ab4` limitado a la lista anterior; producción, exactamente los dos archivos.
+2. `check-guardrails.sh` y `check-doc-privacy.sh` limpios.
+3. CI de la PR en verde en una misma ejecución, con §2.2 aplicado: `ios` (0 omitidas, 111 unitarias de infraestructura, 65 de integración, 8 de interfaz), `windows` y el trabajo nuevo de R3/R4.
+4. Ninguna protección, secreto, variable ni configuración de Firebase cambia. `APPLE_UPLOAD_ENABLED=false`.
+
+**Después:** PR hacia `sprint/001-c-first-connection`, revisión de LF’AZ y fusión con un commit de fusión. `main` no se toca. Q3b y Q4 siguen sin autorizar.
 
 ## 5. Pruebas mínimas de regresión
 

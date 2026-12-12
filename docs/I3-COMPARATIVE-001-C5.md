@@ -1237,3 +1237,40 @@ Total de `QSymInfrastructureTests`: 108 + 3 = 111.
 ### 22.3 Ejecución
 
 Una ejecución completa con `ios` y `windows`, los trabajos obligatorios de la CI. Las baterías de investigación no se repiten: cumplieron su objetivo en 48925307667 (§21.5) y estos cambios solo afectan a pruebas unitarias, que se ejecutan en `ios`. Las suites de R3/R4 y las de carga no cambian.
+
+### 22.4 Resultados de la ejecución 48978814569 (`d8fe7f1`)
+
+**Conclusión: éxito**, en el primer intento y sin relanzar. Los dos trabajos obligatorios terminan en verde; el de investigación se omite por diseño (§22.3).
+
+| Trabajo | Resultado |
+|---|---|
+| `windows` | Éxito |
+| `ios` | **Éxito.** `QSYM_REQUIRE_NO_SKIPS=1`, 0 omitidas. Unitarias 12 + 30 + 37 + **111** + 6 + 39; integración 65/65; interfaz 8/8 sin reinicios del ejecutor; guardrails, dependencias, SDK enlazados, distribución, configuración de release, procedimiento de despliegue, reglas de C0 y *smoke* en verde |
+
+**I-9 (D1–D3), una ejecución cada una:**
+- **D1:** 20 llamadas a `store`, 20 en el servidor, 20 temporizadores armados y ninguno vencido; `attempts` 20, `alreadyStored` 0.
+- **D2:** 21 llamadas (la del motor detenido, por diseño), 20 en el servidor. El motor «después» tiene `attempts` 20, `alreadyStored` 0 y `timeouts` 0. El store tardío del motor detenido se deduplica y el estado del nuevo no cambia.
+- **D3:** 21 llamadas (exactamente una de más, la del MessageID afectado), 20 en el servidor. `timeouts` 1, `alreadyStored` 1, `lateReceipts` 1.
+- En las tres pasan las comprobaciones de orden, cuerpos, outbox, disco y transiciones.
+
+**I-10:** `foreignNeverSent` pasa con la espera por eventos y las comprobaciones de aislamiento añadidas.
+
+**I-6:** las 3 originales convertidas y las 7 deterministas pasan. Ninguna clasificación con documento duplicado ni salida de `sent`.
+
+**I-13:** `test00_DiagnosticsScreen` pasa (54,5 s). Sin reaparición, lo que no la resuelve (§2.2 del plan).
+
+Ninguna incidencia aceptada reaparece en esta ejecución. Su ausencia no las declara resueltas.
+
+### 22.5 Cumplimiento de los criterios vigentes
+
+| Criterio (plan §2.1, §2.2 y §4) | Estado |
+|---|---|
+| CI completa en verde en una misma ejecución, sin relanzar | Sí: 48978814569 |
+| `QSYM_REQUIRE_NO_SKIPS=1` y controles existentes | Sí: 0 omitidas; ningún control cambiado |
+| I-8 y patrón en la lista de conversaciones | E1 (aceptado); E2 llega con la integración |
+| I-6 | Condición satisfecha (LF’AZ, §22.1) |
+| I-9 | D1–D3 en verde: el elemento de más en `storeCalls` no afecta al orden, a la integridad, a la entrega ni a la deduplicación en los tres escenarios. Su paso a no bloqueante corresponde a LF’AZ |
+| I-3/I-11 | Validación experimental conservada: R3 × 5, R4 y R1–R7 en 48925307667 (§21.5); los sockets BSD no cambian desde entonces |
+| Producción | Solo los dos archivos autorizados (`FirestoreMessageRepository.swift`, `FirestoreConversationRepository.swift`) |
+
+Con esto se presenta la propuesta definitiva de integración en el plan, §4.1. No se ha creado ninguna rama de integración.
