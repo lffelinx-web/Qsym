@@ -1177,4 +1177,38 @@ Una sola ejecución completa, autorizada, sobre el commit con estos cambios. Tra
 
 **Controles.** En `i8lista`, las ejecuciones de la variante anterior se registran como `rc_control` y su veredicto es aparte: «bloqueo reproducido (esperado)» o «NO reproducido». No cuentan como fallo del trabajo ni como aceptación. Si la variante anterior no se bloquea en ninguna repetición, el trabajo falla (`rc=94`), porque la prueba no habría demostrado que discrimina. Un fallo de la variante corregida, o una ejecución incompleta, colgada u omitida, cuenta siempre como fallo.
 
-Los resultados se añadirán en §21.5.
+Los resultados están en §21.5.
+
+### 21.5 Resultados de la ejecución 48925307667 (`700c83d`)
+
+**Conclusión: fallo.** Fallan `ios` (una prueba de interfaz) e `i6` (1 de 30). `base`, `i8lista` y `windows` terminan en verde. No se relanza.
+
+| Trabajo | Resultado |
+|---|---|
+| `windows` | Éxito |
+| `ios` | **Fallo.** 0 omitidas. Unitarias 108/108 (incluidas las 3 originales de I-6 convertidas y las 7 deterministas). Integración 65/65. Interfaz: falla `test00_DiagnosticsScreen` (I-13, abajo); las otras 7 pasan |
+| `i6` | **Fallo.** 29/30 repeticiones con 108/108. En i6-3, 1 incidencia en `foreignNeverSent` (I-10, abajo) |
+| `base` | Éxito. Verificador conforme (R3/R4 compiladas). R1–R7 en verde, R3 × 5 en verde, R4 en verde, red 10/10 y persistencia 10/10 |
+| `i8lista` | Éxito. Corregida 3/3; control: bloqueo reproducido en 2 de 3 |
+
+**I-6: validación de la corrección de §21.1 y de `5fd7e18`.** En las 31 ejecuciones de `QSymInfrastructureTests` de esta ejecución (1 en `ios`, 30 en `i6`), las 3 pruebas convertidas y las 7 deterministas pasan siempre. Ninguna incidencia en `SyncEngineTests` salvo la de I-10. Clasificaciones: ningún documento duplicado y ninguna salida de `sent` en ninguna. «Intento adicional=sí» aparece solo en los escenarios que lo construyen por diseño (tiempo límite vencido con recibo tardío). Excesos del planificador observados con carga alta (loadavg de 1 min hasta 305). Con esto se cumple la condición de §2.1 del plan para una causa en la infraestructura de pruebas: corrección aplicada, deterministas y originales en verde en la misma ejecución. **La explicación de la llamada de más histórica sigue sin demostrarse retrospectivamente.** El cierre de I-6 corresponde a LF’AZ.
+
+**I-3/I-11: R3 × 5 (200 creaciones, límite original de 5 s).**
+
+| Rep. | Errores | Creación p50 / p95 / máx (ms) | Espera del planificador p95 (ms) | Vivos al cerrar | loadavg 1 min antes |
+|---|---|---|---|---|---|
+| R3-1 | 0 | 3386 / 3736 / 3777 | 3727 | 0 | 375,5 |
+| R3-2 | 0 | 1607 / 1675 / 1838 | 1667 | 0 | 332,5 |
+| R3-3 | 0 | 114 / 122 / 125 | 118 | 0 | 238,9 |
+| R3-4 | 0 | 298 / 307 / 311 | 304 | 0 | 168,3 |
+| R3-5 | 0 | 264 / 269 / 272 | 266 | 0 | 180,0 |
+
+Las cinco cumplen. La señal `.ready` llega en ≤ 13 ms; casi todo el tiempo de creación es espera del planificador. En R3-1 el máximo (3777 ms) queda a 1,2 s del límite, con la carga más alta del trabajo. Resto: R1 rechazada a los 5033 ms con la compuerta retenida (esperado); R1b creada a los 1554 ms; R2 cerrada en 52 ms; R4 100 ciclos, 0 fallos, reapertura máx 199 ms, 0 vivos; R5 1 MiB idéntico; R6 0 vivos; R7 una resolución por ronda. Red 10/10 y persistencia 10/10 sin incidencias.
+
+**Patrón de I-8 (`i8lista`).** Corregida 3/3: 120 ciclos cada una, B = 201/201, A = 1, cancelación p95 0,41–0,59 ms (máx 13,4 ms), liberación completa. Control (variante anterior): bloqueada en anterior-2 (ciclo 101) y anterior-3 (ciclo 0), rc_control 65; **no se bloqueó en anterior-1** (120 ciclos completos). Veredicto del control: «bloqueo reproducido en 2 de 3», suficiente para demostrar que la prueba discrimina. El control no se cuenta como aceptación ni como fallo.
+
+**I-10 (2.ª aparición).** i6-3, `foreignNeverSent` (`SyncEngineTests.swift:351`): tras la pausa fija de 200 ms, `storeCalls` vacío; se esperaba el mensaje propio. Misma firma que en 48833534518. `ignoredForeign >= 1` sí se cumplió y `storeCalls` no contenía el mensaje ajeno: la propiedad de aislamiento se mantuvo. La prueba termina antes de que se pueda ver si el mensaje propio llegó a enviarse, así que no hay evidencia de entrega ni de pérdida. loadavg de 1 min antes, 145,7. Sin causa atribuida.
+
+**I-13 (nueva).** `ios`, `test00_DiagnosticsScreen` (`QSymUITests.swift:125`): tras relanzar la app, «Failed to get matching snapshots: Timed out while evaluating UI query» esperando `diagSessionID`. La consulta se reintentó a los 73,9 s y el elemento existía. Las comprobaciones siguientes de la misma prueba pasaron: «Restaurada del llavero» y la misma huella tras relanzar. El ejecutor de pruebas de interfaz se reinició después y las otras 7 pasaron. Es la misma prueba que I-4 e I-12, con otro síntoma (consulta de accesibilidad, no captura de pantalla); no se le atribuye la misma causa.
+
+**Regla de §2.2 del plan.** I-10 tiene su misma firma. I-13 es de la familia de I-4/I-5/I-12, pero con una firma distinta. Por eso la excepción de un relanzamiento no queda clara para esta ejecución y, además, LF’AZ indicó no relanzar automáticamente. No se relanza.
