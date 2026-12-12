@@ -151,3 +151,59 @@ Ninguna reversión toca secretos, variables ni las etiquetas `identity-preview/v
 - **Alcance:** es una pista, no una conclusión. No se atribuye todavía al entorno.
 
 La investigación de I-1, I-2 e I-3 sigue siendo **obligatoria antes de Q4**.
+
+## 9. Procedimiento definitivo (C5, tras la integración de la PR #4)
+
+> **Estado:** scripts ampliados para P4 y P5 (autorizado por LF’AZ). **Protecciones no aplicadas**: nada de
+> GitHub ha cambiado. La aplicación la realiza LF’AZ personalmente desde Windows. Q4 sigue sin autorización.
+
+### 9.1 Cambios en los scripts
+
+| Script | Cambio |
+| --- | --- |
+| `verify-protections.sh` | Con `QSYM_TAG_PREFIX=first-connection` comprueba también **P4** (ruleset «ramas sprint: sin borrado ni reescritura»: `refs/heads/sprint/**`, `deletion` y `non_fast_forward`, sin bypass y sin exclusiones) y **P5** (permisos de Actions `true/all/true`: habilitado, todas las acciones, fijación por SHA obligatoria). Exige además que el número de correctas sea exactamente el esperado |
+| `Set-QSymFirstConnectionProtections.ps1` | Opciones `-SprintBranches` (P4) y `-RequireShaPinning` (P5). Sin `-Apply` solo muestra el plan. P5 conserva `enabled` y `allowed_actions` y se detiene si Actions no está habilitado. Sigue deteniéndose si `APPLE_UPLOAD_ENABLED` no es `false` y no carga secretos |
+
+### 9.2 Número de comprobaciones esperadas
+
+| Modo | Esperadas | Desglose |
+| --- | --- | --- |
+| `identity-preview` (estado actual, F1) | **14** | 8 del entorno · 3 rulesets (2 de `identity-preview` y el de `main`) · 2 de detalle de `main` · `distribute.yml` en `main` |
+| `first-connection` (tras Q3b) | **18** | las 14 · P1 y P2 (2 rulesets) · P4 (1 ruleset) · P5 (1). P3 se comprueba en la n.º 2, que pasa a exigir `tag:first-connection/v*` |
+| Con `--dispatch` | +1 | No se usa en Q3b: lanzaría `distribute.yml` |
+
+**Lectura previa, sin cambios (2026-12-12):**
+- `identity-preview`: **14/14**.
+- `first-connection`: **13/18**. Fallan exactamente P1, P2, P3 (comprobación 2), P4 y P5.
+- Plan del script con `-SprintBranches -RequireShaPinning`: los seis pasos previstos, sin cambios.
+- Comprobado antes de proponer P5: las 8 ramas remotas usan solo `actions/checkout` y `actions/upload-artifact`, fijadas por SHA.
+
+### 9.3 Aplicación (LF’AZ, en la estación Windows, desde la raíz del repositorio actualizado)
+
+1. Lectura previa: `QSYM_EXPECT_SECRETS=7 bash scripts/github/verify-protections.sh` → **14/14**.
+2. Plan: `powershell -ExecutionPolicy Bypass -File scripts\github\Set-QSymFirstConnectionProtections.ps1 -SprintBranches -RequireShaPinning`.
+   Deben aparecer los seis pasos: P1, P2, P3 (añadir), P3 (retirar), P4 y P5.
+3. Aplicar: el mismo comando con `-Apply`. Orden interno: P1 → P2 → P3 (añadir) → P3 (retirar) → P4 → P5.
+   Si un paso falla, el script se detiene y los siguientes no se aplican. Se corrige y se vuelve a ejecutar:
+   lo que ya existe no se duplica.
+4. Verificación: `QSYM_TAG_PREFIX=first-connection QSYM_EXPECT_SECRETS=7 bash scripts/github/verify-protections.sh` → **18/18**.
+5. Se comprueba que no cambiaron los siete secretos, el revisor obligatorio, `can_admins_bypass=false` ni
+   `APPLE_UPLOAD_ENABLED=false`. Todos están incluidos en las 18 comprobaciones.
+6. La siguiente ejecución de la CI en First Connection confirma que P5 no afecta a los workflows.
+
+### 9.4 Reversión (LF’AZ, con la cuenta propietaria)
+
+Se listan los identificadores sin modificar nada:
+- rulesets: `gh api repos/lffelinx-web/Qsym/rulesets --jq '.[] | [.id, .name] | @tsv'`;
+- políticas del entorno: `gh api repos/lffelinx-web/Qsym/environments/testflight/deployment-branch-policies --jq '.branch_policies[] | [.id, .type, .name] | @tsv'`.
+
+| Protección | Reversión |
+| --- | --- |
+| P5 | `gh api --method PUT repos/lffelinx-web/Qsym/actions/permissions -F enabled=true -f allowed_actions=all -F sha_pinning_required=false` |
+| P4 | `gh api --method DELETE repos/lffelinx-web/Qsym/rulesets/<id de «ramas sprint: sin borrado ni reescritura»>` |
+| P3 | **Primero** `gh api --method POST repos/lffelinx-web/Qsym/environments/testflight/deployment-branch-policies -f name='identity-preview/v*' -f type=tag`; **después** `gh api --method DELETE repos/lffelinx-web/Qsym/environments/testflight/deployment-branch-policies/<id de tag:first-connection/v*>`. El entorno nunca queda sin política |
+| P1 y P2 | `gh api --method DELETE repos/lffelinx-web/Qsym/rulesets/<id>` de cada ruleset `first-connection` |
+
+- **Orden de reversión:** el inverso al de aplicación, P5 → P4 → P3 → P2 → P1. Se puede revertir una sola protección.
+- **Verificación tras revertirlo todo:** `QSYM_EXPECT_SECRETS=7 bash scripts/github/verify-protections.sh` → **14/14**.
+- Ninguna reversión toca secretos, variables ni las etiquetas `identity-preview/v1…v7`.
