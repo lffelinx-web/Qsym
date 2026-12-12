@@ -3,7 +3,9 @@
 # Lo ejecuta LF’AZ (cuenta propietaria lffelinx-web), y solo con autorización expresa:
 #   powershell -ExecutionPolicy Bypass -File scripts\github\Set-QSymFirstConnectionProtections.ps1          (plan)
 #   powershell -ExecutionPolicy Bypass -File scripts\github\Set-QSymFirstConnectionProtections.ps1 -Apply   (aplicar)
+#   … -SprintBranches -RequireShaPinning   (Q3b: añade P4 y P5, en plan o con -Apply)
 # Después: QSYM_TAG_PREFIX=first-connection QSYM_EXPECT_SECRETS=7 bash scripts/github/verify-protections.sh
+#   (esperado: 18 correctas, 0 fallidas)
 #
 # Equivalencia con Set-QSymProtections.ps1 (identity-preview/v*):
 #   1. Ruleset «first-connection tags: inmutables»: update, deletion, non_fast_forward; sin bypass.
@@ -11,9 +13,13 @@
 #   3. Entorno «testflight»: la única política de referencias pasa a ser tag:first-connection/v*.
 #      Se retira tag:identity-preview/v* del entorno (no las etiquetas: v1…v7 siguen inmutables
 #      por sus rulesets, que no se tocan). Revisor, bypass, secretos y variables no cambian.
+#   4. (-SprintBranches, P4) Ruleset «ramas sprint: sin borrado ni reescritura»: refs/heads/sprint/**;
+#      deletion y non_fast_forward; sin bypass.
+#   5. (-RequireShaPinning, P5) Actions: sha_pinning_required=true. Se conservan enabled y
+#      allowed_actions tal como están; se detiene si Actions no está habilitado.
 # NO carga secretos ni toca APPLE_UPLOAD_ENABLED, que sigue en false.
 [CmdletBinding()]
-param([switch]$Apply)
+param([switch]$Apply, [switch]$SprintBranches, [switch]$RequireShaPinning)
 $ErrorActionPreference = 'Stop'
 $Repo = 'lffelinx-web/Qsym'
 $Prefix = 'first-connection'
@@ -74,6 +80,35 @@ foreach ($p in $policies) {
             & $gh api --method DELETE "repos/$Repo/environments/testflight/deployment-branch-policies/$id" | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "No se pudo retirar la política $name" } }
     } elseif ($name -ne "tag:$Prefix/v*") { Write-Warning "Política adicional en el entorno: $name (revísala)" }
+}
+
+# 4. P4: ramas sprint/** sin borrado ni reescritura (sin bypass).
+if ($SprintBranches) {
+    $sprintName = 'ramas sprint: sin borrado ni reescritura'
+    if (-not ($existing -contains $sprintName)) {
+        Step "Ruleset «$sprintName»" {
+            Invoke-GhJson POST "repos/$Repo/rulesets" @{
+                name = $sprintName; target = 'branch'; enforcement = 'active'
+                conditions = @{ ref_name = @{ include = @('refs/heads/sprint/**'); exclude = @() } }
+                rules = @(@{ type = 'deletion' }, @{ type = 'non_fast_forward' })
+                bypass_actors = @()
+            } | Out-Null }
+    } else { Write-Output "= Ya existe «$sprintName»" }
+}
+
+# 5. P5: fijación obligatoria de acciones por SHA. Se conservan enabled y allowed_actions.
+if ($RequireShaPinning) {
+    $perm = & $gh api "repos/$Repo/actions/permissions" --jq '[.enabled, .allowed_actions, .sha_pinning_required] | @tsv'
+    if ($LASTEXITCODE -ne 0) { throw 'No se pudieron leer los permisos de Actions.' }
+    $enabled, $allowed, $pinned = $perm -split "`t"
+    if ($enabled -ne 'true') { throw "Actions no está habilitado ($perm): se detiene sin cambiar nada." }
+    if ($pinned -eq 'true') { Write-Output '= Ya es obligatoria la fijación de acciones por SHA' }
+    else {
+        Step "Actions: fijación de acciones por SHA obligatoria (allowed_actions=$allowed se conserva)" {
+            Invoke-GhJson PUT "repos/$Repo/actions/permissions" @{
+                enabled = $true; allowed_actions = $allowed; sha_pinning_required = $true
+            } | Out-Null }
+    }
 }
 if ($Apply) { Write-Output 'Aplicado. Verifica con: QSYM_TAG_PREFIX=first-connection QSYM_EXPECT_SECRETS=7 bash scripts/github/verify-protections.sh' }
 else { Write-Output 'Plan mostrado; no se ha cambiado nada. Para aplicarlo, con autorización: -Apply' }

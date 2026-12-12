@@ -5,6 +5,9 @@
 # Uso: bash scripts/github/verify-protections.sh [--dispatch]
 #      QSYM_EXPECT_SECRETS=7 bash scripts/github/verify-protections.sh   (con los siete secretos de la firma local)
 #      QSYM_TAG_PREFIX=first-connection …   (tras aplicar Set-QSymFirstConnectionProtections.ps1, C5)
+# Comprobaciones esperadas (sin --dispatch; con --dispatch, una más):
+#   identity-preview (F1):   14 (8 del entorno, 3 rulesets, 2 de detalle de main, distribute.yml)
+#   first-connection (Q3b):  18 (las 14, más P1 y P2, más P4 «ramas sprint» y P5 «fijación por SHA»)
 set -uo pipefail
 R=lffelinx-web/Qsym
 pass=0; fail=0
@@ -55,6 +58,12 @@ check_ruleset "identity-preview tags: creación" "tag/active/refs/tags/identity-
 if [[ "$TAGP" == first-connection ]]; then
   check_ruleset "first-connection tags: inmutables" "tag/active/refs/tags/first-connection/v*" "deletion,non_fast_forward,update" ""
   check_ruleset "first-connection tags: creación" "tag/active/refs/tags/first-connection/v*" "creation" "RepositoryRole:5"
+  # P4 (Q3b): las ramas sprint/** no se pueden borrar ni reescribir; sin bypass.
+  check_ruleset "ramas sprint: sin borrado ni reescritura" "branch/active/refs/heads/sprint/**" "deletion,non_fast_forward" ""
+  # P5 (Q3b): Actions habilitado para todas las acciones, con la fijación por SHA obligatoria.
+  pin=$(q "repos/$R/actions/permissions" '"\(.enabled)/\(.allowed_actions)/\(.sha_pinning_required)"')
+  [[ "$pin" == "true/all/true" ]] && ok "P5. Actions: fijación de acciones por SHA obligatoria ($pin)" \
+    || bad "P5. Permisos de Actions: «${pin}» (esperado true/all/true)"
 fi
 check_ruleset "Protección de main" "branch/active/refs/heads/main" "deletion,non_fast_forward,pull_request,required_status_checks" ""
 
@@ -69,7 +78,7 @@ if [[ -n "$main_id" ]]; then
   [[ "$sc" == "true/Build & Test (iOS Simulator)@15368" ]] \
     && ok "4b. main: exige «Build & Test (iOS Simulator)» de GitHub Actions, rama actualizada" || bad "4b. Checks exigidos inesperados: $sc"
 fi
-for n in "identity-preview tags: inmutables" "identity-preview tags: creación" "first-connection tags: inmutables" "first-connection tags: creación" "Protección de main"; do
+for n in "identity-preview tags: inmutables" "identity-preview tags: creación" "first-connection tags: inmutables" "first-connection tags: creación" "ramas sprint: sin borrado ni reescritura" "Protección de main"; do
   id=$(q "repos/$R/rulesets" ".[] | select(.name == \"$n\") | .id")
   [[ -n "$id" ]] || continue
   [[ "$(q "repos/$R/rulesets/$id" '.conditions.ref_name.exclude | length')" == 0 ]] || bad "4c. «${n}» tiene exclusiones"
@@ -105,5 +114,7 @@ if [[ "${1:-}" == "--dispatch" ]]; then
     bad "5. No se pudo lanzar distribute.yml (¿está en main?)"
   fi
 fi
-echo "Resultado: $pass correctas, $fail fallidas"
-[[ $fail -eq 0 ]]
+expected=14; [[ "$TAGP" == first-connection ]] && expected=18
+[[ "${1:-}" == "--dispatch" ]] && expected=$((expected+1))
+echo "Resultado: $pass correctas, $fail fallidas (esperadas $expected correctas con ${TAGP})"
+[[ $fail -eq 0 && $pass -eq $expected ]]
