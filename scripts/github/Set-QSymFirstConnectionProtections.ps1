@@ -29,7 +29,8 @@ $gh = (Get-Command gh -ErrorAction Stop).Source
 function Invoke-GhJson([string]$Method, [string]$Path, [hashtable]$Body) {
     $tmp = [IO.Path]::GetTempFileName()
     try {
-        $Body | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $tmp -Encoding Ascii
+        # UTF-8 sin BOM (Q3b-1): con -Encoding Ascii, «creación» se enviaba como «creaci?n».
+        [IO.File]::WriteAllText($tmp, ($Body | ConvertTo-Json -Depth 10), (New-Object Text.UTF8Encoding($false)))
         $out = & $gh api --method $Method $Path --input $tmp
         if ($LASTEXITCODE -ne 0) { throw "Falló $Method $Path" }
         return $out
