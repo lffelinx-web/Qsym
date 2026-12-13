@@ -5,7 +5,7 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\github\Set-QSymFirstConnectionProtections.ps1 -Apply   (aplicar)
 #   … -SprintBranches -RequireShaPinning   (Q3b: añade P4 y P5, en plan o con -Apply)
 # Después: QSYM_TAG_PREFIX=first-connection QSYM_EXPECT_SECRETS=7 bash scripts/github/verify-protections.sh
-#   (esperado: 18 correctas, 0 fallidas)
+#   (esperado: 19 correctas, 0 fallidas; 18 antes de Q4-1)
 #
 # Equivalencia con Set-QSymProtections.ps1 (identity-preview/v*):
 #   1. Ruleset «first-connection tags: inmutables»: update, deletion, non_fast_forward; sin bypass.

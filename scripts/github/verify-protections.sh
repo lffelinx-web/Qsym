@@ -7,7 +7,7 @@
 #      QSYM_TAG_PREFIX=first-connection …   (tras aplicar Set-QSymFirstConnectionProtections.ps1, C5)
 # Comprobaciones esperadas (sin --dispatch; con --dispatch, una más):
 #   identity-preview (F1):   14 (8 del entorno, 3 rulesets, 2 de detalle de main, distribute.yml)
-#   first-connection (Q3b):  18 (las 14, más P1 y P2, más P4 «ramas sprint» y P5 «fijación por SHA»)
+#   first-connection (Q3b):  19 (las 14, más P1 y P2, P4 «ramas sprint», P5 «fijación por SHA» y Q4-1 «sin variables de repositorio»)
 set -uo pipefail
 R=lffelinx-web/Qsym
 pass=0; fail=0
@@ -41,6 +41,12 @@ if gh api "repos/$R/environments/testflight" >/dev/null 2>&1; then
     && ok "3b. Variables: $vars" || bad "3b. Variables: «${vars}»"
 else
   bad "1. El entorno testflight no existe"
+fi
+# Q4-1 (C5): ninguna variable a nivel de repositorio. La del entorno testflight tiene precedencia,
+# pero una APPLE_UPLOAD_ENABLED de repositorio (incidente Q4-1) no debe existir.
+if [[ "$TAGP" == first-connection ]]; then
+  rvars=$(q "repos/$R/actions/variables" '.total_count')
+  [[ "$rvars" == 0 ]] && ok "3c. Variables de repositorio: 0" || bad "3c. Variables de repositorio: «${rvars}» (esperado 0)"
 fi
 
 check_ruleset() { # nombre, objetivo/estado/patrón esperado, reglas esperadas, bypass esperado
@@ -114,7 +120,7 @@ if [[ "${1:-}" == "--dispatch" ]]; then
     bad "5. No se pudo lanzar distribute.yml (¿está en main?)"
   fi
 fi
-expected=14; [[ "$TAGP" == first-connection ]] && expected=18
+expected=14; [[ "$TAGP" == first-connection ]] && expected=19
 [[ "${1:-}" == "--dispatch" ]] && expected=$((expected+1))
 echo "Resultado: $pass correctas, $fail fallidas (esperadas $expected correctas con ${TAGP})"
 [[ $fail -eq 0 && $pass -eq $expected ]]
