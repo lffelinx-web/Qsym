@@ -46,7 +46,7 @@ P1 Publicar reglas (LF’AZ, consola) ──► P2 Humo remoto ──► P3 Buil
 ### P2. Validación remota: pruebas de humo (las ejecuto yo desde la estación Windows)
 
 ```bash
-bash scripts/remote/smoke-test.sh --remote "/c/Users/luisl/Downloads/GoogleService-Info.plist" --expect identity
+bash scripts/remote/smoke-test.sh --remote "$QSYM_PLIST" --expect identity
 ```
 
 - **Qué comprueba:** las 12 comprobaciones de DEPLOYMENT-RULES-PLAN §4, entre ellas:

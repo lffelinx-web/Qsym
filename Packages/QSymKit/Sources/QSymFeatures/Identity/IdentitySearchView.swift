@@ -6,9 +6,12 @@ import SwiftUI
 struct IdentitySearchView: View {
     // @State: el ViewModel sobrevive a los redibujados de la vista padre.
     @State private var viewModel: IdentitySearchViewModel
+    /// Conversaciones de la identidad activa (C1): habilita «Enviar mensaje» en el resultado.
+    private let conversations: ConversationsContext?
 
-    init(viewModel: IdentitySearchViewModel) {
+    init(viewModel: IdentitySearchViewModel, conversations: ConversationsContext? = nil) {
         _viewModel = State(initialValue: viewModel)
+        self.conversations = conversations
     }
 
     var body: some View {
@@ -60,6 +63,7 @@ struct IdentitySearchView: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("searchResult")
+            messageAction(for: profile)
         case .notFound:
             Text("No existe ninguna identidad con ese usuario o ID.")
                 .foregroundStyle(QSymPalette.silver)
@@ -67,6 +71,27 @@ struct IdentitySearchView: View {
         case .invalid(let message), .failed(let message):
             Text(message)
                 .foregroundStyle(QSymPalette.errorRed)
+        }
+    }
+
+    /// «Enviar mensaje»: abre (o crea) la conversación directa. En C1 todavía no se envían mensajes.
+    @ViewBuilder
+    private func messageAction(for profile: IdentityProfile) -> some View {
+        if let conversations {
+            if conversations.canMessage(profile) {
+                NavigationLink {
+                    ConversationView(viewModel: conversations.makeConversation(with: profile))
+                } label: {
+                    Label("Enviar mensaje", systemImage: "bubble.left")
+                }
+                .buttonStyle(QSymPrimaryButtonStyle())
+                .accessibilityIdentifier("sendMessageButton")
+            } else {
+                Text("Es tu propia identidad.")
+                    .font(QSymTypography.caption)
+                    .foregroundStyle(QSymPalette.silver)
+                    .accessibilityIdentifier("searchResultIsSelf")
+            }
         }
     }
 }

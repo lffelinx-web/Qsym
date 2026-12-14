@@ -66,10 +66,10 @@ ajenas están denegados, y un registro parcial es imposible.
 
 | Dato | Valor |
 | --- | --- |
-| Cuenta anónima (Firebase Auth) | UID que empieza por `jlvpXw…` |
+| Cuenta anónima (Firebase Auth) | UID no publicado (dato de la cuenta) |
 | `profiles/ZC6XVV9377MTA61B` | `username: smoke_cq8v9opo`, nombre visible de humo |
 | `usernames/smoke_cq8v9opo` | `qsymId: ZC6XVV9377MTA61B` |
-| `accounts/<UID jlvpXw…>` | `qsymId: ZC6XVV9377MTA61B` (privada) |
+| `accounts/<UID de la cuenta anónima>` | `qsymId: ZC6XVV9377MTA61B` (privada) |
 
 Los identificadores usados en los intentos rechazados (9 y 10) no crearon ningún documento.
 

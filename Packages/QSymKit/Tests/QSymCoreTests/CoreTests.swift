@@ -15,26 +15,13 @@ struct CoreTests {
     func identifiers() {
         #expect(UserID("a") == UserID(rawValue: "a"))
         #expect(UserID("a") != UserID("b"))
-        #expect(MessageID("m1").description == "m1")
+        #expect(ConversationID("c1").description == "c1")
     }
 
-    @Test("Message se codifica y decodifica sin pérdida")
-    func messageRoundTrip() throws {
-        let message = Message(
-            id: MessageID("m1"),
-            conversationID: ConversationID("c1"),
-            senderID: UserID("u1"),
-            body: "Hola",
-            sentAt: Date(timeIntervalSince1970: 1_700_000_000),
-            status: .sent
-        )
-        let data = try JSONEncoder().encode(message)
-        let decoded = try JSONDecoder().decode(Message.self, from: data)
-        #expect(decoded == message)
-    }
-
-    @Test("Los estados de entrega son estables")
-    func deliveryStatuses() {
-        #expect(DeliveryStatus.allCases.map(\.rawValue) == ["pending", "sent", "delivered", "read", "failed"])
+    @Test("UserProfile se codifica y decodifica sin pérdida")
+    func profileRoundTrip() throws {
+        let profile = UserProfile(id: UserID("u1"), displayName: "Ada")
+        let decoded = try JSONDecoder().decode(UserProfile.self, from: JSONEncoder().encode(profile))
+        #expect(decoded == profile)
     }
 }

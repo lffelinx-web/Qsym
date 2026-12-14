@@ -6,15 +6,19 @@ import SwiftUI
 public struct IdentityRootView: View {
     @Bindable private var viewModel: IdentityViewModel
     private let makeSearch: () -> IdentitySearchViewModel
+    private let makeConversations: ((IdentityProfile) -> ConversationsContext)?
     private let status: WelcomeViewModel
+    @Environment(\.scenePhase) private var scenePhase
 
     public init(
         viewModel: IdentityViewModel,
         status: WelcomeViewModel,
+        makeConversations: ((IdentityProfile) -> ConversationsContext)? = nil,
         makeSearch: @escaping () -> IdentitySearchViewModel
     ) {
         self.viewModel = viewModel
         self.status = status
+        self.makeConversations = makeConversations
         self.makeSearch = makeSearch
     }
 
@@ -31,6 +35,11 @@ public struct IdentityRootView: View {
         .task {
             await viewModel.start()
             await status.refreshConnectivity()
+        }
+        // Vuelta a primer plano: se reanudan los mensajes pendientes (SPEC-001-C §6.2).
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active, case .ready(let profile) = viewModel.phase else { return }
+            makeConversations?(profile).resumePending()
         }
     }
 
@@ -54,6 +63,7 @@ public struct IdentityRootView: View {
                 isConfirmedWithServer: viewModel.isConfirmedWithServer,
                 status: status,
                 makeSearch: makeSearch,
+                conversations: makeConversations?(profile),
                 reconnect: { Task { await viewModel.start() } }
             )
         case .unresolved(let message):

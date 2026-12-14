@@ -12,14 +12,6 @@ struct FirebaseEnvironmentTests {
         await #expect(throws: QSymError.self) { try await provider.signOut() }
     }
 
-    @Test("La mensajería no disponible falla explícitamente")
-    func unavailableMessaging() async {
-        let store = UnavailableMessageStore()
-        await #expect(throws: QSymError.notImplemented(feature: "Mensajería")) {
-            try await store.conversations(for: UserID("u"))
-        }
-    }
-
     @Test("El entorno local no configura Firebase")
     func localDoesNotUseFirebase() throws {
         let env = try QSymEnvironment.make(.local)

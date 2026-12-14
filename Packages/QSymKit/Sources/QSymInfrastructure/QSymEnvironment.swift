@@ -10,8 +10,12 @@ public struct QSymEnvironment: Sendable {
     public let backendDescription: String
     public let identityRepository: any IdentityRepository
     public let identity: any IdentityProviding
+    /// Conversaciones directas (SPEC-001-C, C1).
     public let conversations: any ConversationRepository
+    /// Mensajes en tiempo real (SPEC-001-C, C2).
     public let messages: any MessageRepository
+    /// Outbox, caché propia y motor de envío, uno por identidad (SPEC-001-C, C3).
+    public let messaging: MessagingSessions
     /// `nil` en el entorno local (no hay red que comprobar).
     public let connectivity: (any ConnectivityChecking)?
     /// Diagnóstico interno (F0). Nunca escribe en Firestore.
@@ -24,6 +28,7 @@ public struct QSymEnvironment: Sendable {
         identity: any IdentityProviding,
         conversations: any ConversationRepository,
         messages: any MessageRepository,
+        messaging: MessagingSessions? = nil,
         connectivity: (any ConnectivityChecking)? = nil,
         diagnostics: any DiagnosticsProviding = LocalDiagnostics()
     ) {
@@ -33,20 +38,23 @@ public struct QSymEnvironment: Sendable {
         self.identity = identity
         self.conversations = conversations
         self.messages = messages
+        self.messaging = messaging ?? .inMemory(repository: messages)
         self.connectivity = connectivity
         self.diagnostics = diagnostics
     }
 
     /// Entorno local: sin red, sin credenciales, sin persistencia.
     public static func local() -> QSymEnvironment {
-        let store = InMemoryMessageStore()
         let identities = InMemoryIdentityRepository()
+        let conversations = InMemoryConversationRepository { id in
+            (try? await identities.lookup(.qsymID(id))) != nil
+        }
         return QSymEnvironment(
             backend: .local,
             identityRepository: identities,
             identity: IdentitySessionProvider(repository: identities),
-            conversations: store,
-            messages: store
+            conversations: conversations,
+            messages: InMemoryMessageRepository(conversationExists: { [conversations] id in conversations.exists(id) })
         )
     }
 
@@ -58,15 +66,16 @@ public struct QSymEnvironment: Sendable {
             return local()
         case .emulator, .remote:
             let services = try FirebaseBootstrap.configure(environment)
-            let unavailable = UnavailableMessageStore()
             let identities = ResilientIdentityRepository(base: FirebaseIdentityRepository(services: services))
+            let messageRepository = FirestoreMessageRepository(services: services)
             return QSymEnvironment(
                 backend: .firebase,
                 backendDescription: environment.displayName,
                 identityRepository: identities,
                 identity: IdentitySessionProvider(repository: identities),
-                conversations: unavailable,
-                messages: unavailable,
+                conversations: FirestoreConversationRepository(services: services),
+                messages: messageRepository,
+                messaging: .onDisk(repository: messageRepository),
                 connectivity: FirestoreConnectivityProbe(services: services),
                 diagnostics: FirebaseDiagnostics(services: services, backend: environment.displayName)
             )

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Archiva, firma, verifica y valida con Apple QSym 0.1.0 — Identity Preview.
+# Archiva, firma, verifica y valida con Apple QSym (desde C5: 0.2.0 — First Connection).
 #
 # Firma (SIGNING_MODE):
 #   local (por defecto, aprobada por LF'AZ tras el informe F0 §12): certificado Apple Distribution
@@ -103,16 +103,16 @@ build_ipa() {
     -destination "generic/platform=iOS" -archivePath "$dir/QSym.xcarchive" \
     -derivedDataPath "build/DistDerivedData-$name" "${strict[@]}" \
     DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" QSYM_DIAGNOSTICS="$diag" "$@" \
-    >"$report/archive-$name.log" 2>&1 || { tail -40 "$report/archive-$name.log" | "$REDACT"; echo "::error::Archivado «$name» fallido."; return 1; }
+    >"$report/archive-$name.log" 2>&1 || { tail -40 "$report/archive-$name.log" | "$REDACT"; echo "::error::Archivado «${name}» fallido."; return 1; }
   # Firma de los binarios EN EL ARCHIVO (antes de exportar): solo informe.
   "$INSPECT" "$dir/QSym.xcarchive/Products/Applications/QSym.app" report 2>&1 | "$REDACT" >"$report/archive-signatures-$name.txt"
   xcodebuild -exportArchive -archivePath "$dir/QSym.xcarchive" -exportPath "$dir/export" \
     -exportOptionsPlist "$SESSION/ExportOptions.plist" ${EXPORT_AUTH[@]+"${EXPORT_AUTH[@]}"} \
-    >"$report/export-$name.log" 2>&1 || { tail -40 "$report/export-$name.log" | "$REDACT"; echo "::error::Exportación «$name» fallida."; return 1; }
+    >"$report/export-$name.log" 2>&1 || { tail -40 "$report/export-$name.log" | "$REDACT"; echo "::error::Exportación «${name}» fallida."; return 1; }
   # Los registros detallados de distribución de Xcode (.xcdistributionlogs) NO se publican nunca:
   # contienen el nombre del titular en formas que ningún filtro genérico garantiza (p. ej., como
   # nombre del equipo). Se descartan con el directorio temporal del trabajo.
-  [[ -f "$dir/export/QSym.ipa" ]] || { echo "::error::No se generó el IPA «$name»."; return 1; }
+  [[ -f "$dir/export/QSym.ipa" ]] || { echo "::error::No se generó el IPA «${name}»."; return 1; }
   # Extracción con ditto (herramienta de Apple, conserva el formato del paquete).
   ditto -x -k "$dir/export/QSym.ipa" "$dir/ipa"
 }
@@ -139,9 +139,9 @@ fail=0
 expect() { local got; got=$(pb "$1" "$3"); if [[ "$got" == "$2" ]]; then echo "✅ $1 = $got"; else echo "❌ $1 = $got (esperado $2)"; fail=1; fi; }
 set +e
 {
-  echo "QSym 0.1.0 — Identity Preview · variante $VARIANT · compilación $BUILD_NUMBER · firma $mode · commit ${GITHUB_SHA:-local}"
+  echo "QSym 0.2.0 — First Connection · variante $VARIANT · compilación $BUILD_NUMBER · firma $mode · commit ${GITHUB_SHA:-local}"
   expect CFBundleIdentifier "$BUNDLE_ID" "$app/Info.plist"
-  expect CFBundleShortVersionString 0.1.0 "$app/Info.plist"
+  expect CFBundleShortVersionString 0.2.0 "$app/Info.plist"
   expect CFBundleVersion "$BUILD_NUMBER" "$app/Info.plist"
   expect MinimumOSVersion 26.0 "$app/Info.plist"
   expect QSymBackend remote "$app/Info.plist"
@@ -172,7 +172,7 @@ if validate_ipa "$IPA" "$report/validation.log"; then validated=true; echo "✅ 
 else validated=false; fi
 cat >"$report/manifest.json" <<JSON
 {"source_sha":"${GITHUB_SHA:-local}","ref":"${GITHUB_REF:-local}","team_id":"$APPLE_TEAM_ID","bundle_id":"$BUNDLE_ID",
- "version":"0.1.0","build":"$BUILD_NUMBER","variant":"$VARIANT","ipa_sha256":"$sha","run_id":"${GITHUB_RUN_ID:-local}",
+ "version":"0.2.0","build":"$BUILD_NUMBER","variant":"$VARIANT","ipa_sha256":"$sha","run_id":"${GITHUB_RUN_ID:-local}",
  "signing_mode":"$mode","signing":"$signing_desc","apple_validation":$validated,
  "internal_only_requested":true,"uploaded":false}
 JSON

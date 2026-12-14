@@ -1,4 +1,5 @@
-# Distribución interna de QSym 0.1.0 — Identity Preview (TestFlight).
+# Distribución interna de QSym (TestFlight). Desde C5: 0.2.0 — First Connection, etiquetas first-connection/vN.
+# Las builds 0.1.0 (identity-preview/vN) se rehacen, si hiciera falta, con el workflow de su propia etiqueta.
 #
 # Firma LOCAL (aprobada por LF’AZ tras el informe F0 §12): certificado Apple Distribution del equipo en un
 # llavero temporal del runner y perfil App Store de com.lfaz.qsym preparado con la API de App Store Connect
@@ -8,7 +9,7 @@
 # Variables del entorno: APPLE_SIGNING_ENABLED, APPLE_UPLOAD_ENABLED.
 #
 # Barreras:
-# - Solo manual y solo desde etiquetas identity-preview/vN cuyo commit tenga la CI en verde.
+# - Solo manual y solo desde etiquetas first-connection/vN cuyo commit tenga la CI en verde.
 # - Entorno «testflight» con revisor obligatorio y restringido a esas etiquetas.
 # - Firma solo con APPLE_SIGNING_ENABLED=true; subida solo con APPLE_UPLOAD_ENABLED=true
 #   **y** authorization=UPLOAD_INTERNAL_TESTFLIGHT.
@@ -52,11 +53,13 @@ env:
   DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
 
 jobs:
-  identity-preview:
-    name: QSym 0.1.0 — Identity Preview
-    # Solo etiquetas identity-preview/vN (nunca ramas). El entorno «testflight» debe además
-    # restringirse a ese patrón (docs/GITHUB-PROTECTION-SETUP.md); esta condición es la segunda barrera.
-    if: github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/identity-preview/v')
+  first-connection:
+    name: QSym 0.2.0 — First Connection
+    # Solo etiquetas first-connection/vN (nunca ramas). El entorno «testflight» debe además
+    # restringirse a ese patrón (docs/Q0-RESULTS-001-C5.md, protecciones propuestas); esta condición
+    # es la segunda barrera. Mientras el entorno solo admita identity-preview/v*, GitHub rechaza
+    # cualquier ejecución desde first-connection/v* antes de entregar un solo secreto.
+    if: github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/first-connection/v')
     runs-on: macos-26
     timeout-minutes: 100
     environment: testflight
@@ -140,7 +143,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: qsym-identity-preview-report-${{ github.run_id }}
+          name: qsym-first-connection-report-${{ github.run_id }}
           path: build/dist/report/
           if-no-files-found: warn
           retention-days: 30

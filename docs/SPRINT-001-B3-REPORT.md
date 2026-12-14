@@ -38,7 +38,7 @@
 `QSymUITests.test01_IdentityPersistsAcrossRealRelaunches` **cierra y relanza la app 6 veces** con `XCUIApplication.terminate()` y `launch()`: son procesos distintos. Además verifica el emulador directamente por REST (`Bearer owner`):
 
 ```
-EVIDENCIA relanzamiento: QSym ID T44H-EWNJ-YKTM-JVZ7 · @ada_demo_faefdb · UID HempKu… · asociaciones totales 38 → 38
+EVIDENCIA relanzamiento: QSym ID T44H-EWNJ-YKTM-JVZ7 · @ada_demo_faefdb · UID no publicado · asociaciones totales 38 → 38
 EVIDENCIA arranque sin conexión: identidad en caché
 ```
 
