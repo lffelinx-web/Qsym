@@ -4,6 +4,17 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). V
 
 ## [Unreleased]
 
+### Añadido — Sprint 001-C «First Connection» (0.2.0 (5), prototipo interno)
+- Mensajería directa en tiempo real entre dos identidades: conversaciones `dm1_` idempotentes, mensajes con ULID, outbox persistente con reintentos sin duplicados, caché propia por identidad, puesta al día por páginas, recepción en vivo e historial bajo demanda (`ConversationSynchronizer`, `MessageSyncEngine`).
+- Reglas 001-C publicadas en `lfaz-qsym-dev` (Q2) e índices compuestos (Q1); humo remoto 36/36 (Q3).
+- Protecciones de la distribución `first-connection/v*` (P1–P5): etiquetas inmutables, creación solo por administradores, entorno `testflight` limitado a esas etiquetas, ramas `sprint/**` protegidas y fijación por SHA obligatoria en Actions.
+- Distribución interna 0.2.0 (5) desde `first-connection/v1` (Q4) y validación física en dos iPhone (Q5) con comprobación de integridad en el servidor (Q6).
+- Estado: **COMPLETED · INTERNAL PROTOTYPE**. No apto para distribución pública ni certificado para producción; sin cifrado de extremo a extremo. Informes: `docs/C5-REPORT-001-C5.md` y los documentos Q3b–Q6.
+
+### Corregido — Consolidación de 001-C
+- `Set-QSymFirstConnectionProtections.ps1` escribe el cuerpo JSON en UTF-8 sin BOM (Q3b-1: con ASCII, «creación» llegaba como «creaci?n»).
+- `verify-protections.sh` comprueba también que no hay variables de repositorio (Q4-1): 19 comprobaciones con `first-connection`.
+
 ### Añadido — F0 (diagnóstico interno) y 001-B4.0 (prototipo de reglas)
 - Pantalla de diagnóstico para compilaciones internas (`QSymDiagnostics`): versión, red, sesión anónima de Auth (restaurada o creada), identificador parcial y huella, acceso a Firestore (solo lectura) y reintento.
 - `distribute.yml` restringido a etiquetas `identity-preview/vN` con CI en verde (`verify-ref.sh`) y la variante `diagnostics`/`identity`. Procedimiento `docs/GITHUB-PROTECTION-SETUP.md`.
