@@ -2,9 +2,47 @@
 
 **Quantum Symmetry — Connected by Design**
 
-QSym es la plataforma de comunicación de LF’AZ. Su primera implementación será la mensajería instantánea para iOS.
+**App de mensajería para iPhone en la que te registras sin correo, sin teléfono y sin contraseña.**
 
-> Estado: **Sprint 001-B3 — QSym Identity**, validada en el emulador y el simulador (persistencia, resiliencia y reglas auditadas). El despliegue remoto de reglas está pendiente de aprobación. Ya funciona la identidad anónima con nombre de usuario único, QSym ID, código QR personal y búsqueda exacta. Todavía no hay mensajería.
+QSym es la plataforma de comunicación de LF’AZ, y su primera pieza es una app de mensajería instantánea para iOS. Cada persona crea una identidad con un nombre de usuario único, recibe un QSym ID y un código QR personal, y puede escribirle a otra persona buscándola por su nombre de usuario.
+
+**Para quién:** personas que quieren chatear sin compartir su número de teléfono ni su correo.
+
+**Qué hace:**
+
+- Crea tu identidad en un paso: nombre visible y nombre de usuario único, sin correo, teléfono ni contraseña.
+- Te asigna un QSym ID al azar, que no cambia, y un código QR personal.
+- Encuentra a otras personas por su nombre de usuario exacto.
+- Conversaciones uno a uno en tiempo real. Los mensajes que escribes sin conexión se guardan y se envían al volver la señal, sin duplicarse.
+- Conserva la sesión y el historial en el teléfono, y carga los mensajes anteriores conforme los pides.
+
+**Qué muestra este proyecto:** una app con Firebase pensada para crecer, con reglas de seguridad probadas contra accesos indebidos, pruebas automáticas en cada cambio y una arquitectura modular en la que Firebase se puede sustituir sin tocar las pantallas.
+
+> Estado: **prototipo interno 0.2.0 (5)**. La identidad y la mensajería directa en tiempo real están validadas en el emulador y en dos iPhone físicos. Todavía no tiene cifrado de extremo a extremo y no está lista para distribución pública. Detalle en [ROADMAP.md](ROADMAP.md) y [CHANGELOG.md](CHANGELOG.md).
+
+<!--
+## Capturas
+
+Agrega aquí 3 o 4 capturas o un GIF corto: la creación de identidad, el perfil con el código QR, la búsqueda por nombre de usuario y una conversación.
+Por ejemplo, guarda las imágenes en docs/capturas/ y quita este comentario:
+
+| Crear identidad | Código QR | Búsqueda | Conversación |
+| --- | --- | --- | --- |
+| ![Crear identidad](docs/capturas/identidad.png) | ![Código QR](docs/capturas/qr.png) | ![Búsqueda](docs/capturas/busqueda.png) | ![Conversación](docs/capturas/conversacion.png) |
+-->
+
+## Tecnologías
+
+- **Swift 6 y SwiftUI**, iOS 26, con arquitectura MVVM modular en un paquete de Swift Package Manager.
+- **Firebase Authentication** (sesión anónima) y **Cloud Firestore**, con reglas de seguridad de denegación por defecto.
+- **Swift Testing** para las pruebas unitarias y **Firebase Emulator Suite** para las pruebas de integración y de reglas.
+- **GitHub Actions** para compilar y probar cada cambio.
+
+## Cómo probarla
+
+Abre `QSym.xcodeproj` con Xcode 26, elige el esquema **QSym** y un simulador iPhone con iOS 26, y ejecuta con `⌘R`. En el simulador no necesitas cuenta de desarrollador ni credenciales de Firebase: la app usa un backend local. Los pasos completos, incluida la línea de comandos, están en [Compilar](#compilar).
+
+---
 
 [![CI](https://github.com/lffelinx-web/Qsym/actions/workflows/ci.yml/badge.svg)](https://github.com/lffelinx-web/Qsym/actions/workflows/ci.yml)
 
