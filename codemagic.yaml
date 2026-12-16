@@ -170,3 +170,69 @@ workflows:
       - build/ci/*.txt
       - build/ci/*.log
       - build/ci/Package.resolved
+
+  # CM-004 · Reproducción experimental de las 308 pruebas de QSym (235 de paquetes, 65 de integración y 8 de
+  # interfaz) con los scripts de la CI y el emulador de Firebase (proyecto ficticio demo-qsym, 127.0.0.1).
+  # Rama prevista: experiment/codemagic/cm-004. Una sola ejecución manual, sin reintentos. Independiente de
+  # I-20, K3-B y FE-08A.
+  cm-004-simulator-tests:
+    name: CM-004 · 308 pruebas en simulador con emulador de Firebase (experimental)
+    instance_type: mac_mini_m2
+    max_build_duration: 40
+
+    environment:
+      xcode: "26.6"
+      java: "21"
+      vars:
+        DEVELOPER_DIR: /Applications/Xcode-26.6.app/Contents/Developer
+        QSYM_ALLOW_PACKAGE_UPDATE: "0"
+        QSYM_CONFIGURATION: Debug
+        QSYM_REQUIRE_NO_SKIPS: "1"
+        FIREBASE_TOOLS_VERSION: 15.38.1
+        CM004_BRANCH: experiment/codemagic/cm-004
+        # Presupuesto externo de la fase de pruebas. No modifica los tiempos de espera de ninguna prueba.
+        CM004_TEST_BUDGET_SECONDS: "1800"
+
+    triggering:
+      events: []
+
+    scripts:
+      - name: 0 · Comprobaciones previas (rama, credenciales, código, entorno y aislamiento)
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          scripts/codemagic/preflight.sh
+
+      - name: 1 · Seleccionar simulador (iPhone 17 Pro, iOS 26.5)
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          udid=$(scripts/ci/select-simulator.sh)
+          found=$(xcrun simctl list devices available --json | jq -r --arg id "$udid" '
+            .devices | to_entries[] | .key as $r | .value[] | select(.udid == $id) | "\($r)|\(.name)"')
+          echo "simulador=${found}" | tee -a build/ci/cm004-entorno.txt
+          if [[ "$found" != "com.apple.CoreSimulator.SimRuntime.iOS-26-5|iPhone 17 Pro" ]]; then
+            echo "ERROR: se esperaba iPhone 17 Pro con iOS 26.5"; exit 1
+          fi
+          echo "CM004_UDID=${udid}" >> "$CM_ENV"
+
+      - name: 2 · Resolver dependencias (desde Package.resolved)
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          scripts/ci/xcodebuild.sh resolve
+          git diff --exit-code HEAD -- QSym.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+
+      - name: 3 · Ejecutar una vez las 308 pruebas y verificarlas
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          scripts/codemagic/run-tests.sh "$CM004_UDID"
+
+    # Registros y resultados de las pruebas (datos ficticios del emulador). Ni .app ni .ipa.
+    artifacts:
+      - build/ci/*.txt
+      - build/ci/*.log
+      - build/ci/*.json
+      - build/ci/Package.resolved
+      - build/ci/Test.xcresult.tar.gz
