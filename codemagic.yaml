@@ -1,0 +1,172 @@
+# CM-001B · Validación experimental de Codemagic. NO sustituye a GitHub Actions (.github/workflows/ci.yml).
+# Rama prevista: experiment/codemagic/cm-001. Solo arranque manual, sin secretos, firma ni distribución.
+# Compila QSym (Debug, backend local) para el simulador. No ejecuta la app ni pruebas, ni usa el
+# emulador de Firebase. Independiente de I-20: no usa sus sondas, su configuración ni su presupuesto.
+workflows:
+  cm-001-simulator-build:
+    name: CM-001 · Compilación para simulador sin firma (experimental)
+    instance_type: mac_mini_m2
+    # Límite de toda la compilación, en minutos. No hay límite por paso documentado.
+    max_build_duration: 20
+
+    environment:
+      xcode: "26.6"
+      vars:
+        # En GitHub la ruta es Xcode_26.6.app; en Codemagic, Xcode-26.6.app.
+        DEVELOPER_DIR: /Applications/Xcode-26.6.app/Contents/Developer
+        QSYM_ALLOW_PACKAGE_UPDATE: "0"
+        QSYM_CONFIGURATION: Debug
+        # Referencia: ejecución 49220062206 de CI en main (2026-12-14).
+        CM001_BRANCH: experiment/codemagic/cm-001
+        CM001_XCODE: "26.6"
+        CM001_XCODE_BUILD: 17F113
+        CM001_SWIFT: "6.3.3"
+        CM001_SDK: "26.5"
+        CM001_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-26-5
+        CM001_DEVICE: iPhone 17 Pro
+
+    # Sin eventos: Codemagic solo puede iniciarla a mano.
+    triggering:
+      events: []
+
+    scripts:
+      - name: 0 · Comprobar rama y ausencia de credenciales
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          mkdir -p build/ci
+          if [[ "${CM_BRANCH:-}" != "$CM001_BRANCH" ]]; then
+            echo "ERROR: rama no autorizada: ${CM_BRANCH:-desconocida}"; exit 1
+          fi
+          fail=0
+          # Las dos primeras líneas son los nombres de .github/workflows/distribute.yml.
+          for name in APPLE_TEAM_ID APPLE_DIST_CERT_P12_BASE64 APPLE_DIST_CERT_P12_PASSWORD GH_TOKEN \
+                      ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8 QSYM_GOOGLE_SERVICE_INFO_BASE64 \
+                      FIREBASE_TOKEN GOOGLE_APPLICATION_CREDENTIALS \
+                      CM_CERTIFICATE CM_CERTIFICATE_PASSWORD CM_PROVISIONING_PROFILE \
+                      CERTIFICATE_PRIVATE_KEY APP_STORE_CONNECT_PRIVATE_KEY \
+                      APP_STORE_CONNECT_KEY_IDENTIFIER APP_STORE_CONNECT_ISSUER_ID; do
+            # Solo se imprime el nombre, nunca el valor.
+            if [[ -n "${!name:-}" ]]; then echo "ERROR: credencial presente: ${name}"; fail=1; fi
+          done
+          [[ $fail -eq 0 ]] || exit 1
+          echo "commit=$(git rev-parse HEAD)" | tee build/ci/cm001-evidence.txt
+
+      - name: 1 · Verificar equivalencia del entorno
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          scripts/ci/verify-toolchain.sh
+          xcode_info=$(xcodebuild -version)
+          swift_info=$(swift --version 2>&1)
+          xcode=$(awk '/^Xcode/ {print $2}' <<< "$xcode_info")
+          build=$(awk '/^Build version/ {print $3}' <<< "$xcode_info")
+          swift_v=$(sed -nE 's/.*Swift version ([0-9.]+).*/\1/p' <<< "$swift_info")
+          sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
+          {
+            echo "macos=$(sw_vers -productVersion) ($(sw_vers -buildVersion))"
+            echo "cpu=$(sysctl -n machdep.cpu.brand_string)"
+            echo "arch=$(uname -m)"
+            echo "bash=${BASH_VERSION}"
+            echo "xcode=${xcode} (${build})"
+            echo "swift=${swift_v}"
+            echo "sdk=${sdk}"
+          } | tee -a build/ci/cm001-evidence.txt
+          fail=0
+          check() {
+            if [[ "$2" == "$3" ]]; then echo "OK: $1 = $2"
+            else echo "ERROR: $1 = $2; se esperaba $3"; fail=1; fi
+          }
+          check "Xcode" "$xcode" "$CM001_XCODE"
+          check "Compilación de Xcode" "$build" "$CM001_XCODE_BUILD"
+          check "Swift" "$swift_v" "$CM001_SWIFT"
+          check "SDK del simulador" "$sdk" "$CM001_SDK"
+          check "Arquitectura" "$(uname -m)" "arm64"
+          exit $fail
+
+      - name: 2 · Seleccionar simulador iOS 26.5
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          # Misma selección que la CI; aquí se exige además el runtime exacto.
+          udid=$(scripts/ci/select-simulator.sh)
+          found=$(xcrun simctl list devices available --json | jq -r --arg id "$udid" '
+            .devices | to_entries[] | .key as $r | .value[] | select(.udid == $id) | "\($r)|\(.name)"')
+          runtime=${found%%|*}
+          device=${found#*|}
+          { echo "runtime=${runtime}"; echo "device=${device}"; } | tee -a build/ci/cm001-evidence.txt
+          if [[ "$runtime" != "$CM001_RUNTIME" ]]; then
+            echo "ERROR: runtime ${runtime}; se esperaba ${CM001_RUNTIME}"; exit 1
+          fi
+          if [[ "$device" != "$CM001_DEVICE" ]]; then
+            echo "AVISO: dispositivo ${device}; la CI usa ${CM001_DEVICE}"
+          fi
+          echo "CM001_UDID=${udid}" >> "$CM_ENV"
+
+      - name: 3 · Resolver dependencias (desde Package.resolved)
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          scripts/ci/xcodebuild.sh resolve
+          git diff --exit-code HEAD -- QSym.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+
+      - name: 4 · Compilar para simulador sin firma
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          if [[ "${QSYM_CONFIGURATION:-}" != "Debug" ]]; then
+            echo "ERROR: QSYM_CONFIGURATION debe ser Debug"; exit 1
+          fi
+          scripts/ci/xcodebuild.sh build "$CM001_UDID"
+
+      - name: 5 · Verificar el resultado
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          app=build/DerivedData/Build/Products/Debug-iphonesimulator/QSym.app
+          [[ -d "$app" ]] || { echo "ERROR: no existe ${app}"; exit 1; }
+          fail=0
+          plist() { /usr/libexec/PlistBuddy -c "Print :$1" "$app/Info.plist"; }
+          backend=$(plist QSymBackend)
+          platform=$(plist DTPlatformName)
+          { echo "backend=${backend}"; echo "platform=${platform}"; } | tee -a build/ci/cm001-evidence.txt
+          [[ "$backend" == "local" ]] || { echo "ERROR: el backend no es local"; fail=1; }
+          [[ "$platform" == "iphonesimulator" ]] || { echo "ERROR: no es una app de simulador"; fail=1; }
+          forbidden=$(find "$app" \( -name embedded.mobileprovision -o -name GoogleService-Info.plist \) -print)
+          if [[ -n "$forbidden" ]]; then echo "ERROR: archivos no permitidos: ${forbidden}"; fail=1; fi
+          # La salida de codesign puede contener datos de un certificado: ni se imprime ni se guarda.
+          # Solo se registra la clase; lo que no se reconozca es "indeterminada" y bloquea el resultado.
+          rc=0
+          raw=$(LC_ALL=C codesign -dvv "$app" 2>&1) || rc=$?
+          signature=indeterminada
+          if grep -qE '^(Authority=|Signature size=)' <<< "$raw" \
+             || grep '^TeamIdentifier=' <<< "$raw" | grep -qvx 'TeamIdentifier=not set'; then
+            signature=certificado
+          elif [[ $rc -eq 0 ]] && grep -qx 'Signature=adhoc' <<< "$raw" \
+             && grep -qE '^CodeDirectory .*flags=0x[0-9a-f]+\([^)]*adhoc' <<< "$raw"; then
+            signature=adhoc
+          elif [[ $rc -ne 0 && "$raw" != *$'\n'* && "$raw" == *": code object is not signed at all" ]]; then
+            signature=ausente
+          fi
+          unset raw
+          echo "signature=${signature} (codesign rc=${rc})" | tee -a build/ci/cm001-evidence.txt
+          case "$signature" in
+            ausente|adhoc) ;;
+            certificado)
+              # El registro de compilación podría nombrar la identidad: no se publica.
+              rm -f build/ci/build.log
+              echo "ERROR: la app está firmada con un certificado (datos omitidos)"; fail=1 ;;
+            *) echo "ERROR: no se pudo determinar la firma (salida omitida)"; fail=1 ;;
+          esac
+          if ! git diff --exit-code HEAD -- QSym.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved; then
+            echo "ERROR: Package.resolved cambió al compilar"; fail=1
+          fi
+          scripts/ci/check-linked-sdks.sh || fail=1
+          [[ $fail -eq 0 ]] && echo "result=ok" | tee -a build/ci/cm001-evidence.txt
+          exit $fail
+
+    # Solo registros: ni .app, ni .ipa, ni .xcresult. Sin sección publishing: no hay distribución.
+    artifacts:
+      - build/ci/*.txt
+      - build/ci/*.log
+      - build/ci/Package.resolved
