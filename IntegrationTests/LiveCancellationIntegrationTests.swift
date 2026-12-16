@@ -22,7 +22,7 @@ import QSymCore
 ///
 /// Al final se comprueba que todas las retiradas programadas han terminado y que un flujo nuevo
 /// recibe exactamente la línea temporal del servidor (sin pérdidas ni mensajes de otra conversación).
-@Suite("I-8 · Cancelación durante la entrega en vivo (integración con emulador)", .serialized, .enabled(if: Integration.isEnabled))
+@Suite("I-8 · Cancelación durante la entrega en vivo (integración con emulador)", .serialized, .enabled(if: Integration.isEnabled), .i20)
 struct LiveCancellationIntegrationTests {
     static let cycles = 120
     static let watchdog: TimeInterval = 15

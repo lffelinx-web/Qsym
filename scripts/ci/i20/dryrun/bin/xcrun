@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# I-20 · Doble de xcrun SOLO para dryrun.sh. STUB_KEYCHAIN_FAIL=1 simula un fallo del llavero.
+case "$1" in
+  xcresulttool) shift; while [[ $# -gt 0 ]]; do [[ "$1" == --path ]] && { cat "$2/summary.json"; exit $?; }; shift; done; exit 1 ;;
+  simctl)
+    case "$2" in
+      get_app_container) exit 1 ;;
+      keychain) [[ "${STUB_KEYCHAIN_FAIL:-0}" == 1 ]] && { echo "keychain: fallo (doble)"; exit 1; }; echo "keychain reset (doble)"; exit 0 ;;
+      *) exit 0 ;;
+    esac ;;
+  *) exit 1 ;;
+esac

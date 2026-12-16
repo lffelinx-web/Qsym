@@ -12,8 +12,11 @@ enum Clients {
             googleServiceInfoURL: nil
         )
         guard case .emulator(let endpoint) = env else { throw IdentityError.unexpected("sin emulador") }
-        let services = FirebaseBootstrap.makeIsolatedEmulatorServices(name: name, endpoint: endpoint)
-        try services.auth.signOut()
+        // I-20: medidas pasivas (inactivas sin QSYM_I20_TRACE). La primera es espera del Mutex + inicialización.
+        let services = I20.measureSync("factory.makeIsolated.total") {
+            FirebaseBootstrap.makeIsolatedEmulatorServices(name: name, endpoint: endpoint)
+        }
+        try I20.measureSync("factory.signOut") { try services.auth.signOut() }
         return services
     }
 
@@ -26,7 +29,7 @@ enum Clients {
     static func randomBytes() -> [UInt8] { (0..<10).map { _ in UInt8.random(in: 0...255) } }
 }
 
-@Suite("QSym Identity (integración con emulador)", .serialized, .enabled(if: Integration.isEnabled))
+@Suite("QSym Identity (integración con emulador)", .serialized, .enabled(if: Integration.isEnabled), .i20)
 struct IdentityIntegrationTests {
     @Test("Dos identidades independientes: IDs distintos del UID y búsqueda cruzada")
     func twoIndependentIdentities() async throws {
@@ -34,8 +37,8 @@ struct IdentityIntegrationTests {
         let repoA = FirebaseIdentityRepository(services: a), repoB = FirebaseIdentityRepository(services: b)
         let nameA = try Clients.username("alice"), nameB = try Clients.username("bob")
 
-        let alice = try await repoA.createIdentity(username: nameA, displayName: DisplayName("Alice"))
-        let bob = try await repoB.createIdentity(username: nameB, displayName: DisplayName("Bob"))
+        let alice = try await I20.measure("createIdentity.total") { try await repoA.createIdentity(username: nameA, displayName: DisplayName("Alice")) }
+        let bob = try await I20.measure("createIdentity.total") { try await repoB.createIdentity(username: nameB, displayName: DisplayName("Bob")) }
 
         let uidA = try #require(a.auth.currentUser?.uid), uidB = try #require(b.auth.currentUser?.uid)
         #expect(uidA != uidB)

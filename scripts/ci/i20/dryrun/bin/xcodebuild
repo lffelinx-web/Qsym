@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""I-20 · Doble de xcodebuild SOLO para dryrun.sh (Linux o macOS). Nunca lo usa la CI ni el workflow.
+
+Genera consola sintética de Swift Testing y eventos I20J según las variables TEST_RUNNER_* que recibiría
+el proceso de pruebas real. Interruptores de fallo (para los casos negativos):
+  STUB_BUILD_FAIL=1     la compilación falla y su registro contiene un JWT sin firma
+  STUB_NO_TRACE=1       las repeticiones no emiten eventos I20J
+  STUB_REP_FAIL=N       N pruebas fallidas en cada repetición (datos, no integridad)
+  STUB_UI_NO_1D=1       la ejecución íntegra no imprime la fase 1d de test01a
+  STUB_UI_FAIL=1        la ejecución íntegra tiene 1 fallo
+  STUB_PROBE_CLEANUP=0  una sonda informa de limpieza no confirmada
+  STUB_PROBE_FINAL=K    P-AUTH se declara confirmada pero el contador final K vale 1 (K3-013)
+  STUB_LEAK=1           la consola de las pruebas contiene un JWT sin firma
+  STUB_VERIFY_LEAK=1    el resumen del .xcresult lleva un JWT sin firma en «result» (el verificador lo cita)
+"""
+import base64, heapq, json, os, sys, time
+
+def b64(text):
+    return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
+
+UNSIGNED_JWT = b64('{"alg":"none","typ":"JWT"}') + "." + b64('{"sub":"stub"}') + "."
+args = sys.argv[1:]
+env = os.environ
+if args == ["-version"]:
+    print("Xcode (doble de prueba)"); sys.exit(0)
+action = args[0]
+if action == "build-for-testing":
+    if env.get("STUB_BUILD_FAIL") == "1":
+        print("error: compilación fallida (doble) token " + UNSIGNED_JWT)
+        print("** TEST BUILD FAILED **"); sys.exit(65)
+    print("** TEST BUILD SUCCEEDED ** (doble)"); sys.exit(0)
+assert action == "test-without-building", args
+bundle = args[args.index("-resultBundlePath") + 1]
+only = next((a.split(":", 1)[1] for a in args if a.startswith("-only-testing:")), "ALL")
+trace = env.get("TEST_RUNNER_QSYM_I20_TRACE") == "1" and not (only == "QSymIntegrationTests" and env.get("STUB_NO_TRACE") == "1")
+width = int(env.get("TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH", "0") or 0)
+suite_limit = int(env.get("TEST_RUNNER_QSYM_I20_SUITE_CONCURRENCY", "0") or 0)
+SCALE = 0.01
+out = []
+
+def ev(t, text): out.append((t, text))
+def j(t, **kw):
+    if trace: ev(t, "I20J " + json.dumps(kw, sort_keys=True, separators=(",", ":")))
+
+def simulate(suites, failures=0, single_suite=None):
+    """Suites en serie internamente; M2 limita suites; M1 limita casos en curso."""
+    slots_s = suite_limit or len(suites)
+    free_suite = [0.0] * slots_s; heapq.heapify(free_suite)
+    free_case = [0.0] * (width or 1000); heapq.heapify(free_case)
+    s_iv, c_iv = [], []
+    for name, n in suites:
+        start = heapq.heappop(free_suite); t = start
+        for k in range(n):
+            free = heapq.heappop(free_case); a = max(t, free); b = a + 1.0
+            heapq.heappush(free_case, b); c_iv.append((name, f"{name}_t{k}", a, b)); t = b
+        heapq.heappush(free_suite, t); s_iv.append((name, start, t))
+    def inflight(ivs, at): return sum(1 for iv in ivs if iv[-2] <= at < iv[-1])
+    if single_suite:  # 1 suite con casos en paralelo (P-WIDTH)
+        s_iv = [(single_suite, 0.0, max(b for *_, b in c_iv))]
+    for name, a, b in s_iv:
+        ev(a, f'◇ Suite "{name}" started.')
+        j(a, kind="suite_start", suite=name, suites_in_flight=inflight(s_iv, a), wait_ms=int(a * 1000))
+        ev(b, f'✔ Suite "{name}" passed after {b - a:.3f} seconds.')
+        j(b, kind="suite_end", suite=name, suites_in_flight=inflight(s_iv, b))
+    for i, (suite, name, a, b) in enumerate(c_iv):
+        failed = i < failures
+        if not single_suite:
+            ev(a, f'◇ Test "{name}" started.')
+        j(a, kind="case_start", test=name, cases_in_flight=inflight(c_iv, a))
+        if not single_suite:
+            ev(b, f'{"✘" if failed else "✔"} Test "{name}" {"failed" if failed else "passed"} after {b - a:.3f} seconds.')
+        j(b, kind="case_end", test=name, cases_in_flight=inflight(c_iv, b))
+        if name.endswith("_t0"):
+            j(b, kind="measure", label="createIdentity.total", ms=int((b - a) * 1000), outcome="ok", error="",
+              cases_in_flight=inflight(c_iv, a), suites_in_flight=inflight(s_iv, a))
+    return max(b for _, _, b in s_iv)
+
+INTEG = [("S%02d" % i, n) for i, n in enumerate([5, 1, 7, 10, 6, 8, 1, 9, 5, 5, 3, 5])]
+rep_fail = int(env.get("STUB_REP_FAIL", "0") or 0)
+blocks, total, failed_total, ui = [], 0, 0, False
+if only == "QSymIntegrationTests":
+    blocks, total, failed_total = [(INTEG, 65, rep_fail, None)], 65, rep_fail
+elif only.endswith("I20WidthCalibrationTests"):
+    blocks, total = [([(f"W{i}", 1) for i in range(8)], 1, 0, "W")], 1
+elif only.endswith("I20ProbeTests"):
+    blocks, total = [([("P", 4)], 4, 0, None)], 4
+else:
+    for tests, suites in [(12, 3), (30, 8), (37, 6), (111, 21), (6, 2), (39, 9), (65, 12)]:
+        per = [tests // suites + (1 if i < tests % suites else 0) for i in range(suites)]
+        blocks.append(([(f"B{tests}_{i}", n) for i, n in enumerate(per)], tests, 0, None))
+    total, ui = 308, True
+    failed_total = 1 if env.get("STUB_UI_FAIL") == "1" else 0
+offset = 0.0
+for suites, count, failures, single in blocks:
+    mark = len(out)
+    ev(0, "◇ Test run started.")
+    end = simulate(suites, failures, single)
+    if only.endswith("I20ProbeTests"):
+        for probe in ("P-MUTEX", "P-AUTH", "P-TXN"):
+            ok = not (probe == "P-AUTH" and env.get("STUB_PROBE_CLEANUP") == "0")
+            final = dict(pending_operations=0 if ok else 1, sessions_open=0, pending_final=0, apps_remaining=0)
+            if probe == "P-AUTH" and env.get("STUB_PROBE_FINAL"):
+                final[env["STUB_PROBE_FINAL"]] = 1
+            j(end, kind="probe_cleanup", probe=probe, confirmed=ok, **final)
+        for op in ("auth.signInAnonymously", "firestore.runTransaction", "firestore.getDocument.server"):
+            j(end, kind="probe_cancel", op=op, cancel_outcome="cancelled", cleanup_confirmed=True, valid=True, measured=True,
+              pending_operations=0, sessions_open=0, pending_final=0, apps_remaining=0)
+    word = "failed" if failures else "passed"
+    tests_word = "1 test in 1 suite" if count == 1 else f"{count} tests in {len(suites)} suites"
+    ev(end + 0.05, f"{'✘' if failures else '✔'} Test run with {tests_word} {word} after {end:.3f} seconds.")
+    seg = out[mark:]; del out[mark:]
+    out += [(t + offset, x) for t, x in seg]
+    offset += end + 0.2
+if ui:
+    if env.get("STUB_UI_NO_1D") != "1":
+        ev(offset, "EVIDENCIA test01a tiempos · 1d código QR y verificación administrativa: 3946 ms (acumulado 55 s)")
+    ev(offset + 0.1, "EVIDENCIA test01a tiempos · 2 cierre y relanzamiento con restauración: 22295 ms (acumulado 77 s)")
+    ev(offset + 0.2, "Test Case '-[QSymUITests.QSymUITests test01a_CreateIdentityAndRelaunch]' passed (79.785 seconds).")
+if env.get("STUB_LEAK") == "1":
+    ev(offset + 0.3, "respuesta " + UNSIGNED_JWT)
+out.sort(key=lambda p: p[0])
+last = 0.0
+for t, text in out:
+    time.sleep(max(0.0, (t - last) * SCALE)); last = t
+    print(text, flush=True)
+os.makedirs(bundle, exist_ok=True)
+failures_list = [{"testName": f"t{i}()", "failureText": "doble"} for i in range(failed_total)]
+result = "Failed" if failed_total else "Passed"
+if env.get("STUB_VERIFY_LEAK") == "1":
+    result = "respuesta " + UNSIGNED_JWT
+json.dump({"result": result, "totalTestCount": total, "passedTests": total - failed_total,
+           "failedTests": failed_total, "skippedTests": 0, "expectedFailures": 0, "testFailures": failures_list},
+          open(os.path.join(bundle, "summary.json"), "w"))
+print("** TEST EXECUTE " + ("FAILED" if failed_total else "SUCCEEDED") + " ** (doble)")
+sys.exit(65 if failed_total else 0)

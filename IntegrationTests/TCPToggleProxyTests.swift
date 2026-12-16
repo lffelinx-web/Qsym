@@ -9,7 +9,7 @@ import Testing
 /// R3 y R4 (carga y reapertura) están en TCPToggleProxyLoadTests.swift: se ejecutan una tras
 /// otra, cada una en su propio proceso, en el trabajo de investigación (aislamiento experimental).
 /// Siguen siendo OBLIGATORIAS para aceptar la corrección de I-3.
-@Suite("I-3 · TCPToggleProxy (fase 2: código corregido)", .serialized, .enabled(if: Integration.isEnabled))
+@Suite("I-3 · TCPToggleProxy (fase 2: código corregido)", .serialized, .enabled(if: Integration.isEnabled), .i20)
 struct TCPToggleProxyTests {
 
     @Test("R1 · .ready retenido más allá del límite operativo (5 s): error explícito, nunca un proxy con puerto 0")

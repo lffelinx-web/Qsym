@@ -9,7 +9,7 @@ import QSymMessaging
 /// C1 · Conversaciones contra Firebase Emulator Suite con el BORRADOR de reglas 001-C
 /// (`firebase.c0-draft.json`: reglas de identidad aprobadas + bloque de mensajería).
 /// Cada participante es un cliente aislado con su propia sesión anónima e identidad ficticia.
-@Suite("C1 · Conversaciones (integración con emulador)", .serialized, .enabled(if: Integration.isEnabled))
+@Suite("C1 · Conversaciones (integración con emulador)", .serialized, .enabled(if: Integration.isEnabled), .i20)
 struct ConversationIntegrationTests {
     /// Cliente con identidad ficticia nueva.
     struct Participant {

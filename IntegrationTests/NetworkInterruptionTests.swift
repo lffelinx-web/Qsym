@@ -5,7 +5,7 @@ import Testing
 @testable import QSymInfrastructure
 
 /// Interrupciones reales de la comunicación con el emulador mediante `TCPToggleProxy`.
-@Suite("Interrupción y recuperación de red (emulador, proxy TCP real)", .serialized, .enabled(if: Integration.isEnabled))
+@Suite("Interrupción y recuperación de red (emulador, proxy TCP real)", .serialized, .enabled(if: Integration.isEnabled), .i20)
 struct NetworkInterruptionTests {
     struct ProxiedClient {
         let services: FirebaseServices
@@ -18,8 +18,8 @@ struct NetworkInterruptionTests {
         let authProxy = try await TCPToggleProxy.start(targetPort: 9099)
         let firestoreProxy = try await TCPToggleProxy.start(targetPort: 8080)
         let endpoint = EmulatorEndpoint(host: "127.0.0.1", authPort: Int(authProxy.port), firestorePort: Int(firestoreProxy.port), projectID: "demo-qsym")
-        let services = FirebaseBootstrap.makeIsolatedEmulatorServices(name: name, endpoint: endpoint)
-        try services.auth.signOut()
+        let services = I20.measureSync("factory.makeIsolated.total") { FirebaseBootstrap.makeIsolatedEmulatorServices(name: name, endpoint: endpoint) }
+        try I20.measureSync("factory.signOut") { try services.auth.signOut() }
         return ProxiedClient(services: services, auth: authProxy, firestore: firestoreProxy)
     }
 
@@ -29,7 +29,9 @@ struct NetworkInterruptionTests {
     func errorTaxonomy() async throws {
         let c = try await proxied("netTaxonomy")
         // Creación con el tiempo máximo por defecto (arranque en frío); las consultas cortadas tienen su propio límite.
-        let me = try await FirebaseIdentityRepository(services: c.services).createIdentity(username: Clients.username("tax"), displayName: DisplayName("Tax"))
+        let me = try await I20.measure("createIdentity.total") {
+            try await FirebaseIdentityRepository(services: c.services).createIdentity(username: Clients.username("tax"), displayName: DisplayName("Tax"))
+        }
 
         // Servidor «mudo»: un cliente nuevo cuya conexión se acepta pero nunca recibe respuesta.
         // (Si se corta una conexión ya establecida, Firestore detecta la caída al instante y la

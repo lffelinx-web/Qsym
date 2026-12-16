@@ -11,7 +11,7 @@ import QSymCore
 /// C3 · Persistencia y recuperación contra Firebase Emulator Suite (borrador de reglas 001-C).
 /// Los cortes de red son reales (`TCPToggleProxy`). Cada cliente tiene su propia instancia de
 /// Firebase, su identidad ficticia y su carpeta local temporal.
-@Suite("C3 · Persistencia y recuperación (integración con emulador)", .serialized, .enabled(if: Integration.isEnabled))
+@Suite("C3 · Persistencia y recuperación (integración con emulador)", .serialized, .enabled(if: Integration.isEnabled), .i20)
 struct PersistenceIntegrationTests {
     struct Peer {
         let services: FirebaseServices
@@ -34,8 +34,8 @@ struct PersistenceIntegrationTests {
             authProxy = try await TCPToggleProxy.start(targetPort: 9099)
             firestoreProxy = try await TCPToggleProxy.start(targetPort: 8080)
             let endpoint = EmulatorEndpoint(host: "127.0.0.1", authPort: Int(authProxy!.port), firestorePort: Int(firestoreProxy!.port), projectID: "demo-qsym")
-            services = FirebaseBootstrap.makeIsolatedEmulatorServices(name: appName, endpoint: endpoint)
-            try services.auth.signOut()
+            services = I20.measureSync("factory.makeIsolated.total") { FirebaseBootstrap.makeIsolatedEmulatorServices(name: appName, endpoint: endpoint) }
+            try I20.measureSync("factory.signOut") { try services.auth.signOut() }
         } else {
             services = try Clients.make(appName)
         }
@@ -47,7 +47,9 @@ struct PersistenceIntegrationTests {
         var created: IdentityProfile?
         for attempt in 1...4 where created == nil {
             do {
-                created = try await identities.createIdentity(username: username, displayName: DisplayName("C3 \(name)"))
+                created = try await I20.measure("createIdentity.total") {
+                    try await identities.createIdentity(username: username, displayName: DisplayName("C3 \(name)"))
+                }
             } catch {
                 // I-3: medida del reintento existente (sin cambiar su comportamiento).
                 print("EVIDENCIA I-3 peer · reintento de creación · \(name) proxied=\(proxied) intento=\(attempt) puertos=\(authProxy.map { "\($0.port)" } ?? "-")/\(firestoreProxy.map { "\($0.port)" } ?? "-") error=\(error)")

@@ -6,7 +6,7 @@ import Testing
 
 /// Auditoría de reglas del 001-B3: política Unicode en el servidor, escrituras parciales,
 /// manipulación de tipos, concurrencia en una misma sesión y enumeración.
-@Suite("Auditoría de reglas (emulador)", .serialized, .enabled(if: Integration.isEnabled))
+@Suite("Auditoría de reglas (emulador)", .serialized, .enabled(if: Integration.isEnabled), .i20)
 struct IdentityRulesAuditTests {
     private func isDenied(_ operation: () async throws -> Void) async -> Bool {
         do { try await operation(); return false } catch {
@@ -17,7 +17,9 @@ struct IdentityRulesAuditTests {
 
     private func owner(_ tag: String) async throws -> (FirebaseServices, IdentityProfile) {
         let s = try Clients.make("audit\(tag)")
-        let p = try await FirebaseIdentityRepository(services: s).createIdentity(username: Clients.username("au"), displayName: DisplayName("Audit"))
+        let p = try await I20.measure("createIdentity.total") {
+            try await FirebaseIdentityRepository(services: s).createIdentity(username: Clients.username("au"), displayName: DisplayName("Audit"))
+        }
         return (s, p)
     }
 

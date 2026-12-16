@@ -19,7 +19,7 @@ import QSymCore
 ///
 /// Al final se comprueba que las retiradas han terminado, que una lista nueva de B contiene exactamente
 /// sus 201 conversaciones (sin duplicados ni ajenas) y que la de A contiene solo la suya (aislamiento).
-@Suite("I-8 · Lista de conversaciones: cancelación durante la entrega en vivo (integración con emulador)", .serialized, .enabled(if: Integration.isEnabled))
+@Suite("I-8 · Lista de conversaciones: cancelación durante la entrega en vivo (integración con emulador)", .serialized, .enabled(if: Integration.isEnabled), .i20)
 struct ConversationListCancellationIntegrationTests {
     static let cycles = 120
     static let synthetic = 200

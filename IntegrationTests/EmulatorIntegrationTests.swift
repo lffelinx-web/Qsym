@@ -39,7 +39,7 @@ enum Integration {
     }
 }
 
-@Suite("Firebase Emulator (integración)", .serialized, .enabled(if: Integration.isEnabled))
+@Suite("Firebase Emulator (integración)", .serialized, .enabled(if: Integration.isEnabled), .i20)
 struct EmulatorIntegrationTests {
     @Test("Configurar dos veces con el mismo entorno devuelve la misma instancia")
     func idempotentBootstrap() throws {

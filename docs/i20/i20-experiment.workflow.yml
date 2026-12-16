@@ -1,0 +1,106 @@
+# BORRADOR · I-20 · Workflow experimental independiente (K3-011 · A2-L).
+#
+# Este fichero NO está en .github/workflows y por eso no puede ejecutarse. Activarlo exige una
+# autorización independiente: copiarlo a .github/workflows/i20-experiment.yml en una rama
+# experiment/i20/<fecha>, junto con scripts/ci/i20/experiment.conf con el job autorizado.
+#
+# Garantías del diseño:
+#   · solo se dispara con push a experiment/i20/** (ci.yml no escucha esas ramas, y este workflow no
+#     escucha main, sprint/**, pull_request ni workflow_dispatch);
+#   · un solo job macOS por push, sin matriz, sin reintentos: un relanzamiento (run_attempt > 1) falla
+#     en el primer paso, antes de consumir tiempo de compilación;
+#   · permisos de solo lectura, sin secretos, sin variables del repositorio, sin Firebase remoto
+#     (Firebase Emulator Suite, proyecto demo-qsym);
+#   · artefacto de solo texto, revisado por privacy-scan.sh; nunca .xcresult.
+# Presupuesto: 3 jobs solicitados y 240 min acumulados (job 1: 90 min; jobs 2 y 3: 75 min cada uno).
+# El paso del experimento termina antes que el job para dejar tiempo a la revisión y a la subida.
+# Los jobs fallidos o cancelados cuentan como intentos.
+name: I-20 · Experimento C12/C4 (borrador)
+
+on:
+  push:
+    branches: ['experiment/i20/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: i20-experiment-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  experiment:
+    name: I-20 · experimento (job de scripts/ci/i20/experiment.conf)
+    if: github.repository == 'lffelinx-web/Qsym'
+    runs-on: macos-26
+    # Límite del job 1. Para los jobs 2 y 3 se fija en 75 en el mismo commit que cambia experiment.conf.
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      FIREBASE_TOOLS_VERSION: 15.38.1
+    steps:
+      - name: Sin relanzamientos
+        env:
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          if [[ "${ATTEMPT}" != 1 ]]; then
+            echo "::error::Relanzamiento (intento ${ATTEMPT}): el protocolo de I-20 no admite repeticiones automáticas ni manuales."
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verificar Xcode y Swift
+        run: scripts/ci/verify-toolchain.sh
+
+      - name: Autopruebas del verificador, del análisis y de la revisión de privacidad
+        run: |
+          scripts/ci/i20/selftest.sh
+          python3 -I scripts/ci/i20/test_i20_report.py
+
+      - name: Resolver dependencias (desde Package.resolved)
+        run: scripts/ci/xcodebuild.sh resolve
+
+      - name: Seleccionar simulador
+        id: sim
+        run: echo "udid=$(scripts/ci/select-simulator.sh)" >> "$GITHUB_OUTPUT"
+
+      - name: Experimento (repeticiones aisladas, verificación estricta)
+        # Job 1: 80 min (presupuesto interno 75). Jobs 2 y 3: 65 min (presupuesto interno 60).
+        timeout-minutes: 80
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
+        run: scripts/ci/i20/run-experiment.sh "${UDID}"
+
+      # Independiente del script: si el experimento se interrumpe antes de su propia revisión, nada
+      # sin revisar llega al artefacto.
+      - name: Revisión de privacidad previa a la publicación
+        id: privacy
+        if: always()
+        run: |
+          shopt -s nullglob
+          dirs=(build/ci/i20/*/upload)
+          if [[ ${#dirs[@]} -eq 0 ]]; then echo "Nada que publicar."; exit 1; fi
+          for d in "${dirs[@]}"; do
+            if ! scripts/ci/i20/privacy-scan.sh "${d}"; then
+              rm -rf build/ci/i20/*/upload
+              echo "::error::Revisión de privacidad no superada: no se publica ningún artefacto."
+              exit 1
+            fi
+          done
+
+      - name: Conservar resultados (solo texto revisado)
+        if: always() && steps.privacy.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qsym-i20-experiment-${{ github.run_id }}
+          path: build/ci/i20/*/upload/
+          if-no-files-found: warn
+          retention-days: 14

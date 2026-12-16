@@ -9,7 +9,7 @@ import QSymMessaging
 /// C2 · Mensajería en tiempo real contra Firebase Emulator Suite con el BORRADOR de reglas 001-C.
 /// Cada participante es un cliente aislado (su propia instancia de Firebase, sesión anónima e
 /// identidad ficticia). Los textos son ficticios.
-@Suite("C2 · Mensajería en tiempo real (integración con emulador)", .serialized, .enabled(if: Integration.isEnabled))
+@Suite("C2 · Mensajería en tiempo real (integración con emulador)", .serialized, .enabled(if: Integration.isEnabled), .i20)
 struct MessagingIntegrationTests {
     struct Peer {
         let services: FirebaseServices
@@ -26,7 +26,9 @@ struct MessagingIntegrationTests {
     static func peer(_ name: String) async throws -> Peer {
         let services = try Clients.make("c2\(name)\(UUID().uuidString.prefix(6))")
         let identities = FirebaseIdentityRepository(services: services)
-        let profile = try await identities.createIdentity(username: Clients.username("c2\(name.prefix(6))"), displayName: DisplayName("C2 \(name)"))
+        let profile = try await I20.measure("createIdentity.total") {
+            try await identities.createIdentity(username: Clients.username("c2\(name.prefix(6))"), displayName: DisplayName("C2 \(name)"))
+        }
         return Peer(services: services, profile: profile, identities: identities, messages: FirestoreMessageRepository(services: services))
     }
 

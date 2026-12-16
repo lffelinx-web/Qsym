@@ -9,7 +9,7 @@ import QSymCore
 /// C4 · Aislamiento del almacenamiento local y de la caché del SDK, también con listeners
 /// concurrentes, y revisión del consumo de operaciones de Firestore (SPEC-001-C §8, §9 y §15 P5).
 /// Emulador con las reglas candidatas 001-C; solo identidades y mensajes ficticios.
-@Suite("C4 · Seguridad, aislamiento y consumo (integración con emulador)", .serialized, .enabled(if: Integration.isEnabled))
+@Suite("C4 · Seguridad, aislamiento y consumo (integración con emulador)", .serialized, .enabled(if: Integration.isEnabled), .i20)
 struct SecurityIsolationIntegrationTests {
     typealias Peer = PersistenceIntegrationTests.Peer
 

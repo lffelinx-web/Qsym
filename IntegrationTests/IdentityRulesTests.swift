@@ -6,7 +6,7 @@ import Testing
 
 /// Pruebas negativas de firebase/firestore.rules mediante escrituras directas
 /// (sin pasar por el repositorio), como lo haría un cliente manipulado.
-@Suite("Reglas de identidad (emulador)", .serialized, .enabled(if: Integration.isEnabled))
+@Suite("Reglas de identidad (emulador)", .serialized, .enabled(if: Integration.isEnabled), .i20)
 struct IdentityRulesTests {
     struct Fixture {
         let a: FirebaseServices
@@ -18,8 +18,10 @@ struct IdentityRulesTests {
     /// A tiene identidad; B tiene sesión anónima sin identidad.
     private func fixture(_ tag: String) async throws -> Fixture {
         let a = try Clients.make("rulesA\(tag)"), b = try Clients.make("rulesB\(tag)")
-        let alice = try await FirebaseIdentityRepository(services: a).createIdentity(username: Clients.username("ra"), displayName: DisplayName("Alice"))
-        _ = try await b.auth.signInAnonymously()
+        let alice = try await I20.measure("createIdentity.total") {
+            try await FirebaseIdentityRepository(services: a).createIdentity(username: Clients.username("ra"), displayName: DisplayName("Alice"))
+        }
+        _ = try await I20.measure("fixture.signInAnonymously") { try await b.auth.signInAnonymously() }
         return Fixture(a: a, b: b, alice: alice, uidA: try #require(a.auth.currentUser?.uid))
     }
 
