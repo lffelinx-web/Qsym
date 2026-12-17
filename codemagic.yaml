@@ -236,3 +236,92 @@ workflows:
       - build/ci/*.json
       - build/ci/Package.resolved
       - build/ci/Test.xcresult.tar.gz
+
+  # CM-005B · Solo compila las pruebas de CM-005 (I-21A), con y sin la condición experimental. No ejecuta
+  # pruebas, la app ni emuladores. Única rama: experiment/codemagic/cm-005. Una ejecución manual, sin reintentos.
+  cm-005b-compile:
+    name: CM-005B · Compilación de las pruebas de I-21A (experimental)
+    instance_type: mac_mini_m2
+    max_build_duration: 20
+    environment:
+      xcode: "26.6"
+      vars:
+        DEVELOPER_DIR: /Applications/Xcode-26.6.app/Contents/Developer
+        QSYM_ALLOW_PACKAGE_UPDATE: "0"
+        QSYM_CONFIGURATION: Debug
+        CM005_BRANCH: experiment/codemagic/cm-005
+        CM005_BUDGET_SECONDS: "900"
+    triggering:
+      events: []
+    scripts:
+      - name: 0 · Comprobaciones previas
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          scripts/codemagic/cm005-step.sh --mostrar previas scripts/codemagic/cm005-preflight.sh compilar
+      - name: 1 · Seleccionar simulador
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          scripts/codemagic/cm005-step.sh --mostrar simulador scripts/codemagic/cm005-simulator.sh compilar
+      - name: 2 · Resolver dependencias (desde Package.resolved)
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          scripts/codemagic/cm005-step.sh dependencias scripts/ci/xcodebuild.sh resolve
+          git diff --quiet HEAD -- QSym.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+      - name: 3 · Compilar dos veces y comprobar los símbolos
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          scripts/codemagic/cm005-build.sh "$CM005_UDID"
+    artifacts:
+      - build/ci/cm005-pasos/*
+      - build/ci/cm005b/*
+
+  # CM-005C · BORRADOR BLOQUEADO (CM005C_AUTORIZADA: "no"). Experimento A/B/C de I-21A con el emulador aislado
+  # demo-qsym. Solo después de CM-005B y con autorización expresa. Una ejecución manual, sin reintentos.
+  cm-005c-experiment:
+    name: CM-005C · Experimento A/B/C de I-21A (borrador bloqueado)
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      xcode: "26.6"
+      java: "21"
+      vars:
+        DEVELOPER_DIR: /Applications/Xcode-26.6.app/Contents/Developer
+        QSYM_ALLOW_PACKAGE_UPDATE: "0"
+        QSYM_CONFIGURATION: Debug
+        QSYM_REQUIRE_NO_SKIPS: "1"
+        FIREBASE_TOOLS_VERSION: 15.38.1
+        CM005_BRANCH: experiment/codemagic/cm-005
+        CM005C_AUTORIZADA: "no"
+        CM005_REPETITIONS: "5"
+        CM005_BUDGET_SECONDS: "1200"
+    triggering:
+      events: []
+    scripts:
+      - name: 0 · Comprobaciones previas
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          scripts/codemagic/cm005-step.sh --mostrar previas scripts/codemagic/cm005-preflight.sh experimento
+      - name: 1 · Seleccionar simulador (iPhone 17 Pro, iOS 26.5)
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          scripts/codemagic/cm005-step.sh --mostrar simulador scripts/codemagic/cm005-simulator.sh experimento
+      - name: 2 · Resolver dependencias (desde Package.resolved)
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          scripts/codemagic/cm005-step.sh dependencias scripts/ci/xcodebuild.sh resolve
+          git diff --quiet HEAD -- QSym.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+      - name: 3 · Ejecutar una vez el experimento y clasificarlo
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          scripts/codemagic/cm005-run.sh "$CM005_UDID"
+    artifacts:
+      - build/ci/cm005-pasos/*
+      - build/ci/cm005/*

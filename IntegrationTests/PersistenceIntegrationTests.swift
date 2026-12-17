@@ -381,33 +381,42 @@ struct PersistenceIntegrationTests {
         let expectedIDs = try await trace.step("línea temporal del servidor (A)") { try await Self.serverTimeline(a.repository, cid).map(\.id) }
         let receivedAll = await trace.step("listener de B · espera de los 3") { await receiving.waitFor(expectedIDs) }
         #expect(receivedAll && expectedIDs.count == 3)
-        await receiving.stop()
+        // I-21 (propuesta): `stop()` solo solicita la retirada. Si la escucha siguiera registrada, el SDK
+        // entregaría a una nueva e idéntica su última instantánea del servidor. Se comprueba antes de seguir.
+        let removal = await trace.step("listener de B · retirada") { await receiving.remove(from: b.services) }
+        trace.event("listener de B · retirada · \(removal)")
+        try #require(!removal.timedOut, "Infraestructura de prueba: la retirada del listener de B no se completó (\(removal))")
         try await Task.sleep(for: .seconds(1))
 
         try await trace.step("B sin red (refuse)") { try await b.set(.refuse) }
         // Con el servidor caído, un listener nuevo solo tendría instantáneas de la caché del SDK: no emite nada.
         let silent = Inbox()
-        await silent.start(b.repository, cid)
+        await silent.start(b.repository, cid) { batch in trace.event("listener sin red · lote recibido · mensajes=\(batch.count)") }
         try await Task.sleep(for: .seconds(3))
-        #expect(await silent.isEmpty, "La caché del SDK no llega a la interfaz")
+        let observed = await silent.observation()
+        #expect(observed.isEmpty, "La caché del SDK no llega a la interfaz")
         await silent.stop()
         // Las páginas exigen el servidor.
         trace.event("página sin servidor · inicio")
+        var pageOutcome = "resuelta sin servidor"
         do throws(MessagingError) {
             _ = try await b.repository.page(in: cid, after: nil, limit: 10)
             Issue.record("Sin servidor, la página no debía resolverse desde la caché del SDK")
         } catch {
             trace.event("página sin servidor · error esperado \(String(reflecting: error))")
+            pageOutcome = "rechazada (\(error))"
             #expect([.offline, .transient].contains(error))
         }
         // La caché propia sí está disponible sin red.
-        #expect(await ownCache.all(cid).count == 3)
+        let ownMessages = await ownCache.all(cid)
+        #expect(ownMessages.count == 3)
         // Otra identidad en el mismo dispositivo (otra carpeta) no ve nada, aunque la caché del SDK sí lo tenga.
         let otherIdentity = try LocalMessagingStorage.directory(for: a.id, root: b.directory.deletingLastPathComponent())
         let foreign = ConversationSynchronizer(conversation: cid, repository: b.repository, cache: FileMessageCache(identityDirectory: otherIdentity))
-        #expect(await foreign.cached().isEmpty)
+        let foreignMessages = await foreign.cached()
+        #expect(foreignMessages.isEmpty)
         try await trace.step("B con red (forward)") { try await b.set(.forward) }
-        print("EVIDENCIA C3 aislamiento: sin red → 0 emisiones de la caché del SDK, páginas rechazadas, caché propia 3 mensajes, otra identidad 0")
+        print("EVIDENCIA C3 aislamiento: sin red, a los 3 s → \(observed) · página \(pageOutcome) · caché propia \(ownMessages.count) mensajes · otra identidad \(foreignMessages.count)")
     }
 }
 

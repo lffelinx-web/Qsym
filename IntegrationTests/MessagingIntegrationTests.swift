@@ -330,6 +330,20 @@ struct MessagingIntegrationTests {
     }
 }
 
+/// Lo que un `Inbox` había recibido en UN instante: la aserción y el registro deben usar el mismo valor.
+struct InboxObservation: Sendable, CustomStringConvertible {
+    /// Solo para comparar: nunca se imprimen.
+    let ids: Set<MessageID>
+    /// Tamaño de cada lote recibido, en orden (incluye lotes vacíos).
+    let batchSizes: [Int]
+    var messageCount: Int { ids.count }
+    var isEmpty: Bool { ids.isEmpty }
+    /// Un lote vacío es una instantánea sin documentos: no entrega ningún mensaje.
+    var emptyBatches: Int { batchSizes.filter { $0 == 0 }.count }
+    var batchesWithMessages: Int { batchSizes.count - emptyBatches }
+    var description: String { "\(batchesWithMessages) lotes con mensajes, \(emptyBatches) lotes vacíos, \(messageCount) mensajes distintos" }
+}
+
 /// Recepción en vivo de un participante: fusiona por ID y anota la llegada de cada mensaje.
 actor Inbox {
     private var messages: [MessageID: ServerMessage] = [:]
@@ -337,6 +351,7 @@ actor Inbox {
     private var synced = false
     private var failure: MessagingError?
     private var task: Task<Void, Never>?
+    private var batchSizes: [Int] = []
 
     /// `onBatch` (opcional) recibe cada lote en el momento en que llega, para comprobaciones por evento (I-14).
     func start(_ repository: FirestoreMessageRepository, _ cid: ConversationID,
@@ -352,12 +367,27 @@ actor Inbox {
     }
 
     func stop() { task?.cancel() }
+
+    /// Detiene la escucha y sigue su retirada por fases, con un límite global (ver `ListenerRemoval`).
+    func remove(from services: FirebaseServices, limit: Duration = ListenerRemoval.limit) async -> ListenerRemovalReport {
+        let task = self.task
+        return await ListenerRemoval.run(
+            limit: limit,
+            cancel: { task?.cancel() },
+            consumerEnd: { _ = await task?.value },
+            sdkBarrier: ListenerRemoval.firestoreBarrier(services)
+        )
+    }
+
+    /// Fotografía consistente: los dos valores se leen en el mismo turno del actor.
+    func observation() -> InboxObservation { InboxObservation(ids: Set(messages.keys), batchSizes: batchSizes) }
     /// Error con el que terminó la escucha, si terminó con error (I-14: denegación explícita del servidor).
     var lastFailure: MessagingError? { failure }
 
     private func consume(_ batch: [ServerMessage]) {
         let now = ContinuousClock.now
         synced = true
+        batchSizes.append(batch.count)
         for message in batch where messages[message.id] == nil {
             messages[message.id] = message
             arrivals[message.id] = now
