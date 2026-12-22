@@ -1,0 +1,79 @@
+# CM-006 · I-20 (job 1) en Codemagic. NO sustituye a GitHub Actions (.github/workflows/ci.yml).
+#
+# Motivo: GitHub canceló I-20 dos veces (49846844142 y 50976493611) sin asignar ningún ejecutor macOS.
+# Compara 12 suites de integración a la vez (C12, como la CI) con un máximo de 4 (C4), en el orden
+# C12 C4 C4 C12, y termina con las 308 pruebas sin instrumentar. El experimento es el de 5612cf6 sin cambios:
+# scripts/ci/i20 y experiment.conf (QSYM_I20_JOB=1).
+#
+# Al interpretar los resultados: la máquina es otra (Mac mini M2). Si C12 no se congela aquí, eso NO demuestra
+# que en GitHub no lo haga; solo una diferencia entre C12 y C4 aporta información sobre la concurrencia.
+#
+# Rama única: experiment/codemagic/cm-006-i20. Solo arranque manual, una ejecución por arranque, sin reintentos.
+# Sin secretos, firma, distribución ni Firebase remoto (emulador, proyecto ficticio demo-qsym, 127.0.0.1).
+workflows:
+  cm-006-i20-job1:
+    name: CM-006 · I-20 job 1, 12 suites frente a 4 (experimental)
+    instance_type: mac_mini_m2
+    # Mismo límite que el job 1 en GitHub. El límite externo del experimento (80 min) termina antes.
+    max_build_duration: 90
+
+    environment:
+      xcode: "26.6"
+      java: "21"
+      vars:
+        # En GitHub la ruta es Xcode_26.6.app; en Codemagic, Xcode-26.6.app.
+        DEVELOPER_DIR: /Applications/Xcode-26.6.app/Contents/Developer
+        QSYM_ALLOW_PACKAGE_UPDATE: "0"
+        QSYM_CONFIGURATION: Debug
+        QSYM_REQUIRE_NO_SKIPS: "1"
+        FIREBASE_TOOLS_VERSION: 15.38.1
+        CM006_BRANCH: experiment/codemagic/cm-006-i20
+        CM006_BUDGET_SECONDS: "4800"
+
+    # Sin eventos: Codemagic solo puede iniciarlo a mano.
+    triggering:
+      events: []
+
+    scripts:
+      - name: 0 · Comprobaciones previas (rama, credenciales, código, entorno y aislamiento)
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          scripts/codemagic/cm006-preflight.sh
+
+      - name: 1 · Autopruebas del verificador, del análisis y de la revisión de privacidad
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          scripts/ci/i20/selftest.sh
+          python3 -I scripts/ci/i20/test_i20_report.py
+
+      - name: 2 · Seleccionar simulador (iPhone 17 Pro, iOS 26.5)
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          udid=$(scripts/ci/select-simulator.sh)
+          found=$(xcrun simctl list devices available --json | jq -r --arg id "$udid" '
+            .devices | to_entries[] | .key as $r | .value[] | select(.udid == $id) | "\($r)|\(.name)"')
+          echo "simulador=${found}" | tee -a build/ci/cm006/entorno.txt
+          if [[ "$found" != "com.apple.CoreSimulator.SimRuntime.iOS-26-5|iPhone 17 Pro" ]]; then
+            echo "ERROR: se esperaba iPhone 17 Pro con iOS 26.5"; exit 1
+          fi
+          echo "CM006_UDID=${udid}" >> "$CM_ENV"
+
+      - name: 3 · Resolver dependencias (desde Package.resolved)
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          scripts/ci/xcodebuild.sh resolve
+          git diff --exit-code HEAD -- QSym.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+
+      - name: 4 · Ejecutar una vez I-20 y publicar solo lo revisado
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          scripts/codemagic/cm006-run.sh "$CM006_UDID"
+
+    # Solo texto: el entorno, el resultado y la carpeta del experimento, si superó la revisión de privacidad.
+    artifacts:
+      - build/ci/cm006/**/*
