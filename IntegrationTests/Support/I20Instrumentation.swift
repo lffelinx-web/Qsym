@@ -103,7 +103,9 @@ enum I20 {
         if object["test"] == nil, let test = Test.current { object["test"] = clean(test.name) }
         guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
               let line = String(data: data, encoding: .utf8) else { return }
-        print("I20J \(line)")
+        // Una sola escritura, con salto inicial: `print` usa un búfer que puede partir líneas entre la salida
+        // del sistema (visto en CM-004) y perder un solo evento anula la medición de la repetición.
+        FileHandle.standardOutput.write(Data("\nI20J \(line)\n".utf8))
     }
 
     // MARK: Medidas pasivas (mismo valor y mismo error que el cuerpo)
@@ -276,7 +278,10 @@ actor I20Semaphore {
 /// Rasgo `.i20`: medición pasiva de suites y casos y, solo con `QSYM_I20_SUITE_CONCURRENCY`, límite
 /// de suites en curso (M2). No toca la concurrencia DENTRO de cada prueba (TaskGroups, `async let`,
 /// listeners). Sin variables de entorno no aporta ningún ámbito.
-struct I20SuiteScope: SuiteTrait, TestScoping {
+///
+/// También es `TestTrait`: al ser recursivo, Swift Testing lo copia a cada prueba de la suite y aborta el
+/// proceso («Programmatically added an inapplicable trait») si no es aplicable a pruebas.
+struct I20SuiteScope: SuiteTrait, TestTrait, TestScoping {
     var isRecursive: Bool { true }
 
     func scopeProvider(for test: Test, testCase: Test.Case?) -> Self? {

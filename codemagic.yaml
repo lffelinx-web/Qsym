@@ -2,8 +2,14 @@
 #
 # Motivo: GitHub canceló I-20 dos veces (49846844142 y 50976493611) sin asignar ningún ejecutor macOS.
 # Compara 12 suites de integración a la vez (C12, como la CI) con un máximo de 4 (C4), en el orden
-# C12 C4 C4 C12, y termina con las 308 pruebas sin instrumentar. El experimento es el de 5612cf6 sin cambios:
-# scripts/ci/i20 y experiment.conf (QSYM_I20_JOB=1).
+# C12 C4 C4 C12, y termina con las 308 pruebas sin instrumentar. Parte de 5612cf6 (QSYM_I20_JOB=1).
+#
+# Correcciones sobre 5612cf6, tras la primera ejecución (e739d9f: el proceso de pruebas moría al arrancar):
+#   · el rasgo .i20 es también TestTrait; siendo recursivo y solo SuiteTrait, Swift Testing abortaba el proceso;
+#   · cada evento I20J se escribe de una vez, para que el sistema no parta la línea;
+#   · el verificador no toma por concurrencia los «started» que Swift Testing anuncia antes de esperar turno: con
+#     el criterio anterior, un C4 correcto se rechazaba siempre. Los límites exigidos (≤ 4 y > 4) no cambian.
+# No cambian los brazos, los plazos, las aserciones ni las 308 pruebas.
 #
 # Al interpretar los resultados: la máquina es otra (Mac mini M2). Si C12 no se congela aquí, eso NO demuestra
 # que en GitHub no lo haga; solo una diferencia entre C12 y C4 aporta información sobre la concurrencia.

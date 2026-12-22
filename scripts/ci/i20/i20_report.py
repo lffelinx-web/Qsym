@@ -231,8 +231,9 @@ def rep(log: Path, tests: int) -> dict:
         "M3_createIdentity_p95_ms": create.get("p95_ms"),
         "M3_createIdentity_max_ms": create.get("max_ms"),
         "M4_timeouts": sum(n for t, n in create.get("errors", {}).items() if "timedOut" in t),
-        "M5_suites_in_flight_peak": max(c["suites_in_flight"]["peak"], j["suites_in_flight_peak"]),
-        "M5_tests_in_flight_peak": max(c["tests_in_flight"]["peak"], j["cases_in_flight_peak"]),
+        # I20J mide dentro del límite; la consola anuncia «started» antes de esperar turno (ver measurement).
+        "M5_suites_in_flight_peak": j["suites_in_flight_peak"] or c["suites_in_flight"]["peak"],
+        "M5_tests_in_flight_peak": j["cases_in_flight_peak"] or c["tests_in_flight"]["peak"],
         "M5_suites_in_flight_mean": c["suites_in_flight"]["mean"],
         "M6_event_loop_lag_ms_max": j["event_loop_lag_ms_max"],
     }
@@ -245,7 +246,11 @@ SUITE_PEAK_TOLERANCE = 1
 
 def measurement(b: dict, c: dict, j: dict) -> dict:
     """OBS-A2L-01: la medición de concurrencia solo es utilizable si está completa, no es cero y las dos
-    fuentes (consola con marcas de tiempo y eventos I20J del proceso) existen y son coherentes."""
+    fuentes (consola con marcas de tiempo y eventos I20J del proceso) existen y son coherentes.
+
+    Swift Testing 6.3 (Runner._runStep) anuncia «started» ANTES de aplicar los ámbitos y el límite nativo:
+    con M2 la consola abre las 12 suites aunque esperen turno, y con M1 abre pruebas que aún esperan. Por eso
+    la consola puede ver más suites que I20J, nunca menos; arm_valid exige la igualdad donde sí debe darse."""
     problems = []
     tests, suites = b["tests"], b["suites"]
     peaks = {
@@ -273,9 +278,9 @@ def measurement(b: dict, c: dict, j: dict) -> dict:
     for name, value in peaks.items():
         if not value or value < 1:
             problems.append(f"pico {name} ausente o cero")
-    if abs(peaks["console_suites"] - peaks["i20_suites"]) > SUITE_PEAK_TOLERANCE:
-        problems.append(f"fuentes discrepantes: pico de suites consola {peaks['console_suites']} "
-                        f"frente a I20J {peaks['i20_suites']} (tolerancia ±{SUITE_PEAK_TOLERANCE})")
+    if peaks["i20_suites"] - peaks["console_suites"] > SUITE_PEAK_TOLERANCE:
+        problems.append(f"fuentes discrepantes: pico de suites I20J {peaks['i20_suites']} "
+                        f"mayor que en consola {peaks['console_suites']} (tolerancia {SUITE_PEAK_TOLERANCE})")
     return {"valid": not problems, "problems": problems, "peaks": peaks}
 
 
@@ -298,21 +303,31 @@ def rep_md(r: dict) -> str:
 
 
 def arm_valid(arm: str, mechanism: str, metrics: dict) -> tuple[bool, str]:
-    """Un brazo solo es válido si la medición es utilizable y AMBAS fuentes muestran la concurrencia
-    solicitada: C4/M2 ≤ 4 suites; C4/M1 ≤ 4 casos; C12 > 4 suites. Nunca acepta ceros ni ausencias."""
+    """Un brazo solo es válido si la medición es utilizable y las fuentes muestran la concurrencia
+    solicitada. Nunca acepta ceros ni ausencias.
+      C12   > 4 suites en ambas fuentes, que además coinciden.
+      C4/M2 ≤ 4 suites según I20J y ≤ 4 PRUEBAS según la consola: las suites son .serialized (una prueba a
+            la vez) y sus pruebas no se anuncian hasta tener turno, así que la consola lo confirma por su cuenta.
+      C4/M1 ≤ 4 casos según I20J. La consola anuncia pruebas que aún esperan: solo se exige que coincida en
+            las suites, que M1 no limita. El límite nativo se confirma aparte, con P-WIDTH."""
     meas = metrics.get("measurement") if isinstance(metrics, dict) else None
     if not meas:
         return False, "medición ausente"
     if not meas.get("valid"):
         return False, "medición no utilizable: " + "; ".join(meas.get("problems", []))
     p = meas["peaks"]
+    agree = abs(p["console_suites"] - p["i20_suites"]) <= SUITE_PEAK_TOLERANCE
     if arm == "C4" and mechanism == "m2":
-        ok = 1 <= p["console_suites"] <= 4 and 1 <= p["i20_suites"] <= 4
-        return ok, f"pico de suites consola {p['console_suites']} / I20J {p['i20_suites']} (exigido 1–4 con M2)"
+        ok = 1 <= p["i20_suites"] <= 4 and 1 <= p["console_tests"] <= 4
+        return ok, f"pico de suites I20J {p['i20_suites']} / de pruebas consola {p['console_tests']} (exigido 1–4 con M2)"
     if arm == "C4" and mechanism == "m1":
-        ok = 1 <= p["console_tests"] <= 4 and 1 <= p["i20_cases"] <= 4
-        return ok, f"pico de casos consola {p['console_tests']} / I20J {p['i20_cases']} (exigido 1–4 con M1)"
+        if not agree:
+            return False, f"fuentes discrepantes: pico de suites consola {p['console_suites']} / I20J {p['i20_suites']}"
+        ok = 1 <= p["i20_cases"] <= 4
+        return ok, f"pico de casos I20J {p['i20_cases']} (exigido 1–4 con M1; consola anuncia {p['console_tests']})"
     if arm == "C12":
+        if not agree:
+            return False, f"fuentes discrepantes: pico de suites consola {p['console_suites']} / I20J {p['i20_suites']}"
         ok = p["console_suites"] > 4 and p["i20_suites"] > 4
         return ok, f"pico de suites consola {p['console_suites']} / I20J {p['i20_suites']} (exigido > 4 para C12)"
     return False, f"brazo o mecanismo desconocido: {arm}/{mechanism}"

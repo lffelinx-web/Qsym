@@ -30,19 +30,19 @@ if [[ -e "$store" ]] && ! jq -e '(.tokens == null) and (.user == null) and ((.ad
 fi
 [[ ! -e "$HOME/.config/gcloud/application_default_credentials.json" ]] || bad "hay credenciales de Google Cloud en la máquina"
 
-# 3. El código es el de I-20 job 1 (5612cf6 = main f00fab6 + sondas e instrumentación): sin cambios.
+# 3. El código es el de I-20 job 1 (5612cf6) con las correcciones descritas en codemagic.yaml.
 while read -r path expected; do
   actual=$(git rev-parse "HEAD:$path" 2>/dev/null) || actual=ausente
   [[ "$actual" == "$expected" ]] || bad "contenido distinto del aprobado: ${path}"
 done <<'PINS'
-IntegrationTests 7b9a4afbee5c426f4a7c5a2c7675fb827a51e1d6
+IntegrationTests 7466e6da9c8a0d44777a6d47b926db3f8738690d
 UITests d9d05b1b1578acf417ffee970aadd651dda03403
 Packages d0247b469d582c55863243be70b1d7ee78536977
 QSym e3ae76b051d3dea025605b0263c7720c1617e9e5
 QSym.xcodeproj 1898f2eb7409d3057e81f82f3563f0389dbd5fd0
 IntegrationHost 31f915f0620ce3b0ed6679842931048df2538de3
 Config d93039728698bbb0888c16499cae3a7f9731e0d0
-scripts/ci 76b8d81e7e89fe950fd41e504e4f07007434d3d0
+scripts/ci fb5e532f21312a451cb69cfcd3831c7f8947e599
 firebase c3f6116ee3feb412471764041e2f96cc7871557e
 firebase.c0-draft.json 72a7494393f71c81b93c3113cf129e0c0004cf40
 PINS

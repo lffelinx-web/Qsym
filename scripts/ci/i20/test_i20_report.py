@@ -30,10 +30,13 @@ def i20(sec: float, **fields) -> str:
 
 
 def run_log(suites: int, per_suite_tests: int, limit: int | None = None, failed: int = 0, measures=(), extra=(),
-            trace: bool = True, i20_suite_peak: int | None = None, drop_kinds=()) -> str:
+            trace: bool = True, i20_suite_peak: int | None = None, drop_kinds=(), early: str | None = None) -> str:
     """Proceso de Swift Testing con `suites` suites de pruebas en serie; `limit` suites a la vez
     (None = todas). Emite consola con marcas de tiempo y eventos I20J completos y coherentes.
-    `i20_suite_peak` falsea el pico I20J (fuentes discrepantes); `drop_kinds` elimina eventos."""
+    `i20_suite_peak` falsea el pico I20J (fuentes discrepantes); `drop_kinds` elimina eventos.
+    `early` reproduce el orden real de Swift Testing, que anuncia «started» antes de esperar turno:
+    "suites" (M2: la consola abre todas las suites al empezar) o "tests" (M1: abre todas las suites y la
+    primera prueba de cada una, y los eventos I20J ven todas las suites en curso)."""
     slots = [1.0] * (limit or suites)
     suite_iv, case_iv = [], []
     for s in range(suites):
@@ -51,14 +54,18 @@ def run_log(suites: int, per_suite_tests: int, limit: int | None = None, failed:
 
     ev = [(0.0, f"{ts(0)} ◇ Test run started.")]
     total = 0
+    if early == "tests":  # M1 no retiene las suites: todas empiezan a la vez
+        suite_iv = [(name, 1.0, b) for name, _, b in suite_iv]
     for name, a, b in suite_iv:
-        ev.append((a, f'{ts(a)} ◇ Suite "{name}" started.'))
+        shown = 1.0 if early else a
+        ev.append((shown, f'{ts(shown)} ◇ Suite "{name}" started.'))
         peak = inflight(suite_iv, a) if i20_suite_peak is None else min(inflight(suite_iv, a), i20_suite_peak)
         ev.append((a, i20(a, kind="suite_start", suite=name, suites_in_flight=peak, wait_ms=0)))
         ev.append((b, f'{ts(b)} ✔ Suite "{name}" passed after {b - a:.1f} seconds.'))
         ev.append((b, i20(b, kind="suite_end", suite=name, suites_in_flight=0)))
     for _, name, a, b in case_iv:
-        ev.append((a, f'{ts(a)} ◇ Test "{name}" started.'))
+        shown = 1.0 if early == "tests" and name.endswith("_0") else a
+        ev.append((shown, f'{ts(shown)} ◇ Test "{name}" started.'))
         ev.append((a, i20(a, kind="case_start", test=name, cases_in_flight=inflight(case_iv, a))))
         word = "failed" if total < failed else "passed"
         ev.append((b, f'{ts(b)} {"✘" if total < failed else "✔"} Test "{name}" {word} after 1.5 seconds.'))
@@ -161,11 +168,41 @@ class Report(unittest.TestCase):
         self.assertFalse(rep["measurement"]["valid"])
 
     def test_obs01_sources_disagree(self):
-        # La consola ve 12 suites en paralelo y los eventos I20J dicen 4: discrepancia → no válida.
+        # La consola ve 12 suites (y 12 pruebas) en paralelo y los eventos I20J dicen 4: ningún brazo lo acepta.
         rep = self.rep("dis.log", run_log(12, 1, i20_suite_peak=4), 12)
+        for arm, mechanism in (("C12", "m2"), ("C4", "m1")):
+            ok, why = r.arm_valid(arm, mechanism, rep)
+            self.assertFalse(ok)
+            self.assertIn("discrepantes", why)
+        self.assertFalse(r.arm_valid("C4", "m2", rep)[0])  # la consola ve 12 pruebas a la vez
+
+    def test_obs01_i20_above_console_is_invalid(self):
+        # I20J nunca puede ver más suites en curso que las anunciadas por la consola.
+        text = run_log(12, 1, limit=4).replace('"suites_in_flight":4', '"suites_in_flight":9')
+        rep = self.rep("above.log", text, 12)
         self.assertFalse(rep["measurement"]["valid"])
         self.assertTrue(any("discrepantes" in p for p in rep["measurement"]["problems"]))
+
+    def test_cm006_real_order_m2(self):
+        # Orden real con M2: 12 suites anunciadas al empezar, 4 en curso. Es un C4 válido y nunca un C12.
+        rep = self.rep("m2.log", run_log(12, 2, limit=4, early="suites"), 24)
+        self.assertEqual(rep["measurement"]["peaks"]["console_suites"], 12)
+        self.assertEqual(rep["m"]["M5_suites_in_flight_peak"], 4)
+        self.assertTrue(r.arm_valid("C4", "m2", rep)[0], r.arm_valid("C4", "m2", rep)[1])
         self.assertFalse(r.arm_valid("C12", "m2", rep)[0])
+
+    def test_cm006_real_order_m1(self):
+        # Orden real con M1: 12 suites y 12 pruebas anunciadas, 4 casos en curso.
+        rep = self.rep("m1.log", run_log(12, 2, limit=4, early="tests"), 24)
+        self.assertGreater(rep["measurement"]["peaks"]["console_tests"], 4)
+        self.assertEqual(rep["m"]["M5_tests_in_flight_peak"], 4)
+        self.assertTrue(r.arm_valid("C4", "m1", rep)[0], r.arm_valid("C4", "m1", rep)[1])
+
+    def test_cm006_limit_not_applied_is_invalid(self):
+        # Si el límite no actúa, ni M1 ni M2 pasan aunque el registro esté completo.
+        rep = self.rep("nolimit.log", run_log(12, 2), 24)
+        self.assertTrue(rep["measurement"]["valid"])
+        self.assertFalse(r.arm_valid("C4", "m1", rep)[0])
         self.assertFalse(r.arm_valid("C4", "m2", rep)[0])
 
     def test_obs01_arm_conditions_on_both_sources(self):

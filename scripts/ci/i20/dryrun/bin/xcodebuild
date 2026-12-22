@@ -47,25 +47,26 @@ def simulate(suites, failures=0, single_suite=None):
     slots_s = suite_limit or len(suites)
     free_suite = [0.0] * slots_s; heapq.heapify(free_suite)
     free_case = [0.0] * (width or 1000); heapq.heapify(free_case)
-    s_iv, c_iv = [], []
+    s_iv, c_iv, announced = [], [], {}  # Swift Testing anuncia «started» antes de esperar turno
     for name, n in suites:
         start = heapq.heappop(free_suite); t = start
         for k in range(n):
             free = heapq.heappop(free_case); a = max(t, free); b = a + 1.0
-            heapq.heappush(free_case, b); c_iv.append((name, f"{name}_t{k}", a, b)); t = b
+            heapq.heappush(free_case, b); announced[f"{name}_t{k}"] = t; c_iv.append((name, f"{name}_t{k}", a, b)); t = b
+        # M2 retiene la suite entera; M1 solo sus casos, así que la suite está en curso desde el principio.
         heapq.heappush(free_suite, t); s_iv.append((name, start, t))
     def inflight(ivs, at): return sum(1 for iv in ivs if iv[-2] <= at < iv[-1])
     if single_suite:  # 1 suite con casos en paralelo (P-WIDTH)
         s_iv = [(single_suite, 0.0, max(b for *_, b in c_iv))]
     for name, a, b in s_iv:
-        ev(a, f'◇ Suite "{name}" started.')
+        ev(0.0, f'◇ Suite "{name}" started.')
         j(a, kind="suite_start", suite=name, suites_in_flight=inflight(s_iv, a), wait_ms=int(a * 1000))
         ev(b, f'✔ Suite "{name}" passed after {b - a:.3f} seconds.')
         j(b, kind="suite_end", suite=name, suites_in_flight=inflight(s_iv, b))
     for i, (suite, name, a, b) in enumerate(c_iv):
         failed = i < failures
         if not single_suite:
-            ev(a, f'◇ Test "{name}" started.')
+            ev(announced[name], f'◇ Test "{name}" started.')
         j(a, kind="case_start", test=name, cases_in_flight=inflight(c_iv, a))
         if not single_suite:
             ev(b, f'{"✘" if failed else "✔"} Test "{name}" {"failed" if failed else "passed"} after {b - a:.3f} seconds.')
